@@ -1,0 +1,13 @@
+interface:
+  display_name: 时序排期助手
+  short_description: 按工作日安排跨项目特性，批量查询人力、冲突并预览变更后提交
+  default_prompt: 使用 $shixu-planner 查看时序工作组本周的跨项目人力冲突。
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
