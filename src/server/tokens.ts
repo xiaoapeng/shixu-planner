@@ -1,7 +1,7 @@
 import { uid, type User } from "../domain/plan.ts";
 import type { Store } from "./service.ts";
 import { check } from "./validate.ts";
-async function fingerprint(key: string) {
+export async function fingerprint(key: string) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(key),
@@ -11,7 +11,7 @@ async function fingerprint(key: string) {
   ).join("");
 }
 export async function resolveToken(db: Store, key: string) {
-  const row = await db.one(
+  const row = await db.one<{ value: string }>(
     "SELECT value FROM security WHERE id=? AND expiry>?",
     "pat-" + (await fingerprint(key)),
     Date.now(),
@@ -19,17 +19,26 @@ export async function resolveToken(db: Store, key: string) {
   check(row, "Token 无效、已撤销或已过期", 401);
   return JSON.parse(row.value) as { user: User; scope: string; name: string };
 }
-export async function tokens(db: Store, user: User, b: any, admin: boolean) {
+export async function tokens(
+  db: Store,
+  user: User,
+  b: Record<string, unknown>,
+  admin: boolean,
+) {
   if (b.op === "mint") {
     check(
-      ["read", "write", "admin"].includes(b.scope) &&
+      typeof b.scope === "string" &&
+        ["read", "write", "admin"].includes(b.scope) &&
         typeof b.name === "string" &&
         b.name.trim() &&
         b.name.length <= 60,
       "请填写用途并选择权限",
     );
     check(b.scope !== "admin" || admin, "管理员授权已失效", 403);
-    check([1, 7, 30, 90].includes(b.days), "无效的有效期");
+    check(
+      typeof b.days === "number" && [1, 7, 30, 90].includes(b.days),
+      "无效的有效期",
+    );
     const key = "sx_" + uid().replaceAll("-", "") + uid().replaceAll("-", "");
     const id = "pat-" + (await fingerprint(key));
     const value = JSON.stringify({ user, scope: b.scope, name: b.name.trim() });
@@ -45,7 +54,7 @@ export async function tokens(db: Store, user: User, b: any, admin: boolean) {
       user.id,
     );
   }
-  const rows = await db.all(
+  const rows = await db.all<{ id: string; value: string; expiry: number }>(
     "SELECT * FROM security WHERE id LIKE 'pat-%' AND json_extract(value,'$.user.id')=? ORDER BY expiry DESC",
     user.id,
   );

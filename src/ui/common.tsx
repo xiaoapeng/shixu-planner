@@ -1,3 +1,4 @@
+import { handleUndo } from "./shortcuts";
 import React, { createContext, useContext, useEffect, useRef } from "react";
 import { ChevronDown, X } from "lucide-react";
 import {
@@ -9,10 +10,19 @@ import {
   type Person,
 } from "../domain/plan";
 export type Popup = { kind: string; id?: string; sub?: string; at?: string };
-export type View = "时间轴" | "特性树" | "项目人力" | "人力管理" | "工作日历";
-export type Filter = "全部特性" | "未排期" | "未指派" | "人力冲突";
+export type View =
+  | "我的任务"
+  | "时间轴"
+  | "特性树"
+  | "项目人力"
+  | "项目复盘"
+  | "人力管理"
+  | "工作日历";
+import type { Filter } from "../domain/scheduleFilters";
+export type { Filter };
 export type Scale = "日" | "月" | "全局";
 export type Ctx = {
+  saveError?: string;
   s: State;
   p: Project;
   m: Model;
@@ -26,12 +36,16 @@ export type Ctx = {
     action: string,
     mutate: (d: Data) => void,
     keep?: boolean,
+    operation?: "publish" | "snapshot" | "restore",
+  ) => Promise<boolean>;
+  workAction: (
+    input: import("../domain/execution").WorkAction,
   ) => Promise<boolean>;
   notify: (text: string) => void;
   jump: (id: string, date?: string) => void;
   setView: (v: View) => void;
   project: (id: string) => void;
-  selectGroup: (id: string, join?: boolean) => Promise<void>;
+  selectGroup: (id: string, join?: boolean) => Promise<boolean>;
   refresh: () => Promise<void>;
   units: () => void;
   unit: string;
@@ -41,7 +55,10 @@ export type Ctx = {
   query: string;
   setQuery: (v: string) => void;
   anchor: string;
-  setAnchor: (d: string) => void;
+  spanDays: number;
+  showRest: boolean;
+  setShowRest: (v: boolean) => void;
+  setAnchor: (d: string, count?: number) => void;
   scale: Scale;
   setScale: (v: Scale) => void;
   focus: string;
@@ -53,19 +70,7 @@ export type Ctx = {
 };
 export const Context = createContext<Ctx>(null!);
 export const usePlan = () => useContext(Context);
-export async function api(op: string, b: Record<string, unknown> = {}) {
-  const response = await fetch("/api/plan", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-shixu": "1" },
-    body: JSON.stringify({ op, ...b }),
-  });
-  const value: any = await response.json();
-  if (!response.ok)
-    throw Object.assign(Error(value.error || "请求失败"), {
-      status: response.status,
-    });
-  return value;
-}
+export { api } from "./api";
 export function Avatar({ p, size = 26 }: { p?: Person; size?: number }) {
   return (
     <span
@@ -77,27 +82,74 @@ export function Avatar({ p, size = 26 }: { p?: Person; size?: number }) {
     </span>
   );
 }
+// Dismiss the popover before a surrounding full-screen view handles Escape.
+export function usePopupEscape(active: boolean, dismiss: () => void) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = React.useEffectEvent(dismiss);
+  useEffect(() => {
+    if (!active) return;
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      trigger.current?.focus({ preventScroll: true });
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [active]);
+  return trigger;
+}
+
 export function Dialog({
   title,
   children,
   close,
   wide = false,
+  planner = false,
+  tabs,
 }: {
   title: string;
   children: React.ReactNode;
   close: () => void;
   wide?: boolean;
+  planner?: boolean;
+  tabs?: React.ReactNode;
 }) {
+  const saveError = usePlan()?.saveError;
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Close before unmount so the browser can restore the invoking control.
+  React.useLayoutEffect(() => {
     const d = ref.current!;
     d.showModal();
     return () => d.close();
   }, []);
+  const heading = (
+    <header>
+      <div>
+        <h2>{title}</h2>
+        {saveError && (
+          <small className="saveFailure" role="alert">
+            {saveError}
+          </small>
+        )}
+      </div>
+      <button type="button" className="icon" onClick={close} aria-label="关闭">
+        <X />
+      </button>
+    </header>
+  );
   return (
     <dialog
-      className={wide ? "wide" : ""}
+      className={planner ? "planner" : wide ? "wide" : ""}
       ref={ref}
+      aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -107,17 +159,14 @@ export function Dialog({
       }}
     >
       <div>
-        <header>
-          <h2>{title}</h2>
-          <button
-            type="button"
-            className="icon"
-            onClick={close}
-            aria-label="关闭"
-          >
-            <X />
-          </button>
-        </header>
+        {tabs ? (
+          <div className="plannerHead">
+            {heading}
+            {tabs}
+          </div>
+        ) : (
+          heading
+        )}
         {children}
       </div>
     </dialog>
@@ -188,4 +237,13 @@ export function Colors({
       ))}
     </div>
   );
+}
+
+export function useUndo(undo: (() => void) | undefined) {
+  useEffect(() => {
+    if (!undo) return;
+    const onKey = (e: KeyboardEvent) => handleUndo(e, undo);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo]);
 }

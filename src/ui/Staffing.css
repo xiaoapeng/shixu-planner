@@ -1,0 +1,170 @@
+.skillFields,
+.staffing,
+.staffRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.skillEntry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px auto;
+  gap: 6px;
+  align-items: center;
+}
+.skillEntry :is(input, select),
+.staffDates input {
+  min-width: 0;
+  width: 100%;
+  padding-inline: 6px;
+}
+.staffing {
+  gap: 12px;
+}
+.staffing small,
+.skillFields small {
+  line-height: 1.6;
+  color: #5c6e86;
+}
+.staffDates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 10px;
+}
+.staffResult {
+  background: #edf4ff;
+  color: #254c95;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.staffing p {
+  line-height: 1.6;
+  margin: 0;
+}
+.staffRow {
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--line);
+  gap: 5px;
+}
+.staffName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.staffName b {
+  margin-left: auto;
+}
+.staffPreview .plain {
+  white-space: normal;
+  text-align: left;
+  min-height: 32px;
+  padding: 0;
+}
+.staffProfile {
+  display: flex;
+  overflow: auto;
+  gap: 4px;
+  margin-block: 5px;
+  padding-bottom: 4px;
+}
+.staffProfile span {
+  background: #edf4ff;
+  border-radius: 4px;
+  flex: none;
+  text-align: center;
+  padding: 5px;
+  font-size: 12px;
+}
+.staffProfile b {
+  display: block;
+  color: #20519e;
+}
+.staffPreview .btn {
+  margin-top: 6px;
+}
+.staffLane {
+  background: #f9fbff;
+}
+.loadScroll .loadRow.staffLane {
+  height: 52px;
+}
+.staffLane .memberCell {
+  padding-block: 3px;
+  gap: 3px;
+}
+.staffLane .memberCell small {
+  white-space: nowrap;
+}
+.staffLane .memberCell strong {
+  font-size: 12px;
+  display: block;
+}
+.staffLane .staffSlot {
+  font-size: 12px;
+  flex: 1;
+  min-width: 0;
+  border-right: 1px solid #e1e8f2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.staffLane .staffSlot.assigned {
+  background: #dbeaff;
+  color: #194fa4;
+  font-weight: 550;
+  box-shadow:
+    0 6px inset #f9fbff,
+    0 -6px inset #f9fbff;
+}
+.staffLane button.staffSlot:not(:disabled):hover,
+.staffLane button.staffSlot[aria-pressed="true"],
+.staffLane button.staffSlot:focus-visible {
+  outline: 2px solid #2563cb;
+  outline-offset: -2px;
+}
+.staffLane .staffSlot.over {
+  background: #fee3d9;
+  color: #a32917;
+}
+.staffLane .staffSlot.absent {
+  background: repeating-linear-gradient(-45deg, #fff0cc 0 4px, #fff9ec 4px 8px);
+  color: #925300;
+}
+.staffLane .staffSlot.free {
+  background: #e3f5f1;
+  color: #146253;
+}
+.staffActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 16px;
+  background: #f6f9ff;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: #556880;
+}
+.staffActions .plain {
+  min-height: 32px;
+  font-size: 13px;
+}
+.staffActions + .loadRow {
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 680px) {
+  .loadHeader .segments {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .loadHeader .segments button {
+    padding-inline: 8px;
+    min-height: 34px;
+  }
+  .skillEntry .btn {
+    padding-inline: 8px;
+  }
+}

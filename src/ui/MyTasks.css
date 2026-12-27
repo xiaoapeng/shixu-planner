@@ -1,0 +1,346 @@
+.minePage {
+  --mine-copy: #56647d;
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+.minePage small {
+  color: var(--mine-copy);
+}
+.minePage button {
+  scroll-margin-block: 16px calc(16px + var(--dock, 0px));
+}
+.mineHead,
+.mineHead strong,
+.mineControls,
+.mineSummary,
+.mineLegend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mineHead {
+  flex-wrap: wrap;
+  margin-block: 14px;
+}
+.mineHead strong {
+  flex: 1;
+  min-width: 72px;
+  margin-left: 12px;
+  overflow-wrap: anywhere;
+}
+.mineHead .btn {
+  margin-left: auto;
+}
+.mineUnbound {
+  text-align: center;
+  padding: 50px 20px;
+}
+.mineUnbound svg {
+  color: var(--blue);
+  margin-bottom: 10px;
+}
+.mineUnbound p {
+  margin-top: 8px;
+  color: var(--mine-copy);
+}
+.mineUnbound button,
+.mineAll {
+  margin: 18px auto;
+}
+.mineLayout {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.mineLoad {
+  padding: 12px;
+}
+.mineControls {
+  justify-content: center;
+  gap: 4px;
+}
+.mineControls .icon {
+  width: 36px;
+  height: 40px;
+}
+.mineControls input[type="date"] {
+  max-width: 165px;
+  padding-inline: 5px;
+}
+.mineControls .btn {
+  padding-inline: 10px;
+  margin-left: auto;
+}
+.mineSummary {
+  flex-wrap: wrap;
+  margin-block: 12px;
+  font-size: 13px;
+  gap: 2px 10px;
+}
+.mineSummary strong:first-child {
+  font-size: 15px;
+}
+.mineRisk {
+  color: #bb392d;
+}
+.mineWave,
+.mineStrip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.mineWave {
+  position: relative;
+  isolation: isolate;
+}
+.mineWave .loadWave {
+  inset: 26px 0 auto;
+  height: 55px;
+}
+.mineWave button {
+  height: 130px;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--mine-copy);
+  border-radius: 6px;
+  padding-block: 3px;
+}
+.mineWave button:hover,
+.mineWave button[aria-pressed="true"] {
+  background: #eaf1ff;
+  color: #184ec5;
+  box-shadow: inset 0 0 0 1px #a3c2ff;
+}
+.mineWave span {
+  line-height: 18px;
+}
+.mineLegend {
+  margin: 9px 0 0;
+  color: var(--mine-copy);
+  font-size: 12px;
+  gap: 14px;
+}
+.mineLegend span::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  margin-right: 5px;
+  border-top: 2px solid var(--blue);
+  vertical-align: middle;
+}
+.mineLegend span:nth-child(2)::before {
+  border-top: 2px dashed #168274;
+}
+.mineLegend span:nth-child(3)::before {
+  border-top: 6px solid #ff927c;
+}
+.mineToggle,
+.mineTrackTitle {
+  margin-top: 10px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+  min-height: 38px;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.mineToggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.mineWeek,
+.mineTrackTitle {
+  display: flex;
+  align-items: center;
+}
+.mineWeek {
+  justify-content: space-between;
+  font-size: 13px;
+  margin-block: 4px;
+}
+@media (max-width: 879.98px) {
+  .mineToggle[aria-expanded="false"] ~ * {
+    display: none;
+  }
+}
+.mineTracks button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  white-space: normal;
+  text-align: left;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+  gap: 3px;
+}
+.mineStrip {
+  font-size: 12px;
+  text-align: center;
+  gap: 2px;
+}
+.mineStrip span {
+  min-height: 22px;
+  line-height: 22px;
+  background: var(--bg);
+  border-radius: 4px;
+}
+.mineStrip .booked {
+  background: #e2edff;
+  color: #2652b0;
+}
+.mineStrip .over {
+  background: #ffebe5;
+  color: #b73221;
+}
+.mineTabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 6px;
+}
+.mineTabs button {
+  min-height: 44px;
+  border-radius: 7px;
+  flex-direction: column;
+  font-size: 13px;
+  color: var(--mine-copy);
+  gap: 0;
+}
+.mineTabs button[aria-pressed="true"] {
+  color: #194fc8;
+  font-weight: 600;
+  background: #eaf1ff;
+}
+.mineHint {
+  color: var(--mine-copy);
+  font-size: 13px;
+  padding: 6px 12px 10px;
+}
+.mineEntry {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  padding: 14px 12px;
+  white-space: normal;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.mineEntry:hover,
+.mineTracks button:hover,
+.mineTabs button:hover {
+  background: #f4f8ff;
+}
+.mineItem,
+.mineFacts {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+}
+.mineItem strong {
+  font-size: 16px;
+}
+.mineFacts {
+  text-align: right;
+  flex-shrink: 0;
+  max-width: 42%;
+}
+.mineFacts span:first-child {
+  font-weight: 600;
+}
+.mineFacts [data-state="review"] {
+  color: #965900;
+}
+.mineFacts [data-state="blocked"] {
+  color: #bb392d;
+}
+.mineFacts [data-state="active"] {
+  color: var(--blue);
+}
+.mineFacts [data-state="done"] {
+  color: #11745f;
+}
+.mineDates {
+  color: var(--mine-copy);
+}
+.mineNote {
+  white-space: pre-wrap;
+}
+.mineEmpty {
+  color: var(--mine-copy);
+  text-align: center;
+  padding: 32px 10px;
+}
+.mineTeam > .flex {
+  padding: 12px;
+  justify-content: space-between;
+}
+@media (min-width: 880px) {
+  .mineLayout {
+    grid-template-columns: minmax(340px, 36%) minmax(0, 1fr);
+    gap: 18px;
+  }
+  .mineLoad {
+    padding: 16px;
+  }
+  .mineWave .loadWave {
+    height: 89px;
+  }
+  .mineWave button {
+    height: 164px;
+  }
+  .mineToggle {
+    display: none;
+  }
+  .mineEntry {
+    padding-inline: 18px;
+  }
+  .mineTabs {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .mineTabs button {
+    min-height: 52px;
+  }
+  .mineTabs strong {
+    font-size: 16px;
+  }
+  .mineHint {
+    padding-inline: 18px;
+  }
+}
+@media (max-width: 680px) {
+  .mineHead h1 {
+    font-size: 19px;
+  }
+  .mineHead {
+    margin-block: 10px;
+  }
+  .mineHead small {
+    font-size: 12px;
+  }
+  .mineHead strong {
+    margin-left: 0;
+    font-size: 13px;
+  }
+  .mineHead .btn {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .mineLayout {
+    gap: 8px;
+  }
+  .mineLoad {
+    padding: 8px 10px 2px;
+  }
+  .mineSummary {
+    margin-block: 8px;
+  }
+  .mineItem strong {
+    font-size: 15px;
+  }
+  .mineEntry {
+    align-items: flex-start;
+    gap: 6px;
+  }
+}

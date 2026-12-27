@@ -1,0 +1,209 @@
+import { useMemo, useState } from "react";
+import { containers, forecastDue, today, type Item } from "../domain/plan";
+import { dependencyWarnings } from "../domain/dependencies";
+import {
+  previousStepDay,
+  releasable,
+  transitions,
+  transitionTask,
+  type Transition,
+} from "../domain/execution";
+import { usePlan } from "./common";
+import "./WorkLedger.css";
+
+type Props = {
+  item: Item;
+  disabled: boolean;
+  onDirty: (value: boolean) => void;
+};
+
+export function DeliveryProgress({ item, disabled, onDirty }: Props) {
+  const { s, workAction } = usePlan();
+  const { task, project } = item;
+  const d = task.delivery!;
+  const editor = s.me.manager || s.me.projects.includes(project.id);
+  const [step, choose] = useState<Transition>();
+  const [day, setDay] = useState(today);
+  const [releaseUnused, release] = useState(false);
+  const [saving, wait] = useState(false);
+  const now = today();
+  const options: Transition[] = task.actual
+    ? editor
+      ? ["reopen"]
+      : []
+    : !d.actual
+      ? ["release"]
+      : d.repairing
+        ? ["regress"]
+        : editor
+          ? ["deliver", "repair", "withdraw"]
+          : ["repair"];
+  const previous = previousStepDay(s.work?.events, project.id, task.id);
+  const changes = useMemo(() => {
+    if (!step) return;
+    const next = structuredClone(s.data);
+    const p = next.projects.find((p) => p.id === project.id)!;
+    const target = containers(p)
+      .flatMap((f) => f.tasks)
+      .find((t) => t.id === task.id)!;
+    const error = transitionTask(target, step, day, now, previous);
+    if (error) return { error, warnings: [] };
+    return { warnings: dependencyWarnings(s.data, next) };
+  }, [s.data, project.id, task.id, step, day, now, previous]);
+  const available = step
+    ? releasable(task, project, s.data.calendar, step, now)
+    : undefined;
+  const canRelease = !!(
+    editor &&
+    (step === "release" || step === "deliver") &&
+    available?.days &&
+    !available.error
+  );
+  function select(value?: Transition) {
+    choose(value);
+    setDay(today());
+    release(false);
+    onDirty(!!value);
+  }
+  async function save() {
+    if (!step || disabled || saving || changes?.error) return;
+    wait(true);
+    try {
+      await workAction({
+        op: "transition",
+        task: task.id,
+        day,
+        step,
+        revision: s.revision,
+        ...(canRelease && releaseUnused ? { releaseUnused: true } : {}),
+      });
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <section className="deliveryProgress" data-draft={step ? "" : undefined}>
+      <div className="wlAmounts">
+        <div>
+          <small>开发准出 · {d.actual ? "实际" : "预计"}</small>
+          <strong>{d.actual || item.release || "未排期"}</strong>
+        </div>
+        <div>
+          <small>完整交付 · {task.actual ? "实际" : "预计"}</small>
+          <strong>{forecastDue(task, item.end) || "未排期"}</strong>
+        </div>
+      </div>
+      {!item.end ? (
+        <small>先排定日期，再确认准出。</small>
+      ) : !step ? (
+        <div className="wlButtons">
+          {options.map((value, i) => (
+            <button
+              key={value}
+              type="button"
+              className={i === 0 && value !== "reopen" ? "primary" : "btn"}
+              disabled={disabled}
+              onClick={() => select(value)}
+            >
+              {transitions[value]}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          <label>
+            {transitions[step]}日期
+            <input
+              type="date"
+              value={day}
+              min={step === "reopen" ? task.actual : (d.actual ?? "2000-01-01")}
+              max={now}
+              onChange={(e) => setDay(e.target.value)}
+              disabled={disabled || saving}
+            />
+          </label>
+          <small>
+            {
+              {
+                release: "进入验收中。依赖开发准出的任务将按实际准出日核对。",
+                repair: "转为修复中。修复完成后请提交回归。",
+                regress: "回到验收中。回归未通过时可再次开始修复。",
+                withdraw: "回到开发阶段，清除当前准出日期。原记录仍保留。",
+                deliver:
+                  "确认验收通过，登记完整交付日期。后续如有问题，可重新打开。",
+                reopen:
+                  "清除当前交付日期，回到修复中。已确认投入和交付历史保留。",
+              }[step]
+            }{" "}
+            当前反馈将清除，其他任务不会自动改期。
+          </small>
+          {((step === "withdraw" && d.freeDevelopment) ||
+            (step === "reopen" && d.freeRepair)) && (
+            <small className="executionNotice">
+              此操作将恢复原预留，请核对人力冲突。
+            </small>
+          )}
+          {editor &&
+          available?.days &&
+          (step === "release" || step === "deliver") ? (
+            canRelease ? (
+              <label className="wlRelease">
+                <input
+                  type="checkbox"
+                  checked={releaseUnused}
+                  disabled={disabled || saving}
+                  onChange={(e) => release(e.target.checked)}
+                />
+                从明天起释放{step === "release" ? "开发" : "修复"}预留{" "}
+                {available.days} 人日
+              </label>
+            ) : (
+              <small>{available.error}，保留计划人力。</small>
+            )
+          ) : null}
+          <small>
+            {releaseUnused && canRelease
+              ? "保留计划总量，仅释放所选预留。"
+              : "保留计划人力。"}
+            实际人日按台账统计，请单独确认。
+          </small>
+          {day && day < item.start && (
+            <small className="executionNotice">
+              日期早于计划开始日，请核对。
+            </small>
+          )}
+          {changes?.error && <small role="alert">{changes.error}</small>}
+          {!!changes?.warnings.length && (
+            <div className="executionNotice" role="alert">
+              将影响 {changes.warnings.length} 项依赖
+              <ul>
+                {changes.warnings.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="wlButtons">
+            <button
+              className="btn"
+              type="button"
+              disabled={saving}
+              onClick={() => select()}
+            >
+              返回
+            </button>
+            <button
+              className="primary"
+              type="button"
+              disabled={saving || disabled || !!changes?.error}
+              onClick={() => void save()}
+            >
+              {changes?.warnings.length ? "保留风险并" : "确认"}
+              {transitions[step]}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

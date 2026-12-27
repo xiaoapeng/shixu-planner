@@ -1,0 +1,174 @@
+.reservationWave {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  border: 1px solid #d8e3f4;
+  border-radius: 12px;
+  padding: 13px 15px;
+  background: #fcfdff;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.reservationHeading,
+.reservationChips,
+.reservationTicks,
+.reservationTip {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.reservationHeading {
+  font-size: 0.95rem;
+}
+.reservationHeading strong {
+  color: #1b53c6;
+  white-space: nowrap;
+}
+.reservationCaption,
+.reservationTip {
+  font-size: 0.8rem;
+  color: #536681;
+}
+.reservationCaption {
+  margin-top: -6px;
+}
+.reservationChips {
+  flex-wrap: wrap;
+  justify-content: start;
+}
+.reservationChips button,
+.reservationTip button {
+  min-height: 36px;
+  max-width: 100%;
+  padding: 4px 10px;
+  background: white;
+  border-radius: 8px;
+  border: 1px solid #d5deeb;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  gap: 5px;
+}
+.reservationChips button[aria-pressed="true"] {
+  background: #e8f0ff;
+  color: #174ebd;
+  border-color: #7fa8ff;
+  font-weight: 600;
+}
+.reservationChips button:disabled {
+  opacity: 0.82;
+}
+.reservationGraph {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 7px;
+  row-gap: 4px;
+  padding: 4px 4px 0 0;
+  color: #526985;
+  font-size: 0.72rem;
+}
+.reservationScale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+.reservationPlot {
+  height: 104px;
+  isolation: isolate;
+  position: relative;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+  background: #eff3f9;
+  border-block: 1px solid #cfdaea;
+  cursor: crosshair;
+}
+.reservationPlot[data-disabled="true"] {
+  cursor: default;
+}
+.reservationPlot[data-phases="true"][data-disabled="false"] {
+  cursor: pointer;
+}
+.reservationPlot svg {
+  display: block;
+  pointer-events: none;
+}
+.reservationPlot [data-edge] {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  background: #205ada;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.reservationPlot [data-edge]::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 26px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: 8px solid transparent;
+  box-sizing: content-box;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #205ada 43%, white 43% 57%, #205ada 57%);
+  background-clip: padding-box;
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+.reservationTicks {
+  grid-column: 2;
+}
+.reservationTip button {
+  color: var(--blue);
+  min-height: 34px;
+}
+@media (max-width: 680px) {
+  .reservationWave {
+    padding: 10px;
+    gap: 7px;
+  }
+  .reservationChips button {
+    min-height: 40px;
+    padding-inline: 8px;
+  }
+  .reservationGraph {
+    padding-right: 7px;
+  }
+  .reservationTip {
+    flex-wrap: wrap;
+  }
+  .reservationPlot [data-edge]::after {
+    width: 16px;
+    height: 30px;
+  }
+}
+.reservationPlot[data-narrow="true"] [data-edge="from"]::after {
+  top: 26%;
+}
+.reservationPlot[data-narrow="true"] [data-edge="to"]::after {
+  top: 74%;
+}
+.reservationCursor {
+  position: absolute;
+  pointer-events: none;
+  inset-block: 0;
+  border-left: 1px dashed #273b6b;
+  z-index: 1;
+}
+.reservationCursor > span {
+  display: block;
+  margin-top: 4px;
+  width: max-content;
+  padding: 3px 7px;
+  color: #fff;
+  background: #223657;
+  border-radius: 5px;
+  font-weight: 500;
+}
+.reservationError {
+  min-height: 100px;
+}

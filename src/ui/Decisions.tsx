@@ -1,0 +1,518 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  ArrowRight,
+  GitCompareArrows,
+  History,
+  Waypoints,
+  UserRoundSearch,
+} from "lucide-react";
+import {
+  analyze,
+  containers,
+  workdayDelta,
+  type Data,
+  type Model,
+} from "../domain/plan";
+import { dependencyRisks } from "../domain/dependencies";
+import { api, Dialog, Select, usePlan } from "./common";
+import type { Revision } from "./api";
+import "./Planning.css";
+
+export function Decisions() {
+  const { p, s, m, open } = usePlan();
+  const count = new Map<string, number>();
+  for (const c of m.conflicts)
+    count.set(c.person.id, (count.get(c.person.id) ?? 0) + 1);
+  const assigned = new Set(
+    [...m.items.values()]
+      .filter((i) => i.end && !i.overhead && !i.task.mode)
+      .map((i) => i.task.owner),
+  );
+  const people = s.data.people
+    .filter((x) => assigned.has(x.id))
+    .sort((a, b) => (count.get(b.id) ?? 0) - (count.get(a.id) ?? 0));
+  const tasks = containers(p)
+    .flatMap((f) => f.tasks.map((t) => ({ t, sub: f.id })))
+    .filter((x) => !x.t.actual && !x.t.mode)
+    .sort((a, b) => Number(!!a.t.owner) - Number(!!b.t.owner));
+  const [who, setWho] = useState(""),
+    [task, setTask] = useState("");
+  const person = people.find((x) => x.id === who) ?? people[0];
+  const item = tasks.find((x) => x.t.id === task) ?? tasks[0];
+  const risks = useMemo(
+    () => [...dependencyRisks(p, s.data.calendar, s.data.projects).values()],
+    [p, s.data],
+  );
+  return (
+    <Dialog wide title="排期决策" close={() => open()}>
+      <div className="body decisions">
+        <div className="decisionIntro">
+          <strong>{p.name}</strong>
+          <small>
+            工作组 V{s.revision}
+            {p.freezeUntil && " · 已冻结至 " + p.freezeUntil}
+          </small>
+        </div>
+        <div className="decisionGrid">
+          <section>
+            <GitCompareArrows />
+            <h3>多方案试排</h3>
+            <small>
+              全组 {count.size} 人超载，比较同一成员跨项目改期的代价。
+            </small>
+            {person && (
+              <Select
+                aria-label="试排成员"
+                value={person.id}
+                onChange={(e) => setWho(e.target.value)}
+              >
+                {people.map((x) => (
+                  <option value={x.id} key={x.id}>
+                    {x.name} · {count.get(x.id) ?? 0} 天超载
+                  </option>
+                ))}
+              </Select>
+            )}
+            <button
+              className="primary"
+              disabled={!person}
+              onClick={() => open("coordinate", person.id)}
+            >
+              {person ? "开始试排" : "还没有已排期任务"}
+              <ArrowRight />
+            </button>
+          </section>
+          <section>
+            <Waypoints />
+            <h3>交付风险</h3>
+            <small>
+              本项目有 {risks.filter((x) => x.status === "关键").length}{" "}
+              项关键任务，{risks.filter((x) => x.status === "临近风险").length}{" "}
+              项接近交付边界。
+              {risks.some((r) => r.violations.length > 0) && (
+                <b className="red">
+                  {risks.filter((r) => r.violations.length > 0).length}{" "}
+                  项前置冲突或待定。
+                </b>
+              )}
+              模拟顺延，检查下游和里程碑。
+            </small>
+            <button className="btn" onClick={() => open("risk")}>
+              查看交付风险
+              <ArrowRight />
+            </button>
+          </section>
+          <section>
+            <UserRoundSearch />
+            <h3>人选与倒排</h3>
+            <small>按技能和可用量找人，反推最晚开工日。</small>
+            {item && (
+              <Select
+                aria-label="待安排任务"
+                value={item.t.id}
+                onChange={(e) => setTask(e.target.value)}
+              >
+                {tasks.map(({ t }) => (
+                  <option value={t.id} key={t.id}>
+                    {t.name}
+                    {!t.owner && " · 未指派"}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <button
+              className="btn"
+              disabled={!item}
+              onClick={() => open("task", item.t.id, item.sub, "staffing")}
+            >
+              {item ? "比较人选" : "没有待安排任务"}
+              <ArrowRight />
+            </button>
+          </section>
+          <section>
+            <History />
+            <h3>版本对比</h3>
+            <small>
+              回看历史手填承诺和评审结论，核对任意两版的范围、人力和交期变化。
+            </small>
+            <button className="btn" onClick={() => open("versions")}>
+              版本对比与快照
+              <ArrowRight />
+            </button>
+          </section>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function Diff({
+  before,
+  after,
+  first,
+}: {
+  before: Data;
+  after: Data;
+  first: Record<string, string>;
+}) {
+  const [all, show] = useState(false);
+  const [a, b] = useMemo(
+    () => [analyze(before), analyze(after)],
+    [before, after],
+  );
+  const ids = [...new Set([...a.items.keys(), ...b.items.keys()])];
+  function describe(m: Model, id: string) {
+    const i = m.items.get(id);
+    if (!i) return "—";
+    const t = i.task;
+    const ref = i.project.review?.baseline ?? i.project.review?.original;
+    return [
+      m.people.get(t.owner)?.name || "未指派",
+      ...(t.role ? [t.role] : []),
+      i.overhead
+        ? "公共投入 " + t.days + " 人日"
+        : t.mode === "unknown"
+          ? "待估算"
+          : t.mode === "event"
+            ? "事件 · 0 人日"
+            : t.mode === "wait"
+              ? "等待 " +
+                t.waitDays +
+                (t.waitUnit === "work" ? " 个工作日" : " 个自然日")
+              : t.days + " 人日",
+      t.start || "未排期",
+      t.actual ? "实际 " + t.actual : i.end || "待定",
+      ...(ref ? ["项目基线 V" + ref] : []),
+      ...(t.baseline ? ["历史手填交期 " + t.baseline] : []),
+      ...(t.delivery
+        ? [
+            "开发准出 " +
+              (t.delivery.actual
+                ? "实际 " + t.delivery.actual
+                : i.release || "待排"),
+            ...(t.delivery.releaseBaseline
+              ? ["历史手填准出 " + t.delivery.releaseBaseline]
+              : []),
+            "测试 " +
+              t.delivery.testDays +
+              (t.delivery.unit === "work" ? " 工作日" : " 自然日"),
+            "修复预留 " + t.delivery.repair + " 人日",
+            ...(t.delivery.repairing ? ["修复中"] : []),
+          ]
+        : []),
+    ].join(" · ");
+  }
+  const rows = ids.map((id) => {
+    const l = a.items.get(id),
+      r = b.items.get(id);
+    const diff = (x: unknown, y: unknown) =>
+      JSON.stringify(x) !== JSON.stringify(y);
+    const changes = !l
+      ? ["新增"]
+      : !r
+        ? ["移除"]
+        : [
+            l.task.name !== r.task.name && "改名",
+            l.project.id !== r.project.id && "项目",
+            l.feature.id !== r.feature.id && "归属",
+            l.task.owner !== r.task.owner && "负责人",
+            l.task.role !== r.task.role && "需求角色",
+            l.task.mode !== r.task.mode && "排期方式",
+            (l.task.waitDays !== r.task.waitDays ||
+              l.task.waitUnit !== r.task.waitUnit) &&
+              "等待时长",
+            diff(l.overhead, r.overhead) && "公共投入",
+            l.task.days !== r.task.days && "工作量",
+            l.task.start !== r.task.start && "开工",
+            l.task.actual !== r.task.actual && "实际完成",
+            (l.release !== r.release ||
+              diff(l.task.delivery, r.task.delivery)) &&
+              "双阶段交付",
+            l.task.baseline !== r.task.baseline && "历史手填交期",
+            (l.project.review?.baseline ?? l.project.review?.original) !==
+              (r.project.review?.baseline ?? r.project.review?.original) &&
+              "项目基线",
+            l.end !== r.end && "预计交期",
+            diff(l.slots, r.slots) && "投入",
+            l.task.description !== r.task.description && "描述",
+            diff(l.task.skills, r.task.skills) && "技能",
+            diff(l.task.predecessors, r.task.predecessors) && "前置",
+            l.task.milestoneId !== r.task.milestoneId && "里程碑",
+            l.task.locked !== r.task.locked && "锁定",
+            l.task.rate !== r.task.rate && "日投入",
+          ].filter(Boolean);
+    const from = l?.task.actual || l?.end,
+      to = r?.task.actual || r?.end;
+    return {
+      id,
+      i: (r ?? l)!,
+      changes,
+      delta: from && to ? workdayDelta(from, to, after.calendar) : 0,
+    };
+  });
+  const changed = rows.filter((x) => x.changes.length);
+  const metadata = (d: Data) =>
+    d.projects.map((p) => ({
+      ...p,
+      rootTasks: undefined,
+      overheads: undefined,
+      features: p.features.map((f) => ({ ...f, tasks: undefined })),
+    }));
+  const conditions = [
+    "工作日历",
+    "成员与可用量",
+    "项目、阶段或汇总节点",
+  ].filter(
+    (_, i) =>
+      JSON.stringify([before.calendar, before.people, metadata(before)][i]) !==
+      JSON.stringify([after.calendar, after.people, metadata(after)][i]),
+  );
+  return (
+    <div className="versionDiff">
+      <div className="flex">
+        <strong>{changed.length} 项变化</strong>
+        <small>
+          全组超载 {a.conflicts.length} → {b.conflicts.length}{" "}
+          次（每人每天一次）
+        </small>
+        <button className="plain blue push" onClick={() => show(!all)}>
+          {all ? "只看变化" : "全部执行项"}
+        </button>
+      </div>
+      {conditions.length > 0 && <p>另有变化 · {conditions.join("、")}</p>}
+      {(all ? rows : changed).map(({ i, id, changes, delta }) => (
+        <article key={id}>
+          <b>{i.task.name}</b>{" "}
+          <small>
+            {i.project.name} · {changes.join("、") || "无变化"}
+          </small>
+          <div>原　{describe(a, id)}</div>
+          <div>新　{describe(b, id)}</div>
+          <small>
+            {Object.hasOwn(first, id) && "历史首次手填交期 " + first[id]}
+            {delta !== 0 &&
+              " · " +
+                (delta > 0 ? "延期 " : "提前 ") +
+                Math.abs(delta) +
+                " 工作日（按右侧版本日历）"}
+          </small>
+        </article>
+      ))}
+    </div>
+  );
+}
+const versionPageSize = 50;
+function mergeVersions(current: Revision[], page: Revision[]) {
+  const byRevision = new Map(current.map((x) => [x.revision, x]));
+  for (const item of page) byRevision.set(item.revision, item);
+  return [...byRevision.values()].sort((a, b) => b.revision - a.revision);
+}
+export function Versions() {
+  const { s, open, change, manager } = usePlan();
+  const [list, setList] = useState<{
+    versions: Revision[];
+    firstBaselines: Record<string, string>;
+    cursor?: number;
+  }>();
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [left, L] = useState<number>(),
+    [right, R] = useState<number>();
+  const [pair, setPair] = useState<{
+    a: number;
+    b: number;
+    before: Data;
+    after: Data;
+  }>();
+  const [error, fail] = useState(""),
+    [reason, setReason] = useState(""),
+    [busy, wait] = useState(false);
+  const [retry, refresh] = useState(0);
+  const [reviewVersion, reviewAt] = useState(s.revision);
+  const stale = !!reason && reviewVersion !== s.revision;
+  const group = s.id;
+  useEffect(() => {
+    let live = true;
+    api("versions", { group, limit: versionPageSize })
+      .then((x) => {
+        if (live)
+          setList((old) => {
+            // A collaborator may add versions while we compare older snapshots.
+            // Retain both selections, filling any gap from the new page boundary.
+            const overlap =
+              old &&
+              x.versions.some((v) => v.revision === old.versions[0]?.revision);
+            return {
+              firstBaselines: x.firstBaselines,
+              versions: mergeVersions(old?.versions ?? [], x.versions),
+              cursor: overlap
+                ? old.cursor
+                : x.hasMore
+                  ? x.versions.at(-1)?.revision
+                  : undefined,
+            };
+          });
+      })
+      .catch((e) => {
+        if (live) fail(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [group, s.revision, retry]);
+  async function loadEarlier() {
+    const beforeRevision = list?.cursor;
+    if (!beforeRevision || loadingMore) return;
+    setLoadingMore(true);
+    fail("");
+    try {
+      const page = await api("versions", {
+        group,
+        limit: versionPageSize,
+        beforeRevision,
+      });
+      setList((old) =>
+        old?.cursor === beforeRevision
+          ? {
+              ...old,
+              versions: mergeVersions(old.versions, page.versions),
+              cursor: page.hasMore ? page.versions.at(-1)?.revision : undefined,
+            }
+          : old,
+      );
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "未能读取更早版本");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+  const versions = list?.versions ?? [];
+  const a = left ?? versions[1]?.revision ?? versions[0]?.revision,
+    b = right ?? versions[0]?.revision;
+  useEffect(() => {
+    if (a === undefined || b === undefined) return;
+    let live = true;
+    Promise.all([a, b].map((revision) => api("version", { group, revision })))
+      .then(([l, r]) => {
+        if (live) setPair({ a, b, before: l.data, after: r.data });
+      })
+      .catch((e) => {
+        if (live) fail(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [group, a, b, retry]);
+  const select = (label: string, value: number, set: (x: number) => void) => (
+    <label>
+      {label}
+      <Select value={value} onChange={(e) => set(+e.target.value)}>
+        {versions.map((x) => (
+          <option key={x.revision} value={x.revision}>
+            V{x.revision} · {x.reason}
+          </option>
+        ))}
+      </Select>
+      {versions
+        .filter((x) => x.revision === value)
+        .map((x) => (
+          <small key={x.revision}>
+            {x.by} ·{" "}
+            {new Date(x.at).toLocaleString("zh-CN", {
+              timeZone: "Asia/Shanghai",
+            })}{" "}
+            · {x.reason}
+          </small>
+        ))}
+    </label>
+  );
+  return (
+    <Dialog
+      wide
+      title="版本对比与快照"
+      close={() => {
+        if (!busy) open();
+      }}
+    >
+      <div className="body versions">
+        {error && (
+          <div className="red" role="alert">
+            {error}{" "}
+            <button
+              className="btn"
+              onClick={() => {
+                fail("");
+                refresh(retry + 1);
+              }}
+            >
+              重试
+            </button>
+          </div>
+        )}
+        {versions.length > 0 && (
+          <div className="two">
+            {select("原版本", a, L)}
+            {select("对比版本", b, R)}
+          </div>
+        )}
+        {list?.cursor && (
+          <button className="btn" disabled={loadingMore} onClick={loadEarlier}>
+            {loadingMore ? "加载中…" : "加载更早版本"}
+          </button>
+        )}
+        {list && pair && pair.a === a && pair.b === b ? (
+          <Diff
+            before={pair.before}
+            after={pair.after}
+            first={list.firstBaselines}
+          />
+        ) : (
+          !error && (
+            <small>
+              {list && !versions.length ? "还没有版本记录" : "读取版本中…"}
+            </small>
+          )
+        )}
+      </div>
+      {(manager || s.me.projects.length > 0) && (
+        <footer
+          className="versionSave"
+          data-draft={reason.trim() ? "true" : undefined}
+        >
+          {stale && (
+            <button
+              className="btn"
+              onClick={() => {
+                L(undefined);
+                R(undefined);
+                reviewAt(s.revision);
+              }}
+            >
+              已更新，核对 V{s.revision}
+            </button>
+          )}
+          <input
+            aria-label="评审结论"
+            maxLength={100}
+            placeholder={"为正式计划 V" + s.revision + " 记录评审结论"}
+            value={reason}
+            onChange={(e) => {
+              if (!reason) reviewAt(s.revision);
+              setReason(e.target.value);
+            }}
+          />
+          <button
+            className="primary"
+            disabled={!reason.trim() || busy || stale}
+            onClick={async () => {
+              wait(true);
+              await change(reason.trim(), () => {}, false, "snapshot");
+              wait(false);
+            }}
+          >
+            保存评审快照
+          </button>
+        </footer>
+      )}
+    </Dialog>
+  );
+}

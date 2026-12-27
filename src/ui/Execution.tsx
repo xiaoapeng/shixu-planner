@@ -1,0 +1,549 @@
+import { projectBaseline, baselineNode } from "../domain/baselines";
+import { confirmDiscard } from "./discard";
+import { useMemo, useState } from "react";
+import { CheckCircle2, Clock3, CircleAlert, Play } from "lucide-react";
+import { groupSchedule } from "../domain/dependencies";
+import {
+  acceptanceWarnings,
+  executionLabel,
+  planLabel,
+  effortStages,
+  workHistoryPageSize,
+  type WorkEvent,
+  type Progress,
+} from "../domain/execution";
+import { today, validDate } from "../domain/plan";
+import { api, Dialog, usePlan } from "./common";
+import { FeatureLink } from "./FeaturePeek";
+import { taskMeasure } from "./taskLabels";
+import { renderDescription } from "./markdown";
+import { WorkLedger } from "./WorkLedger";
+import { DeliveryProgress } from "./DeliveryProgress";
+import "./Execution.css";
+
+const options = [
+  ["active", "确认开工", Play],
+  ["blocked", "报告阻塞", CircleAlert],
+  ["review", "申请完成", CheckCircle2],
+] as const;
+
+// Saving and reading a record can produce different JSON field orders.
+function sameProgress(a?: Progress, b?: Progress) {
+  return (
+    a?.task === b?.task &&
+    a?.at === b?.at &&
+    a?.status === b?.status &&
+    a?.note === b?.note &&
+    a?.remaining === b?.remaining
+  );
+}
+
+export function Execution() {
+  const { s, m, modal, open, workAction, jump } = usePlan();
+  const item = m.items.get(modal.id ?? "");
+  const plan = useMemo(() => groupSchedule(s.data), [s.data]);
+  const progress = s.work?.progress.find((p) => p.task === modal.id);
+  const [base, reset] = useState(() => ({
+    revision: s.revision,
+    owner: item?.task.owner,
+    mode: item?.task.mode,
+    progress,
+  }));
+  const [status, setStatus] = useState<Progress["status"] | "idle">(
+    progress?.status ?? "idle",
+  );
+  const [note, setNote] = useState(progress?.note ?? "");
+  const [remaining, setRemaining] = useState(
+    progress?.remaining?.toString() ?? "",
+  );
+  const [actual, setActual] = useState(today);
+  const [logging, setLogging] = useState(false);
+  const [flow, setFlow] = useState(false);
+  const [epoch, redraw] = useState(0);
+  const [saving, wait] = useState(false);
+  const editor =
+    !!item && (s.me.manager || s.me.projects.includes(item.project.id));
+  const own = !!item?.task.owner && s.work?.person === item.task.owner;
+  const eligible =
+    editor &&
+    !item?.task.delivery &&
+    !item?.task.actual &&
+    progress?.status === "review";
+  const warnings = useMemo(
+    () =>
+      eligible && modal.id && validDate(actual) && actual <= today()
+        ? acceptanceWarnings(s.data, modal.id, actual)
+        : [],
+    [eligible, modal.id, actual, s.data],
+  );
+  const close = () => {
+    if (!saving) open();
+  };
+  if (
+    !s.work ||
+    !item ||
+    item.project.id !== modal.sub ||
+    item.task.owner !== base.owner ||
+    (!editor && !own)
+  )
+    return (
+      <Dialog title="任务详情" close={close}>
+        <div className="body">
+          人员关联、任务或权限已变更，原操作已失效。请返回查看最新安排。
+        </div>
+      </Dialog>
+    );
+  const { task: t, project } = item;
+  const source = projectBaseline(s, project);
+  const target = item.overhead ? undefined : baselineNode(source, t.id);
+  const node = plan.graph.nodes.get(t.id)!;
+  const risk = plan.rows.get(t.id);
+  const canReport = own && !t.actual && !item.overhead;
+  const events =
+    s.work.events?.filter((e) => e.project === project.id && e.task === t.id) ??
+    [];
+  const historyCount =
+    s.work.historyCounts?.[project.id + "/" + t.id] ?? events.length;
+  const busy = saving || logging || flow;
+  const canAccept = eligible;
+  const stale = base.revision !== s.revision;
+  const changed =
+    status !== (base.progress?.status ?? "idle") ||
+    note !== (base.progress?.note ?? "") ||
+    remaining !== (base.progress?.remaining?.toString() ?? "");
+  const dirty = canReport && changed;
+  const feedbackDraft = dirty || (canAccept && actual !== today());
+  const hasDraft = feedbackDraft || logging || flow;
+  const invalid =
+    status === "blocked" && !note.trim()
+      ? "请说明遇到了什么阻塞。"
+      : status === "review" && !item.end
+        ? "请先安排日期，再申请完成。"
+        : "";
+  async function reload() {
+    if (hasDraft && !(await confirmDiscard("载入最新记录会覆盖未保存的反馈。")))
+      return;
+    reset({ revision: s.revision, owner: t.owner, progress, mode: t.mode });
+    setStatus(progress?.status ?? "idle");
+    setNote(progress?.note ?? "");
+    setRemaining(progress?.remaining?.toString() ?? "");
+    setActual(today());
+    setLogging(false);
+    setFlow(false);
+    redraw(epoch + 1);
+  }
+  async function submit(accept: boolean) {
+    if (busy || stale) return;
+    wait(true);
+    const common = { task: t.id, revision: base.revision };
+    try {
+      if (accept) await workAction({ ...common, op: "accept", actual });
+      else
+        await workAction({
+          ...common,
+          op: "progress",
+          status,
+          ...(status !== "idle" && {
+            note: note.trim() || undefined,
+            remaining: t.mode
+              ? undefined
+              : status === "review"
+                ? 0
+                : remaining
+                  ? Number(remaining)
+                  : undefined,
+          }),
+        });
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <Dialog title="任务详情" close={close}>
+      <form
+        className="executionForm"
+        data-draft={hasDraft ? "" : undefined}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canReport && dirty && !invalid) void submit(false);
+        }}
+      >
+        <div className="body">
+          <section>
+            <small>
+              {item.overhead
+                ? project.name + " / 公共投入"
+                : (plan.graph.nodes.get(node.parentId)?.path ?? project.name)}
+            </small>
+            <h3>{t.name}</h3>
+            <div className="executionFacts">
+              <div>
+                <small>计划状态</small>
+                <strong>{planLabel(item, today())}</strong>
+              </div>
+              <div>
+                <small>执行状态</small>
+                <strong data-state={t.actual ? "done" : progress?.status}>
+                  {item.overhead ? "公共投入" : executionLabel(t, progress)}
+                </strong>
+              </div>
+            </div>
+            <p>
+              {item.start ? item.start + " 至 " + item.end : "尚未排期"} ·{" "}
+              {taskMeasure(t)}
+            </p>
+            <p>
+              {m.people.get(t.owner)?.name ?? "待分配"}
+              {target?.due &&
+                source &&
+                " · " +
+                  (source.revision === project.review?.original
+                    ? "立项"
+                    : "批准") +
+                  "基线 V" +
+                  source.revision +
+                  " · " +
+                  target.due}
+              {target?.relation === "added" && " · 基线后新增"}
+              {t.actual && " · 实际完成 " + t.actual}
+            </p>
+          </section>
+          {stale && (
+            <div role="alert" className="executionNotice">
+              工作组已更新。请核对最新日期和执行反馈，再继续编辑。
+              {dirty &&
+                base.mode === t.mode &&
+                sameProgress(progress, base.progress) && (
+                  <button
+                    type="button"
+                    className="plain blue"
+                    onClick={() => reset({ ...base, revision: s.revision })}
+                  >
+                    保留输入继续编辑
+                  </button>
+                )}
+              <button type="button" className="plain blue" onClick={reload}>
+                载入最新记录
+              </button>
+            </div>
+          )}
+          {t.delivery && (
+            <DeliveryProgress
+              key={"flow" + epoch}
+              item={item}
+              disabled={stale || saving || logging || feedbackDraft}
+              onDirty={setFlow}
+            />
+          )}
+          <WorkLedger
+            key={"ledger" + epoch}
+            item={item}
+            disabled={stale || saving || flow || feedbackDraft}
+            onDirty={setLogging}
+            onSaved={(revision) => reset({ ...base, revision })}
+          />
+          {progress && (
+            <div className="executionLog">
+              <small>
+                <Clock3 size={14} /> 最近反馈 ·{" "}
+                {new Date(progress.at).toLocaleString("zh-CN", {
+                  timeZone: "Asia/Shanghai",
+                  hour12: false,
+                })}{" "}
+                北京时间
+              </small>
+              {progress.note && <p>{progress.note}</p>}
+              {progress.remaining !== undefined && (
+                <p>剩余 {progress.remaining} 人日</p>
+              )}
+            </div>
+          )}
+          {canAccept && (
+            <section className="executionAccept">
+              <label>
+                实际完成日期
+                <input
+                  type="date"
+                  min="2000-01-01"
+                  max={today()}
+                  value={actual}
+                  onChange={(e) => setActual(e.target.value)}
+                  disabled={busy || stale}
+                />
+              </label>
+              {actual && actual < item.start && (
+                <p>早于计划开始日，请核实日期。</p>
+              )}
+              <small>
+                验收会登记实际完成日，保留原排期与计划投入。当前反馈将清除。
+              </small>
+              {!!warnings.length && (
+                <div className="executionNotice" role="alert">
+                  <strong>验收将影响 {warnings.length} 项约束</strong>
+                  <ul>
+                    {warnings.map((line, index) => (
+                      <li key={index}>{line}</li>
+                    ))}
+                  </ul>
+                  相关任务不会自动改期，请在交付风险中核对。
+                </div>
+              )}
+              <button
+                type="button"
+                className="primary"
+                disabled={
+                  stale ||
+                  busy ||
+                  dirty ||
+                  !validDate(actual) ||
+                  actual > today()
+                }
+                onClick={() => void submit(true)}
+              >
+                {warnings.length ? "保留风险并验收" : "确认验收"}
+              </button>
+            </section>
+          )}
+          {canReport && (
+            <fieldset disabled={stale || busy} className="executionActions">
+              <legend>我的反馈</legend>
+              <div>
+                {options
+                  .filter(
+                    ([id]) =>
+                      id !== "review" ||
+                      !t.delivery ||
+                      (t.delivery.actual && !t.delivery.repairing && !editor),
+                  )
+                  .map(([id, label, Icon]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={status === id}
+                      onClick={() => setStatus(id)}
+                    >
+                      <Icon size={16} />
+                      {id === "active" && progress?.status === "blocked"
+                        ? "恢复进行"
+                        : id === "active" && progress?.status === "active"
+                          ? "进行中"
+                          : id === "active" && t.delivery?.actual
+                            ? "更新进展"
+                            : id === "review" && t.delivery
+                              ? "申请交付"
+                              : label}
+                    </button>
+                  ))}
+              </div>
+              {status !== "idle" && (
+                <>
+                  {status !== "review" && !t.mode && (
+                    <label>
+                      剩余工作量（人日）
+                      <input
+                        type="number"
+                        min={0}
+                        max={3000}
+                        step={0.01}
+                        inputMode="decimal"
+                        value={remaining}
+                        placeholder="未估算"
+                        onChange={(e) => setRemaining(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <label>
+                    反馈说明
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      required={status === "blocked"}
+                      placeholder={
+                        status === "blocked"
+                          ? "请说明卡在哪里，需要谁协助"
+                          : "可选，记录进展或验收说明"
+                      }
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                  </label>
+                  <small>
+                    {invalid ||
+                      (status === "review"
+                        ? "保存后进入待验收。项目编辑者验收后才会登记实际完成。"
+                        : "反馈仅本人和项目管理人员可见，不改变排期或人力。")}
+                  </small>
+                </>
+              )}
+              {base.progress &&
+                (status !== "idle" ? (
+                  <button
+                    className="plain"
+                    type="button"
+                    onClick={() => setStatus("idle")}
+                  >
+                    撤回反馈
+                  </button>
+                ) : (
+                  <p className="executionNotice">
+                    保存后清空本次反馈。
+                    {t.delivery?.actual
+                      ? "保留交付阶段。"
+                      : "执行状态恢复为未开始。"}
+                  </p>
+                ))}
+            </fieldset>
+          )}
+          {events.length > 0 && (
+            <details className="executionHistory">
+              <summary>流转与投入记录 · {historyCount} 条</summary>
+              <HistoryRows
+                key={JSON.stringify([
+                  s.id,
+                  s.me.id,
+                  s.work.person,
+                  s.revision,
+                  project.id,
+                  t.id,
+                ])}
+                project={project.id}
+                task={t.id}
+                recent={events}
+                count={historyCount}
+              />
+            </details>
+          )}
+          {t.description && (
+            <details>
+              <summary>特性描述</summary>
+              <article
+                className="mdPreview"
+                dangerouslySetInnerHTML={{
+                  __html: renderDescription(t.description),
+                }}
+              />
+            </details>
+          )}
+          {!!risk?.rules.length && (
+            <section className="executionRules">
+              <strong>前置依赖</strong>
+              {risk.rules.map((r) => (
+                <div key={r.target.id + "/" + r.source.id}>
+                  <FeatureLink node={r.source}>{r.source.path}</FeatureLink>
+                  <small>
+                    {r.gate === "release" ? "开发准出 · " : ""}
+                    {r.type} +{r.lag} 工作日
+                    {risk.violations.some((v) => v.rule === r) && " · 需核对"}
+                  </small>
+                </div>
+              ))}
+            </section>
+          )}
+          <button
+            type="button"
+            className="plain blue"
+            disabled={saving}
+            onClick={async () => {
+              if (
+                !hasDraft ||
+                (await confirmDiscard("前往项目时间轴后，未保存的反馈将丢失。"))
+              )
+                jump(t.id);
+            }}
+          >
+            在「{project.name}」查看排期
+          </button>
+        </div>
+        <footer>
+          <button
+            type="button"
+            className="btn"
+            disabled={saving}
+            onClick={close}
+          >
+            {dirty ? "取消" : "关闭详情"}
+          </button>
+          {canReport && (
+            <button
+              type="submit"
+              className="primary push"
+              disabled={!!invalid || !dirty || busy || stale}
+            >
+              保存反馈
+            </button>
+          )}
+        </footer>
+      </form>
+    </Dialog>
+  );
+}
+
+// Keep the disclosure open on refresh, but never append pages fetched for a
+// previous account or revision to the current task's history.
+function HistoryRows({
+  project,
+  task,
+  recent,
+  count,
+}: {
+  project: string;
+  task: string;
+  recent: WorkEvent[];
+  count: number;
+}) {
+  const { s } = usePlan();
+  const [older, setOlder] = useState<WorkEvent[]>([]);
+  const [loading, wait] = useState(false);
+  const [error, fail] = useState("");
+  // The summary can include one older workflow step for date validation.
+  const rows = recent.slice(-workHistoryPageSize).reverse().concat(older);
+  async function load() {
+    if (loading) return;
+    wait(true);
+    fail("");
+    try {
+      const { events } = await api("workHistory", {
+        group: s.id,
+        viewer: s.me.id,
+        revision: s.revision,
+        project,
+        task,
+        offset: rows.length,
+      });
+      if (!events.length) throw Error("记录已变化，请重新打开任务。");
+      setOlder(older.concat(events));
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "读取失败，请重试。");
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <div className="wlHistory">
+      {rows.map((e, i) => (
+        <div key={i}>
+          <strong>
+            {e.stage
+              ? effortStages[e.stage] + " " + e.days + " 人日"
+              : e.action}
+          </strong>
+          <span>{e.day}</span>
+          <small>
+            {e.by} ·{" "}
+            {new Date(e.at).toLocaleString("zh-CN", {
+              timeZone: "Asia/Shanghai",
+              hour12: false,
+            })}{" "}
+            北京时间
+          </small>
+        </div>
+      ))}
+      {error && <small role="alert">{error}</small>}
+      {rows.length < count && (
+        <button type="button" className="btn" disabled={loading} onClick={load}>
+          {loading ? "加载中…" : "加载更早记录"}
+        </button>
+      )}
+    </div>
+  );
+}

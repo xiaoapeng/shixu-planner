@@ -1,3 +1,7 @@
+import { confirmDiscard } from "./discard";
+export { ProjectPeople } from "./ProjectPeople";
+import { Workload } from "./Workload";
+import { BindingAction, duplicateNames } from "./Binding";
 import React, { useState } from "react";
 import {
   Plus,
@@ -5,156 +9,28 @@ import {
   ChevronRight,
   Download,
   Upload,
-  TriangleAlert,
   Users,
   CalendarDays,
-  Settings2,
   Check,
   RotateCcw,
 } from "lucide-react";
-import { usePlan, Unit, Avatar, download } from "./common";
+import { usePlan, useUndo, Avatar, download } from "./common";
 import {
-  today,
   week,
   add,
   diff,
-  md,
-  capacity,
-  fmt,
   range,
-  key,
+  today,
   work,
   official,
   parseCalendar,
   type Calendar as Cal,
 } from "../domain/plan";
-export function ProjectPeople() {
-  const { p, m, s, amount, open, jump } = usePlan();
-  const items = [...m.items.values()].filter((i) => i.project.id === p.id);
-  const rows = [...s.data.people, undefined]
-    .map((person) => {
-      const tasks = items.filter((i) => i.task.owner === (person?.id || ""));
-      const assigned = tasks.filter((t) => t.start && person);
-      const sum = assigned.reduce((n, t) => n + t.task.days, 0);
-      const peak = Math.max(
-        0,
-        ...assigned.flatMap((i) =>
-          i.slots.map((slot) =>
-            m.cells
-              .get(key(person!.id, slot.day))!
-              .items.filter((t) => t.item.project.id === p.id)
-              .reduce((n, e) => n + e.load, 0),
-          ),
-        ),
-      );
-      return { person, tasks, sum, peak };
-    })
-    .filter((r) => r.tasks.length);
-  const total = rows.reduce((n, r) => n + r.sum, 0);
-  return (
-    <section className="panel report">
-      <header>
-        <h2>项目人力</h2>
-        <Unit />
-      </header>
-      <div className="summary">
-        {[
-          ["已投入成员", rows.filter((x) => x.sum > 0).length + " 人"],
-          ["已排期投入", amount(total)],
-          [
-            "待落实工作量",
-            amount(items.reduce((n, i) => n + i.task.days, 0) - total),
-          ],
-          [
-            "冲突特性",
-            items.filter((i) => m.errors.has(i.task.id)).length + " 项",
-          ],
-        ].map(([k, v]) => (
-          <div key={k}>
-            <small>{k}</small>
-            <h2>{v}</h2>
-          </div>
-        ))}
-      </div>
-      <div className="tableWrap">
-        <table>
-          <thead>
-            <tr>
-              {[
-                "成员",
-                "已排工作量",
-                "投入占比",
-                "单日峰值",
-                "负责特性 · 每日投入",
-              ].map((t) => (
-                <th key={t}>{t}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.person?.id || "-"}>
-                <td>
-                  <span className="flex">
-                    <Avatar p={r.person} />
-                    {r.person?.name || "未指派"}
-                  </span>
-                </td>
-                <td>{amount(r.sum)}</td>
-                <td>
-                  <progress max={total || 1} value={r.sum} />{" "}
-                  {total ? fmt((r.sum * 100) / total) : 0}%
-                </td>
-                <td>{fmt(r.peak)}</td>
-                <td>
-                  <div className="chips">
-                    {r.tasks.map((i) => (
-                      <button
-                        key={i.task.id}
-                        onClick={() => jump(i.task.id)}
-                        className={"chip c" + i.feature.color}
-                      >
-                        {i.task.name} · {i.start ? i.task.rate : "未排期"}
-                      </button>
-                    ))}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {!rows.length && <p className="empty">添加特性后可查看人力投入</p>}
-      <p className="hint">
-        按已指派且已排期的 L3 统计，单日峰值仅合计本项目。1 人月 = 21.75 人天。
-      </p>
-    </section>
-  );
-}
 export function People() {
-  const { s, m, manager, amount, open } = usePlan();
-  const [pool, show] = useState(false),
-    [first, set] = useState(s.data.projects[0]?.from || today());
-  const days = range(14).map((i) => add(first, i));
-  const rows = s.data.people.map((p) => {
-    const cells = days.map((d) => {
-      const cell = m.cells.get(key(p.id, d));
-      return {
-        d,
-        cap: work(d, s.data.calendar) ? capacity(p, d) : 0,
-        value: cell?.used || 0,
-        cell,
-      };
-    });
-    return {
-      p,
-      cells,
-      cap: cells.reduce((n, c) => n + c.cap, 0),
-      sum: cells.reduce((n, c) => n + c.value, 0),
-    };
-  });
-  const capacitySum = rows.reduce((n, r) => n + r.cap, 0),
-    sum = rows.reduce((n, r) => n + r.sum, 0);
+  const { s, manager, open } = usePlan();
+  const [pool, show] = useState(false);
+  const rows = s.data.people;
+  const duplicates = duplicateNames(rows);
   return (
     <>
       <div className="heading">
@@ -179,120 +55,11 @@ export function People() {
           人力池
         </button>
       </div>
-      <section className="panel report">
-        {!pool ? (
-          <>
-            <header className="wrap">
-              <div className="flex">
-                <button className="btn" onClick={() => set(today())}>
-                  今天
-                </button>
-                <button className="icon" onClick={() => set(add(first, -14))}>
-                  <ChevronLeft />
-                </button>
-                <input
-                  className="short"
-                  type="date"
-                  value={first}
-                  onChange={(e) => {
-                    if (e.target.value) set(e.target.value);
-                  }}
-                />{" "}
-                至 {md(days[13])}
-                <button className="icon" onClick={() => set(add(first, 14))}>
-                  <ChevronRight />
-                </button>
-              </div>
-              <div className="flex">
-                <button
-                  className="warning"
-                  onClick={() => open("allConflicts")}
-                >
-                  <TriangleAlert />
-                  全组冲突 {m.conflicts.length} 人次
-                </button>
-                <Unit />
-              </div>
-            </header>
-            <div className="summary">
-              {[
-                ["人力池", rows.length + " 人"],
-                ["区间可用总量", amount(capacitySum)],
-                ["区间已安排", amount(sum)],
-                [
-                  "整体负荷率",
-                  capacitySum ? fmt((sum / capacitySum) * 100) + "%" : "—",
-                ],
-              ].map(([k, v]) => (
-                <div key={k}>
-                  <small>{k}</small>
-                  <h2>{v}</h2>
-                </div>
-              ))}
-            </div>
-            <div className="tableWrap">
-              <table className="heat">
-                <thead>
-                  <tr>
-                    <th>成员</th>
-                    {days.map((d) => (
-                      <th key={d}>
-                        {md(d)}
-                        <br />
-                        {"日一二三四五六"[week(d)]}
-                      </th>
-                    ))}
-                    <th>已用 / 可用</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(({ p, cells, sum, cap }) => (
-                    <tr key={p.id}>
-                      <td>
-                        <button
-                          className="plain"
-                          onClick={() => open("person", p.id)}
-                        >
-                          <Avatar p={p} />
-                          {p.name}
-                        </button>
-                      </td>
-                      {cells.map(({ d, value, cap, cell }) => (
-                        <td key={d}>
-                          <button
-                            title={d + " · " + value + " / " + cap + " 人天"}
-                            disabled={!cell}
-                            className={
-                              "load " +
-                              (value > cap
-                                ? "over"
-                                : value === cap && cap
-                                  ? "filled"
-                                  : value
-                                    ? "part"
-                                    : !cap
-                                      ? "zero"
-                                      : "")
-                            }
-                            onClick={() => open("cell", p.id, "", d)}
-                          >
-                            {value || "–"}
-                          </button>
-                        </td>
-                      ))}
-                      <td>
-                        {amount(sum)} / {amount(cap)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="hint">
-              每日格内为实际安排的人天。蓝色为满载，浅蓝为部分投入，红色为超载。点击有投入的日期查看所有关联特性。
-            </p>
-          </>
-        ) : (
+      <section className="panel report peopleReport">
+        <div hidden={pool}>
+          <Workload />
+        </div>
+        {pool && (
           <>
             <header>
               <h2>组内成员 · {rows.length}</h2>
@@ -313,17 +80,18 @@ export function People() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ p }) => (
+                  {rows.map((p) => (
                     <tr key={p.id}>
                       <td>
                         <span className="flex">
                           <Avatar p={p} />
                           {p.name}
                         </span>
+                        {duplicates.has(p.name) && <small>编号 {p.id}</small>}
                       </td>
                       <td>{p.role || "—"}</td>
-                      <td>{p.rate}</td>
-                      <td>
+                      <td data-label="默认人力">{p.rate}</td>
+                      <td data-label="特殊时段与可用人力">
                         {p.windows.map((w) => (
                           <div key={w.from}>
                             {w.from} 至 {w.to} · {w.rate}
@@ -332,12 +100,15 @@ export function People() {
                         {!p.windows.length && "—"}
                       </td>
                       <td>
-                        <button
-                          className="plain blue"
-                          onClick={() => open("person", p.id)}
-                        >
-                          {manager ? "编辑" : "查看"}
-                        </button>
+                        <div className="poolActions">
+                          <button
+                            className="plain blue"
+                            onClick={() => open("person", p.id)}
+                          >
+                            {manager ? "编辑" : "查看"}
+                          </button>
+                          <BindingAction person={p.id} />
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -351,18 +122,92 @@ export function People() {
     </>
   );
 }
-export function Calendar() {
-  const { s, manager, change, notify } = usePlan();
+export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
+  const { s, manager, change, undo, undoable, modal } = usePlan();
   const [year, setYear] = useState("2027"),
+    [month, setMonth] = useState(() =>
+      today().startsWith("2027-") ? String(Number(today().slice(5, 7))) : "1",
+    ),
     [draft, stage] = useState<Cal | null>(null),
     [error, setError] = useState("");
-  const [base, lock] = useState(s.revision);
+  const [base, lock] = useState(s.data.calendar);
   const cal = draft || s.data.calendar;
+  const [previous, remember] = useState<Cal | null | undefined>(undefined);
+  const [applying, setApplying] = useState(false);
+  const touchedDay = React.useRef<HTMLButtonElement | null>(null);
+  const actions = React.useRef<HTMLDivElement>(null);
+  const importRequest = React.useRef(0);
+  React.useLayoutEffect(() => {
+    // Never apply a late file to a different year or a newer draft.
+    importRequest.current++;
+  }, [year, draft, applying, s.data.calendar, manager]);
+  const dirty = draft !== null;
+  React.useLayoutEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
+  function undoDraft() {
+    if (previous === undefined) return;
+    stage(previous);
+    remember(undefined);
+    setError("");
+  }
+  function clearDraft() {
+    stage(null);
+    remember(undefined);
+    setError("");
+  }
+  useUndo(
+    modal.kind || applying
+      ? undefined
+      : draft
+        ? previous !== undefined
+          ? undoDraft
+          : undefined
+        : undoable
+          ? undo
+          : undefined,
+  );
+  React.useLayoutEffect(() => {
+    const day = touchedDay.current;
+    touchedDay.current = null;
+    if (!day || !actions.current) return;
+    const overlap =
+      day.getBoundingClientRect().bottom -
+      actions.current.getBoundingClientRect().top;
+    if (overlap > 0) window.scrollBy(0, overlap + 6);
+  }, [draft]);
+  async function applyCalendar() {
+    if (applying || !manager || !draft) return;
+    if (JSON.stringify(s.data.calendar) !== JSON.stringify(base))
+      return setError(
+        "工作日历已被修改。可先导出当前草稿，再放弃更改并核对最新日历。",
+      );
+    setApplying(true);
+    try {
+      if (
+        await change("更新 " + year + " 年日历", (d) => {
+          d.calendar = draft;
+        })
+      )
+        clearDraft();
+    } finally {
+      setApplying(false);
+    }
+  }
   const start = year + "-01-01",
     days = range(diff(+year + 1 + "-01-01", start)).map((i) => add(start, i));
+  function stageChanges(next: Cal) {
+    const original = draft ? base : s.data.calendar;
+    const dates = new Set([...Object.keys(next), ...Object.keys(original)]);
+    if (Array.from(dates).some((d) => work(d, next) !== work(d, original)))
+      stage(next);
+    else clearDraft();
+  }
   function replace(c: Cal) {
-    lock(s.revision);
-    stage({
+    remember(draft);
+    if (!draft) lock(s.data.calendar);
+    stageChanges({
       ...Object.fromEntries(
         Object.entries(s.data.calendar).filter(([d]) => !d.startsWith(year)),
       ),
@@ -396,50 +241,42 @@ export function Calendar() {
                 <Upload />
                 导入年度 CSV
                 <input
+                  disabled={applying}
                   type="file"
                   hidden
                   accept=".csv"
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
                     e.target.value = "";
+                    const request = ++importRequest.current;
                     if (f)
                       try {
-                        replace(parseCalendar(await f.text(), year));
-                      } catch (err: any) {
-                        setError(err.message);
+                        const csv = await f.text();
+                        if (request === importRequest.current)
+                          replace(parseCalendar(csv, year));
+                      } catch (err) {
+                        if (request !== importRequest.current) return;
+                        setError(
+                          err instanceof Error ? err.message : "无法导入日历",
+                        );
                       }
                   }}
                 />
               </label>
-              <button
-                disabled={!draft}
-                className="primary"
-                onClick={async () => {
-                  if (s.revision !== base)
-                    return setError("工作组已有修改，请先放弃并重新核对日历");
-                  if (
-                    await change("更新 " + year + " 年日历", (d) => {
-                      d.calendar = cal;
-                    })
-                  ) {
-                    stage(null);
-                    setError("");
-                  }
-                }}
-              >
-                <Check />
-                应用更改
-              </button>
             </>
           )}
         </div>
       </div>
-      <section className="panel calendarPanel">
+      <section
+        className="panel calendarPanel"
+        data-draft={draft ? "true" : undefined}
+      >
         <header className="wrap">
           <div className="flex">
             <button
               className="icon"
               disabled={!!draft || year === "2000"}
+              aria-label="上一年"
               onClick={() => setYear(String(+year - 1))}
             >
               <ChevronLeft />
@@ -448,21 +285,31 @@ export function Calendar() {
             <button
               className="icon"
               disabled={!!draft || year === "2099"}
+              aria-label="下一年"
               onClick={() => setYear(String(+year + 1))}
             >
               <ChevronRight />
             </button>
+            <select
+              className="mobileOnly monthPicker"
+              aria-label="查看月份"
+              value={month}
+              onChange={(e) => setMonth(e.target.value)}
+            >
+              {range(12).map((k) => (
+                <option key={k} value={k + 1}>
+                  {k + 1} 月
+                </option>
+              ))}
+              <option value="all">全年</option>
+            </select>
             <span>共 {days.filter((d) => work(d, cal)).length} 个工作日</span>
           </div>
           <div className="flex">
-            {draft && (
-              <button className="btn" onClick={() => stage(null)}>
-                放弃更改
-              </button>
-            )}
             {manager && (
               <button
                 className="plain blue"
+                disabled={applying}
                 onClick={() => replace(year === "2027" ? official() : {})}
               >
                 <RotateCcw />
@@ -483,17 +330,33 @@ export function Calendar() {
           ) : (
             "未单独指定的日期按周一至周五工作。"
           )}
-          　红色休息，蓝色补班。
+          灰色为普通周末，红色为工作日调休，蓝色为周末补班。
           {manager &&
             "点击日期切换休班。应用后将重算全组排期和冲突。CSV 每天一行，首行 date,type，类型为 work 或 rest。"}
         </p>
-        {error && <p className="error">{error}</p>}
+        {error && !draft && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
         <div className="months">
           {range(12).map((k) => {
             const list = days.filter((d) => +d.slice(5, 7) === k + 1);
             return (
-              <div key={k}>
-                <strong>{k + 1} 月</strong>
+              <div
+                key={k}
+                className={
+                  month !== "all" && Number(month) !== k + 1
+                    ? "otherMonth"
+                    : undefined
+                }
+              >
+                <div className="monthTitle">
+                  <strong>{k + 1} 月</strong>
+                  <small>
+                    {list.filter((d) => work(d, cal)).length} 个工作日
+                  </small>
+                </div>
                 <div className="month">
                   {[..."一二三四五六日"].map((t) => (
                     <small key={t}>{t}</small>
@@ -504,15 +367,20 @@ export function Calendar() {
                   {list.map((d) => (
                     <button
                       key={d}
-                      disabled={!manager}
-                      title={d}
-                      onClick={() => {
-                        if (!draft) lock(s.revision);
-                        stage({ ...cal, [d]: !work(d, cal) });
+                      disabled={!manager || applying}
+                      title={d + (work(d, cal) ? " 工作日" : " 休息日")}
+                      aria-label={d + (work(d, cal) ? " 工作日" : " 休息日")}
+                      onClick={(event) => {
+                        touchedDay.current = event.currentTarget;
+                        remember(draft);
+                        if (!draft) lock(s.data.calendar);
+                        stageChanges({ ...cal, [d]: !work(d, cal) });
                       }}
                       className={
                         !work(d, cal)
-                          ? "restDay"
+                          ? week(d) % 6 === 0
+                            ? "weekendDay"
+                            : "restDay"
                           : week(d) % 6 === 0
                             ? "extraDay"
                             : ""
@@ -527,6 +395,45 @@ export function Calendar() {
           })}
         </div>
       </section>
+      {draft && (
+        <div className="calendarActions" ref={actions}>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="flex">
+            <strong>日历未应用</strong>
+            <button
+              className="btn"
+              onClick={undoDraft}
+              disabled={applying || previous === undefined}
+            >
+              撤回上一步
+            </button>
+            <button
+              className="plain"
+              disabled={applying}
+              onClick={async () => {
+                if (await confirmDiscard("全部未应用的日历更改将丢失。"))
+                  clearDraft();
+              }}
+            >
+              放弃更改
+            </button>
+            {manager && (
+              <button
+                className="primary"
+                disabled={applying}
+                onClick={applyCalendar}
+              >
+                <Check />
+                {applying ? "正在应用" : "应用更改"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 }

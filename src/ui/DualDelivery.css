@@ -1,0 +1,322 @@
+.dualChoice,
+.dualOptions,
+.dualWork,
+.repairCurve,
+.dualTiming,
+.dualSplit,
+.dualBudget {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.dualWork {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+  color: #465978;
+}
+.dualWork .plain {
+  margin-left: auto;
+  padding: 3px 0;
+  font-size: 13px;
+}
+.dualOptions {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.dualGates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid #dbe5f6;
+  border-radius: 12px;
+  background: linear-gradient(108deg, #f0f6ff, #f0fcf8);
+  overflow: hidden;
+}
+.dualGates > div {
+  display: grid;
+  position: relative;
+  padding: 12px 14px;
+  gap: 5px;
+  align-content: start;
+  font-size: 12px;
+  color: #365a87;
+}
+.dualGates > div + div {
+  color: #1a6c5b;
+  border-left: 1px solid #dbe5f6;
+}
+.dualGates strong {
+  font-size: 17px;
+  letter-spacing: -0.3px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.dualGates > div > svg {
+  position: absolute;
+  left: -12px;
+  top: calc(50% - 12px);
+  width: 24px;
+  height: 24px;
+  border: 1px solid #dbe5f6;
+  border-radius: 50%;
+  padding: 4px;
+  background: white;
+  color: #587099;
+}
+.dualGates small b {
+  display: inline-block;
+}
+.planner .taskLayout .dualOptions fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.dualSplit,
+.dualTiming,
+.repairControls {
+  display: grid;
+  align-items: end;
+  gap: 10px;
+}
+.dualSplit {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+}
+.dualTiming {
+  grid-template-columns: minmax(0, 0.64fr) minmax(0, 0.8fr) minmax(0, 1.35fr);
+}
+.dualOptions .dualSplit input,
+.dualOptions .dualTiming input,
+.dualOptions select {
+  padding-left: 8px;
+}
+.dualOptions select {
+  padding-right: 22px;
+}
+.dualSplit > div {
+  display: grid;
+  gap: 6px;
+}
+.dualQuick {
+  display: flex;
+  background: #f1f4fb;
+  padding: 3px;
+  border-radius: 8px;
+  height: 39px;
+}
+.dualQuick button {
+  flex: 1;
+  font-size: 12px;
+  padding: 0 3px;
+  border-radius: 6px;
+  min-width: 0;
+  color: #536984;
+}
+.dualQuick button[aria-pressed="true"],
+.dualQuick button:enabled:hover {
+  background: white;
+  box-shadow: 0 1px 4px #1d467724;
+  color: #1854ae;
+  font-weight: 600;
+}
+.dualBudget {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.dualBudget div {
+  flex-basis: 100%;
+  height: 7px;
+  background: #e4973a;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.dualBudget i {
+  display: block;
+  background: #377be6;
+  height: 100%;
+}
+.dualBudget span {
+  color: #245fc1;
+}
+.dualBudget span + span {
+  color: #9c5509;
+}
+.dualBudget b {
+  margin-left: auto;
+  font-weight: 550;
+}
+.dualOptions p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #556884;
+  margin: 0;
+}
+.dualOptions .modeWarning {
+  color: #874600;
+}
+.repairCurve {
+  background: #fff9f0;
+  color: #80430c;
+  border-radius: 10px;
+  padding: 10px;
+  display: grid;
+  gap: 10px;
+}
+.repairDays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.repairDays button {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  border-radius: 5px;
+  padding: 4px 0;
+  min-width: 0;
+  grid-template-columns: 100%;
+  overflow: hidden;
+}
+.repairDays button[aria-pressed="true"] {
+  outline: 1px solid #d97a14;
+  background: white;
+}
+.repairDays i {
+  width: 100%;
+  height: 50px;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid #ddb78b;
+}
+.repairDays b {
+  width: 100%;
+  background: #e8993b;
+}
+.repairControls {
+  grid-template-columns: 90px minmax(40px, 1fr) auto auto;
+  gap: 7px;
+}
+.repairControls input[type="range"] {
+  accent-color: #cc6d13;
+  padding: 0;
+}
+.repairControls button.plain {
+  font-size: 12px;
+  padding: 0;
+  min-height: 38px;
+}
+.repairCurve .plain {
+  font-size: 12px;
+}
+.waveDay.repairDay .waveFill {
+  background: linear-gradient(#efa23abf, #ffdb9d8a);
+}
+.waveDay.repairDay .wavePoint {
+  border-color: #bd6815;
+  background: #fff3db;
+}
+.waveDay.repairDay .waveValue {
+  color: #94510c;
+}
+.matrix .row.dualRow.withDelivery {
+  height: 86px;
+}
+.matrix .row.dualRow.withDelivery .lane > .bar {
+  top: 32%;
+}
+.matrix .row .bar.dualBar .dualWave {
+  height: 9px;
+  opacity: 1;
+}
+.matrix .dualRow .releaseMeta {
+  color: #205fb3;
+}
+.matrix .dualRow .releaseComparison {
+  bottom: 29px;
+  color: #2168c6;
+}
+.matrix .dualRow .finalComparison {
+  color: #168362;
+}
+.matrix .dualRow :is(.releaseComparison, .finalComparison).later {
+  color: #c3472f;
+}
+.matrix .dualRow :is(.releaseComparison, .finalComparison).earlier {
+  color: #14765b;
+}
+.matrix .dualRow .releaseComparison .duePin {
+  transform: translate(-50%, -45%) rotate(45deg);
+  border-radius: 2px;
+  width: 10px;
+  height: 10px;
+}
+@media (max-width: 680px) {
+  .dualTiming {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .dualTiming label:last-child {
+    grid-column: 1/-1;
+  }
+  .dualQuick button {
+    font-size: 11px;
+    padding: 0 1px;
+  }
+  .dualGates > div {
+    padding-inline: 12px 4px;
+  }
+  .dualGates strong {
+    font-size: 15px;
+  }
+  .repairControls {
+    grid-template-columns: 100px minmax(0, 1fr);
+  }
+  .repairDays button {
+    font-size: 11px;
+  }
+}
+.waveDay.freedDay .waveFill {
+  background: repeating-linear-gradient(
+    125deg,
+    #cbd7e7aa 0 4px,
+    #edf1f6 4px 8px
+  );
+}
+.sheet footer .dualLegend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dualLegend b {
+  font-size: 12px;
+  color: #2261bb;
+  font-weight: 500;
+}
+.dualLegend b:nth-child(2) {
+  color: #b6590e;
+}
+.dualLegend b:nth-child(3) {
+  color: #108067;
+}
+@media (max-width: 1190px) {
+  .sheet footer .dualLegend {
+    display: none;
+  }
+}
+.dualEstimate {
+  width: fit-content;
+  max-width: 100%;
+}
+.dualEstimate button {
+  min-height: 30px;
+}
+.dualOptions input[readonly],
+.taskLayout .two input[readonly] {
+  background: #f5f7fb;
+  color: #51617a;
+}

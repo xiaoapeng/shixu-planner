@@ -3,6 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script>
+      if (new URLSearchParams(location.search).get("docs") === "readme") {
+        location.replace("/assets/readme.html");
+      }
+    </script>
     <title>时序 · 项目与人力规划</title>
     <link rel="icon" href="/favicon.svg" />
   </head>

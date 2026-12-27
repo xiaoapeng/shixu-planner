@@ -1,0 +1,32 @@
+.draftReview .draftOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.draftReview textarea {
+  height: auto;
+  margin-bottom: 8px;
+  resize: vertical;
+  scroll-margin-block: 90px;
+}
+.nodeSettings {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.nodeSettings label:only-child,
+.nodeSettings label:nth-child(3),
+.nodeMoveHint {
+  grid-column: 1 / -1;
+}
+.nodeSettings .select {
+  min-width: 0;
+}
+.nodeSettings select {
+  text-overflow: ellipsis;
+}
+form[data-deleting-node] .body > :is(fieldset, .taskPanels, .mdEditor) {
+  display: none;
+}

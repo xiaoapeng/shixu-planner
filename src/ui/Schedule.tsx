@@ -1,3 +1,28 @@
+import {
+  projectBaseline,
+  baselineNode,
+  withBaseline,
+  type BaselineNode,
+} from "../domain/baselines";
+import { reserved } from "../domain/delivery";
+import { taskMeasure, taskOwner } from "./taskLabels";
+import { canSeeExecution } from "./Binding";
+import { executionLabel } from "../domain/execution";
+import "./FeatureModes.css";
+import { indexTree, taskList, type TreeNode } from "../domain/tree";
+import { outline, pathOf } from "../domain/treeActions";
+import { useHierarchy } from "./Hierarchy";
+import { RestToggle, TimeRuler, useTimeline, ZoomButtons } from "./Timeline";
+import {
+  delivery,
+  varianceLabel,
+  detailSpan,
+  withinPeriod,
+  monthSpan,
+  shiftSpan,
+  ruler,
+  type Span,
+} from "../domain/timeline";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Plus,
@@ -6,11 +31,8 @@ import {
   ChevronDown,
   Folder,
   TriangleAlert,
-  SlidersHorizontal,
-  Search,
   Expand,
   Shrink,
-  CalendarDays,
   Rows3,
   Rows2,
   Undo2,
@@ -18,40 +40,270 @@ import {
   Layers3,
   GripVertical,
   Check,
-  X,
   ChevronsDownUp,
   ChevronsUpDown,
   UserRound,
   MoreHorizontal,
+  ZoomIn,
+  FileText,
+  GitCompareArrows,
 } from "lucide-react";
+import { trackDrag } from "./drag";
 import { usePlan, Avatar, Unit, type Filter, type Scale } from "./common";
 import {
   add,
   diff,
-  range,
+  deliveryDates,
+  releaseDates,
   work,
   week,
   md,
   today,
-  fmt,
-  completion,
+  overloads,
   pack,
   schedule,
   bounds,
-  key,
+  phaseStart,
+  validDate,
+  usesCalendarDays,
+  type Mark,
+  type Slot,
   type Item,
-  type Feature,
   type Task,
 } from "../domain/plan";
-const filters: Filter[] = ["全部特性", "未排期", "未指派", "人力冲突"];
+import { ScheduleFilters, SelectedFilters } from "./ScheduleFilters";
+import {
+  scheduleRow,
+  filterItems,
+  toggleOption,
+} from "../domain/scheduleFilters";
+type MarkerKind = "phase" | "mark";
+type Source =
+  | { kind: "task"; item: Task; fromLeft?: boolean }
+  | { kind: MarkerKind; item: Mark };
 type Drag = {
+  kind: Source["kind"];
+  name: string;
   id: string;
   start: string;
   end: string;
   x: number;
   y: number;
   errors: number;
+  slots?: Slot[];
+  release?: string;
 };
+import { DependencyLines } from "./DependencyLines";
+import { groupSchedule } from "../domain/dependencies";
+type MatrixProps = {
+  tree: boolean;
+  viewport: React.RefObject<HTMLDivElement | null>;
+  rows: (TreeNode | Item[])[];
+  children: React.ReactNode;
+};
+type RowAnchor = { id: string; clipped: number } | null;
+
+// Read the previous layout before React swaps the two views. Their headers
+// and row heights differ, so preserving scrollTop alone changes the task.
+function headerBottom(panel: HTMLElement) {
+  // On short phones only the dates stick. The other rows scroll away.
+  return Math.max(
+    panel.querySelector(".matrixHead")!.getBoundingClientRect().bottom,
+    panel.querySelector(".datesRow")!.getBoundingClientRect().bottom,
+  );
+}
+class MatrixViewport extends React.Component<MatrixProps> {
+  getSnapshotBeforeUpdate(previous: MatrixProps): RowAnchor {
+    const panel = this.props.viewport.current;
+    if (previous.tree === this.props.tree || !panel?.scrollTop) return null;
+    const top = headerBottom(panel);
+    for (const row of panel.querySelectorAll<HTMLElement>("[data-rel-row]")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > top + 1 && rect.top <= top + 1) {
+        return {
+          id: row.dataset.relRow!,
+          clipped: Math.max(0, (top - rect.top) / rect.height),
+        };
+      }
+    }
+    return null;
+  }
+  componentDidUpdate(_prev: MatrixProps, _state: unknown, anchor: RowAnchor) {
+    const panel = this.props.viewport.current;
+    if (!panel || !anchor) return;
+    const index = this.props.rows.findIndex((row) =>
+      Array.isArray(row)
+        ? row.some((i) => i.task.id === anchor.id)
+        : row.id === anchor.id,
+    );
+    if (index < 0) return;
+    const target = panel.querySelectorAll("[data-rel-row]").item(index);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    panel.scrollTop +=
+      rect.top - headerBottom(panel) + rect.height * anchor.clipped;
+  }
+  render() {
+    const { tree, viewport, children } = this.props;
+    return (
+      <div className={"scroll" + (tree ? " tree" : "")} ref={viewport}>
+        {children}
+      </div>
+    );
+  }
+}
+function comparisonNote(entry?: BaselineNode) {
+  if (!entry) return "";
+  if (entry.relation === "added") return "基线后新增";
+  if (entry.relation === "split") return "拆分";
+  if (entry.relation === "merged") return "合并";
+  if (entry.relation === "inherited") return "继承";
+  return entry.due ? "" : "基线未排期";
+}
+function shortVariance(
+  { due, baseline, delta }: ReturnType<typeof deliveryDates>,
+  unit: string,
+) {
+  if (delta === null) return "";
+  if (due === baseline) return "按期";
+  return (delta > 0 ? "+" : delta === 0 ? "±" : "") + delta + unit;
+}
+function PlanLabel({
+  comparisonNote,
+  risk,
+  locked,
+  name,
+  count,
+  info,
+  description,
+  release,
+}: {
+  comparisonNote?: string;
+  release?: ReturnType<typeof releaseDates>;
+  description?: string;
+  risk?: string;
+  locked?: boolean;
+  name: string;
+  count?: number;
+  info: ReturnType<typeof delivery>;
+}) {
+  const { label, tone, due, actual, baseline, delta } = info;
+  const caption = actual ? "实际完成" : "预计交期";
+  return (
+    <span
+      className="planLabel"
+      title={[
+        name,
+        label,
+        due ? caption + " " + due : "交期待定",
+        release &&
+          (release.actual ? "实际准出 " : "预计准出 ") +
+            (release.due || "待定"),
+        comparisonNote,
+        release?.baseline && "准出基线 " + release.baseline,
+        release && varianceLabel(release),
+        baseline && "基线 " + baseline,
+        varianceLabel(info),
+        description?.slice(0, 200),
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    >
+      <span className="planName">
+        {locked && <small className="riskTag">锁定</small>}
+        {risk && (
+          <small className="riskTag" data-risk={risk}>
+            {risk}
+          </small>
+        )}
+        {count !== undefined ? (
+          <>
+            <strong>{name}</strong>
+            <small>{count}</small>
+          </>
+        ) : (
+          <span className="ell">{name}</span>
+        )}
+        {description && (
+          <FileText className="descIcon" aria-label="有特性描述" />
+        )}
+      </span>
+      <span className="planMeta">
+        <span
+          className={"planState state-" + tone}
+          aria-label={label}
+          title={
+            label === "计划进行中"
+              ? "已到计划开始日，实际进度需与负责人确认"
+              : label === "已逾期 · 待确认"
+                ? "已过预计交期，尚未登记实际完成日"
+                : label
+          }
+        >
+          {label === "已逾期 · 待确认" ? (
+            <>
+              已逾期<span className="stateMore"> · 待确认</span>
+            </>
+          ) : (
+            label
+          )}
+        </span>
+        {due ? (
+          <time dateTime={due} aria-label={caption + " " + due}>
+            <span className="duePrefix">{actual ? "实际" : "预计"} </span>
+            <span className="dueYear">{due.slice(0, 4)}/</span>
+            {md(due)}
+          </time>
+        ) : (
+          <span>交期待定</span>
+        )}
+      </span>
+      {release && (
+        <span className="varianceMeta releaseMeta">
+          <span>
+            {release.actual ? "已准出" : "准出"}{" "}
+            {release.due ? md(release.due) : "待定"}
+          </span>
+          {release.delta !== null && (
+            <b
+              className={
+                release.delta > 0 ? "later" : release.delta ? "earlier" : ""
+              }
+            >
+              <span className="fullVariance">{varianceLabel(release)}</span>
+              <span
+                className="shortVariance"
+                aria-label={varianceLabel(release)}
+              >
+                {shortVariance(release, "日")}
+              </span>
+            </b>
+          )}
+        </span>
+      )}
+      {!baseline && comparisonNote && (
+        <span className="varianceMeta comparisonNote">{comparisonNote}</span>
+      )}
+      {baseline && (
+        <span className="varianceMeta">
+          {comparisonNote && (
+            <span className="comparisonNote">{comparisonNote}</span>
+          )}
+          <span className={due ? "baseLabel" : ""}>基线 {md(baseline)}</span>
+          {delta !== null && (
+            <b className={delta > 0 ? "later" : delta < 0 ? "earlier" : ""}>
+              <span className="fullVariance">{varianceLabel(info)}</span>
+              <span className="shortVariance" aria-label={varianceLabel(info)}>
+                {release && "交付 "}
+                {shortVariance(info, "工作日")}
+              </span>
+            </b>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
 export function Schedule() {
   const {
     p,
@@ -64,6 +316,8 @@ export function Schedule() {
     change,
     jump,
     anchor,
+    spanDays,
+    showRest,
     setAnchor,
     scale,
     setScale,
@@ -79,81 +333,311 @@ export function Schedule() {
     undo,
     undoable,
   } = usePlan();
-  const [fold, foldSet] = useState<string[]>([]),
+  const progress = useMemo(
+    () => new Map(s.work?.progress.map((entry) => [entry.task, entry])),
+    [s.work],
+  );
+  // Search has its own expansion state. Clearing it restores the original tree.
+  const [normalFold, setNormalFold] = useState<string[]>([]),
+    [searchFold, setSearchFold] = useState<string[]>([]),
+    [located, locate] = useState(""),
+    [showOverheads, setShowOverheads] = useState(false),
+    [closedSearch, closeSearchGroup] = useState(""),
     [compact, stack] = useState(
       () => localStorage.getItem("sx-compact") === "true",
     ),
-    [menu, pop] = useState(""),
+    [toolsOpen, setToolsOpen] = useState(false),
     [drag, preview] = useState<Drag | null>(null),
+    [held, setHeld] = useState<{ x: number; y: number; name: string } | null>(
+      null,
+    ),
     [w, width] = useState(1100);
+  const [fold, foldSet] =
+    query.trim() || Object.keys(filter).length
+      ? ([searchFold, setSearchFold] as const)
+      : ([normalFold, setNormalFold] as const);
   useEffect(() => {
     localStorage.setItem("sx-compact", String(compact));
   }, [compact]);
-  const scroll = useRef<HTMLDivElement>(null),
-    left = useRef<HTMLDivElement>(null);
+  const left = useRef<HTMLDivElement>(null);
   const tree = view === "特性树";
-  const { start, end } = useMemo(() => bounds(p, m), [p, m]);
-  const first =
-    scale === "全局"
-      ? start
-      : scale === "月"
-        ? (anchor || start).slice(0, 8) + "01"
-        : anchor || start;
-  const count =
-    scale === "日"
-      ? 21
-      : scale === "全局"
-        ? diff(end, start) + 1
-        : new Date(
-            Date.UTC(+first.slice(0, 4), +first.slice(5, 7), 0),
-          ).getUTCDate();
-  const days = useMemo(
-    () => range(count).map((i) => add(first, i)),
-    [first, count],
+  // Project comparison is a view preference. It must never end up in a
+  // draft, a drag update or an exported copy of the team's plan.
+  const [originalFor, showOriginalFor] = useState("");
+  const original = p.review?.original;
+  const approved = p.review?.baseline;
+  const canSwitch = !!original && !!approved && original !== approved;
+  const sourceKey = JSON.stringify([s.id, p.id, original, approved]);
+  const showingOriginal = canSwitch && originalFor === sourceKey;
+  const baseline = useMemo(
+    () => projectBaseline(s, p, showingOriginal),
+    [s, p, showingOriginal],
   );
-  const size = Math.max(
-      scale === "日" ? 42 : scale === "月" ? 26 : 0,
-      w / count,
-    ),
-    total = size * count;
+  const comparisonCalendar = baseline?.calendar ?? s.data.calendar;
+  const versionLabel =
+    baseline &&
+    (baseline.revision === original ? "立项" : "批准") +
+      " V" +
+      baseline.revision;
+  const {
+    items: displayItems,
+    extent,
+    summaries,
+  } = useMemo(() => {
+    const items = new Map(m.items);
+    for (const [id, item] of items)
+      if (item.project.id === p.id && !item.overhead)
+        items.set(id, withBaseline(item, baseline));
+    const summaries = p.features.map((f) => ({
+      ...f,
+      baseline: baselineNode(baseline, f.id)?.due,
+    }));
+    return {
+      items,
+      summaries,
+      extent: bounds({ ...p, features: summaries }, { ...m, items }),
+    };
+  }, [p, m, baseline]);
+  const [locked, lock] = useState(false);
+  const start = locked ? p.from : extent.start,
+    end = locked ? p.to : extent.end;
+  const projectDays = diff(end, start) + 1;
+  const period = { first: start, count: projectDays };
+  const requested = spanDays
+    ? { first: anchor, count: spanDays }
+    : scale === "全局"
+      ? { first: start, count: projectDays }
+      : scale === "月"
+        ? monthSpan(anchor || start)
+        : shiftSpan(
+            {
+              first: anchor || start,
+              count: Math.max(7, Math.min(21, Math.floor(w / 32))),
+            },
+            0,
+          );
+  const span = locked
+    ? withinPeriod(requested, period, !spanDays && scale === "月")
+    : requested;
+  const { first, count } = span;
+
+  function navigate(next: Span) {
+    setAnchor(next.first, next.count);
+  }
+  function preset(v: Scale) {
+    setAnchor(v === "全局" ? "" : first);
+    setScale(v);
+  }
+  const scroll = useRef<HTMLDivElement>(null);
+  const axis = useTimeline(
+    scroll,
+    span,
+    (next) => {
+      if (next.first === start && next.count === projectDays) preset("全局");
+      else navigate(next);
+    },
+    projectDays,
+    tree || !!drag,
+    period,
+    locked && count === projectDays,
+  );
+  const { win } = axis;
+  const columns = win.dates.length,
+    size = w / Math.max(1, columns),
+    total = w;
+  const layout = useMemo(
+    () => ruler({ first, count }, w, win.dates),
+    [first, count, w, win],
+  );
   const cal = s.data.calendar,
     now = today(),
-    right = days.at(-1)!;
-  const x = (d: string) => diff(d, first) * size;
-  const list = p.features.flatMap((f) =>
-    f.tasks.map((t) => m.items.get(t.id)!),
+    right = add(first, count - 1);
+  const x = (d: string) => win.position(d) * size;
+  const relations = useMemo(
+    () => (s.planning ? groupSchedule(s.data) : null),
+    [s.planning, s.data],
   );
-  const conflict = list.filter((i) => m.errors.has(i.task.id));
-  const pending = list.filter((i) => !i.start);
-  const match = (i: Item) =>
-    [true, !i.start, !i.task.owner, m.errors.has(i.task.id)][
-      filters.indexOf(filter)
-    ] &&
-    [i.task.name, i.feature.name, m.people.get(i.task.owner)?.name]
+  const risks = relations?.rows;
+  function warning(t: Task) {
+    const row = risks?.get(t.id);
+    return row?.violations.some((x) => x.days !== null)
+      ? "前置冲突"
+      : row?.violation === null
+        ? "依赖待定"
+        : undefined;
+  }
+  const hierarchy = useMemo(() => indexTree(p), [p]);
+  function ancestors(id: string) {
+    const reveal = new Set<string>();
+    for (let n = hierarchy.byId.get(id); n; n = hierarchy.byId.get(n.parentId))
+      reveal.add(n.id);
+    return reveal;
+  }
+  function revealPath(id: string) {
+    const reveal = ancestors(id);
+    foldSet((prev) =>
+      prev.some((key) => reveal.has(key))
+        ? prev.filter((key) => !reveal.has(key))
+        : prev,
+    );
+  }
+  const controls = useHierarchy(hierarchy, revealPath);
+  const list = hierarchy.rows.flatMap((n) =>
+    n.task ? [displayItems.get(n.id)!] : [],
+  );
+  const overheads = tree
+    ? []
+    : [...m.items.values()].filter((i) => i.project.id === p.id && i.overhead);
+  const displayed = [...list, ...overheads];
+  const outsideCount =
+    displayed.filter((i) =>
+      [
+        i.start,
+        i.end,
+        i.task.baseline,
+        i.task.actual,
+        i.task.delivery?.releaseBaseline,
+        i.task.delivery?.actual,
+      ].some((d) => d && (d < p.from || d > p.to)),
+    ).length +
+    p.marks.filter((v) => v.date < p.from || v.date > p.to).length +
+    summaries.filter(
+      (f) => f.baseline && (f.baseline < p.from || f.baseline > p.to),
+    ).length;
+  const overview = size < 5;
+  const dragEnabled = edit && columns > 0 && !overview;
+  const conflict = displayed.filter((i) => m.errors.has(i.task.id));
+  const pending = list.filter((i) => !i.start && i.task.mode !== "unknown");
+  const term = query.trim().toLowerCase();
+  const hasFilters = !!Object.keys(filter).length;
+  function matchName(n: TreeNode) {
+    if (!term) return true;
+    const value = n.task ?? n.feature!;
+    return [
+      n.name,
+      n.kind,
+      value.description,
+      n.task?.role,
+      n.task?.skills?.map((k) => k.name).join(" "),
+      value.owner && m.people.get(value.owner)?.name,
+    ]
       .join(" ")
       .toLowerCase()
-      .includes(query.trim().toLowerCase());
-  const visible = p.features
-    .map((f) => ({
-      f,
-      items: f.tasks.map((t) => m.items.get(t.id)!).filter(match),
-    }))
-    .filter((r) => r.items.length || (!query && filter === filters[0]));
+      .includes(term);
+  }
+  // Count matching descendants even when their parent is folded.
+  const textMatches = term
+    ? new Set(outline(hierarchy, [], matchName, () => true).map((n) => n.id))
+    : null;
+  const candidates = displayed.filter(
+    ({ task, overhead }) =>
+      !textMatches ||
+      (overhead
+        ? ["公共投入", task.name, task.role, m.people.get(task.owner)?.name]
+            .join(" ")
+            .toLowerCase()
+            .includes(term)
+        : textMatches.has(task.id)),
+  );
+  const facts = candidates.map((i) =>
+    scheduleRow(
+      i,
+      now,
+      m.errors.has(i.task.id),
+      warning(i.task),
+      canSeeExecution(s, i.task, edit),
+      progress.get(i.task.id),
+    ),
+  );
+  const matches = new Set(filterItems(facts, filter).map((r) => r.id));
+  const filterProps = {
+    rows: facts,
+    total: displayed.length,
+    matched: matches.size,
+    change: (next: Filter, text: string) => {
+      setSearchFold([]);
+      setFilter(next);
+      setQuery(text);
+      if (focus) clearFocus();
+    },
+  };
+  const reservations = overheads.filter((i) => matches.has(i.task.id));
+  const overheadSearch =
+    term || hasFilters ? JSON.stringify([filter, term]) : "";
+  const overheadOpen =
+    (overheadSearch ? closedSearch !== overheadSearch : showOverheads) ||
+    reservations.some((i) => i.task.id === focus);
+  const showing = focus ? ancestors(focus) : null;
+  const visible = outline(
+    hierarchy,
+    showing ? fold.filter((id) => !showing.has(id)) : fold,
+    matchName,
+    (t) => matches.has(t.id),
+    !hasFilters,
+  );
+  // In compact mode keep the located item in its own row after the flash ends.
+  const separate = focus || located;
+  const rows: (TreeNode | Item[])[] = [];
+  for (let i = 0; i < visible.length; ) {
+    const n = visible[i++];
+    if (n.feature) rows.push(n);
+    else {
+      const items = [displayItems.get(n.id)!];
+      // Hidden rest days and point events can share a pixel despite distinct dates.
+      if (compact && !tree && n.id !== separate && !usesCalendarDays(n.task!)) {
+        while (
+          visible[i]?.task &&
+          !usesCalendarDays(visible[i].task!) &&
+          visible[i].parentId === n.parentId &&
+          visible[i].id !== separate
+        )
+          items.push(displayItems.get(visible[i++].id)!);
+        rows.push(...pack(items));
+      } else rows.push(items);
+    }
+  }
+  const indent = (node: TreeNode) =>
+    ({ "--depth": Math.min(5, node.depth) }) as React.CSSProperties;
+  function badge(node: TreeNode) {
+    if (
+      !tree &&
+      !node.task?.kind &&
+      !node.feature?.kind &&
+      node.depth === (node.task ? 1 : 0)
+    )
+      return null;
+    return (
+      <span
+        className="nodeKind"
+        title={node.kind + " · " + pathOf(hierarchy, node.id)}
+      >
+        {node.kind}
+      </span>
+    );
+  }
   const update = (task: Task, d: string) => {
     const item = m.items.get(task.id)!;
-    if (!edit) return;
-    if (!task.owner) {
-      open("task", task.id, item.feature.id, d);
+    if (
+      !edit ||
+      task.locked ||
+      task.actual ||
+      task.delivery?.actual ||
+      task.mode === "unknown" ||
+      item.overhead
+    )
+      return;
+    if (!task.owner && !s.resources) {
+      notify("请先点击特性指定负责人，再拖动排期");
       return;
     }
     if (d === item.start) return;
     const result = schedule({ ...task, start: d }, cal);
-    const n = conflicts(task, result.slots);
+    if (!result.end) return notify("排期超过日期范围，请调整开始日");
+    const n = overloads(task, m, result.slots).length;
     change("排期 · " + task.name, (data) => {
-      data.projects
-        .find((a) => a.id === p.id)!
-        .features.find((f) => f.id === item.feature.id)!
-        .tasks.find((t) => t.id === task.id)!.start = result.start;
+      taskList(data.projects.find((a) => a.id === p.id)!, item.feature.id).find(
+        (t) => t.id === task.id,
+      )!.start = result.start;
     }).then((ok) => {
       if (ok && n)
         notify(
@@ -164,44 +648,110 @@ export function Schedule() {
             " 个工作日超载，点击人力冲突查看",
         );
       if (ok && (result.start > right || result.end < first))
-        setAnchor(add(result.start, -2));
+        navigate(
+          shiftSpan({ first: result.start, count }, -Math.min(2, count - 1)),
+        );
     });
   };
-  function conflicts(task: Task, slots: { day: string; load: number }[]) {
-    const person = m.people.get(task.owner);
-    if (!person) return 0;
-    return slots.filter(({ day, load }) => {
-      const cell = m.cells.get(key(person.id, day));
-      const cap =
-        person.windows.find((a) => a.from <= day && a.to >= day)?.rate ??
-        person.rate;
-      return (
-        fmt(
-          (cell?.items
-            .filter((e) => e.item.task.id !== task.id)
-            .reduce((n, e) => n + e.load, 0) || 0) + load,
-        ) > cap
-      );
-    }).length;
+  function markerDate(kind: MarkerKind, item: Mark, date: string) {
+    if (kind === "phase") return phaseStart(p, item, date);
+    return validDate(date) ? date : item.date;
   }
-  function pointer(e: React.PointerEvent, task: Task, fromLeft = false) {
-    if (!edit || e.button !== 0) return;
-    const el = e.currentTarget as HTMLElement,
+  function saveMarker(kind: MarkerKind, item: Mark, date: string) {
+    if (!edit || date === item.date) return;
+    const label = kind === "phase" ? "阶段开始日" : "里程碑";
+    change(label + " · " + item.name + " · " + date, (data) => {
+      const project = data.projects.find((a) => a.id === p.id)!;
+      const entries = kind === "phase" ? project.phases : project.marks;
+      entries.find((v) => v.id === item.id)!.date = date;
+    }).then((ok) => {
+      if (
+        ok &&
+        (spanDays || scale !== "全局") &&
+        (date < first || date > right)
+      )
+        navigate(shiftSpan({ first: date, count }, 0));
+    });
+  }
+  function markerKeys(e: React.KeyboardEvent, kind: MarkerKind, item: Mark) {
+    if (!dragEnabled || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    const date = add(item.date, e.key === "ArrowLeft" ? -1 : 1);
+    saveMarker(kind, item, markerDate(kind, item, date));
+  }
+  function pointer(e: React.PointerEvent<HTMLElement>, source: Source) {
+    const touch = e.pointerType === "touch";
+    if (!e.isPrimary || e.button !== 0) return;
+    if (
+      !dragEnabled ||
+      (source.kind === "task" &&
+        (source.item.actual ||
+          source.item.delivery?.actual ||
+          source.item.locked ||
+          source.item.mode === "unknown" ||
+          (touch &&
+            ((!source.item.owner && !s.resources) ||
+              (e.target as Element).closest(".risk")))))
+    ) {
+      if (touch) axis.touch(e);
+      return;
+    }
+    const el = e.currentTarget,
       track = scroll.current!,
-      side = left.current!;
-    const origin = e.clientX,
+      side = left.current!,
+      origin = e.clientX,
       offset = track.scrollLeft,
-      actual = m.items.get(task.id)!.start;
-    let latest: Drag | null = null,
-      moved = false,
-      frame = 0,
-      px = e.clientX,
+      fromLeft = source.kind === "task" && source.fromLeft,
+      actual =
+        source.kind === "task"
+          ? m.items.get(source.item.id)!.start
+          : source.item.date;
+    let frame = 0,
+      px = origin,
       py = e.clientY,
-      last = 0,
       shift = 0,
-      pannedAt = performance.now();
-    el.setPointerCapture(e.pointerId);
+      pannedAt = e.timeStamp,
+      lastX = NaN,
+      lastY = NaN,
+      lastOffset = NaN;
+    function position(x: number, y: number, l: number): Drag | null {
+      if (fromLeft && x < l) return null;
+      const dx = x - origin + track.scrollLeft - offset;
+      const delta = shift + Math.round(dx / size);
+      const column = Math.floor((x - l + track.scrollLeft) / size);
+      const base = {
+        kind: source.kind,
+        id: source.item.id,
+        name: source.item.name,
+        x,
+        y,
+      };
+      if (source.kind !== "task") {
+        const target = win.marker(actual, delta, shift, source.kind);
+        const start = markerDate(source.kind, source.item, target);
+        return { ...base, start, end: "", errors: 0 };
+      }
+      const target = fromLeft
+        ? win.at(shift + Math.max(0, Math.min(columns - 1, column)))
+        : win.step(actual, delta);
+      let d = target;
+      if (delta < 0 && !fromLeft && !usesCalendarDays(source.item))
+        while (!work(d, cal) && diff(target, d) < 370) d = add(d, -1);
+      const q = schedule({ ...source.item, start: d }, cal);
+      return {
+        ...base,
+        start: q.start,
+        end: q.end,
+        errors: overloads(source.item, m, q.slots).length,
+        slots: q.slots,
+        release: q.release,
+      };
+    }
     const move = () => {
+      if (!track.isConnected || (!touch && !el.isConnected)) {
+        preview(null);
+        return;
+      }
       const edge = track.getBoundingClientRect(),
         l = edge.left + side.offsetWidth;
       const direction =
@@ -211,147 +761,305 @@ export function Schedule() {
         track.scrollLeft += direction * 11;
         if (
           previous === track.scrollLeft &&
-          scale === "日" &&
+          (scale === "日" || spanDays) &&
           performance.now() - pannedAt > 310
         ) {
           pannedAt = performance.now();
-          shift += direction;
-          setAnchor(add(first, shift));
+          const next = win.pan(shift + direction);
+          if (
+            (!locked ||
+              (next.first >= p.from &&
+                add(next.first, next.count - 1) <= p.to)) &&
+            next.count <= Math.max(count, projectDays) &&
+            next.first !== "2000-01-01" &&
+            add(next.first, next.count - 1) !== "2099-12-31"
+          ) {
+            shift += direction;
+            navigate(next);
+          }
         }
       }
-      const dx = px - origin + track.scrollLeft - offset;
-      const delta =
-        shift +
-        (fromLeft
-          ? Math.floor((px - l + track.scrollLeft) / size)
-          : Math.round(dx / size));
-      const target = fromLeft
-        ? add(first, Math.max(shift, Math.min(shift + count - 1, delta)))
-        : add(actual, delta);
-      if (fromLeft && px < l) {
-        latest = null;
-        preview(null);
-      } else if (
-        !latest ||
-        delta !== last ||
-        latest.x !== px ||
-        latest.y !== py
-      ) {
-        let d = target;
-        if (delta < 0 && !fromLeft)
-          while (!work(d, cal) && diff(target, d) < 370) d = add(d, -1);
-        const q = schedule({ ...task, start: d }, cal);
-        latest = {
-          id: task.id,
-          start: q.start,
-          end: q.end,
-          x: px,
-          y: py,
-          errors: conflicts(task, q.slots),
-        };
-        preview(latest);
-        last = delta;
+      const currentOffset = track.scrollLeft + shift * size;
+      if (lastX !== px || lastY !== py || lastOffset !== currentOffset) {
+        preview(position(px, py, l));
+        lastX = px;
+        lastY = py;
+        lastOffset = currentOffset;
       }
       frame = requestAnimationFrame(move);
     };
-    el.onpointermove = (ev) => {
-      px = ev.clientX;
-      py = ev.clientY;
-      if (moved || Math.abs(px - origin) < 4) return;
-      moved = true;
-      move();
+    const onMove = (x: number, y: number) => {
+      px = x;
+      py = y;
+      if (!frame) move();
+    };
+    const onDrop = (x: number, y: number) => {
+      const l = track.getBoundingClientRect().left + side.offsetWidth;
+      const result = position(x, y, l);
+      if (!result?.start) return;
+      if (source.kind === "task") update(source.item, result.start);
+      else saveMarker(source.kind, source.item, result.start);
     };
     const stop = () => {
       cancelAnimationFrame(frame);
       preview(null);
-      el.onpointermove = null;
-      el.onpointerup = null;
-      el.onpointercancel = null;
-      el.onlostpointercapture = null;
+      setHeld(null);
     };
-    el.onpointercancel = el.onlostpointercapture = stop;
-    el.onpointerup = () => {
-      stop();
-      if (moved) {
-        el.onclick = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        };
-        setTimeout(() => {
-          el.onclick = null;
-        }, 0);
-        if (latest) update(task, latest.start);
-      }
-    };
+    if (touch) {
+      axis.touch(e, {
+        hold: () => {
+          pannedAt = performance.now();
+          setHeld({ x: origin, y: py, name: source.item.name });
+        },
+        move: onMove,
+        drop: onDrop,
+        stop,
+      });
+    } else trackDrag(e, onMove, onDrop, stop);
   }
   useEffect(() => {
     const el = scroll.current;
-    if (!el || !left.current) return;
-    const obs = new ResizeObserver(() =>
-      width(Math.max(200, el.clientWidth - left.current!.offsetWidth)),
-    );
+    const sidebar = left.current;
+    if (!el || !sidebar) return;
+    const obs = new ResizeObserver(() => {
+      if (!el.isConnected || !sidebar.isConnected) return;
+      width(
+        Math.max(1, el.clientWidth - sidebar.getBoundingClientRect().width),
+      );
+    });
     obs.observe(el);
-    obs.observe(left.current);
+    obs.observe(sidebar);
     return () => obs.disconnect();
   }, [tree]);
+  const showLocated = React.useEffectEvent((id: string) => {
+    revealPath(id);
+    if (m.items.get(id)?.overhead) setShowOverheads(true);
+    locate(id);
+    const panel = scroll.current;
+    const target = panel?.querySelector<HTMLElement>(".nodeTitle.highlight");
+    if (!panel || !target) return;
+    const top = headerBottom(panel);
+    const bottom = Math.min(
+      panel.getBoundingClientRect().bottom,
+      window.innerHeight,
+    );
+    const row = target.getBoundingClientRect();
+    if (row.top < top || row.bottom > bottom)
+      panel.scrollTop += row.top + row.height / 2 - (top + bottom) / 2;
+    target.querySelector("button")?.focus({ preventScroll: true });
+  });
   useEffect(() => {
     if (!focus) return;
-    foldSet([]);
-    const t = setTimeout(() => {
-      scroll.current
-        ?.querySelector(".highlight")
-        ?.scrollIntoView({
-          block: "center",
-          inline: "center",
-          behavior: "smooth",
-        });
-    }, 150);
+    const frame = requestAnimationFrame(() => showLocated(focus));
     const timer = setTimeout(clearFocus, 4500);
     return () => {
-      clearTimeout(t);
+      cancelAnimationFrame(frame);
       clearTimeout(timer);
     };
-  }, [focus]);
-  useEffect(() => {
-    if (scroll.current) scroll.current.scrollLeft = 0;
-  }, [first, scale]);
+  }, [focus, clearFocus]);
+
   function step(n: number) {
-    if (scale === "月") {
-      const dt = new Date(first);
-      dt.setUTCMonth(dt.getUTCMonth() + n);
-      setAnchor(dt.toISOString().slice(0, 10));
-    } else {
-      setAnchor(add(first, 7 * n));
-      setScale("日");
-    }
+    if (!spanDays && scale === "月") setAnchor(monthSpan(first, n).first);
+    else if (!spanDays && scale === "日")
+      setAnchor(shiftSpan(span, 7 * n).first);
+    else navigate(shiftSpan(span, n * Math.max(1, Math.floor(count / 2))));
   }
-  function bar(i: Item) {
+  // In a compressed row, keep the actual time interval and give it one
+  // readable target instead of stacking several tiny hit areas.
+  function cluster(
+    startDate: string,
+    endDate: string,
+    label: string,
+    names: string[],
+    kind: string,
+  ) {
+    const l = Math.max(0, x(startDate)),
+      r = Math.min(total, x(endDate) + size);
+    const width = Math.min(total, Math.max(92, r - l));
+    const left = Math.max(0, Math.min(total - width, (l + r - width) / 2));
+    const tip =
+      "放大查看" +
+      label +
+      " · " +
+      startDate +
+      " 至 " +
+      endDate +
+      " · " +
+      names.join("、");
+    return (
+      <button
+        type="button"
+        className={"timeGroup " + kind}
+        title={tip}
+        aria-label={tip}
+        style={{ left, width }}
+        onClick={() => navigate(detailSpan(startDate, endDate, count))}
+      >
+        <ZoomIn size={14} />
+        <span>{label}</span>
+        <i style={{ left: l - left, width: Math.max(2, r - l) }} />
+      </button>
+    );
+  }
+  function comparison(
+    info: ReturnType<typeof deliveryDates>,
+    key: string,
+    gate?: "release" | "delivery",
+  ) {
+    const { baseline, due, actual, delta } = info;
+    if (!columns || (!baseline && !actual && (!gate || !due))) return null;
+    const inside = (d: string) => !!d && d >= first && d <= right;
+    const at = (d: string) =>
+      d < first
+        ? 0
+        : d > right
+          ? total
+          : Math.max(
+              6,
+              Math.min(total - 6, x(d) + (win.visible(d) ? size : 0)),
+            );
+    const base = at(baseline),
+      current = at(due);
+    const apart = Math.abs(base - current);
+    const changed = baseline && due && apart > 1;
+    return (
+      <span
+        key={key}
+        className={
+          "comparison " +
+          (gate === "release"
+            ? "releaseComparison "
+            : gate
+              ? "finalComparison "
+              : "") +
+          (delta && delta > 0 ? "later" : delta ? "earlier" : "")
+        }
+        aria-hidden="true"
+      >
+        {changed && (
+          <i
+            className="compareLine"
+            style={{ left: Math.min(base, current), width: apart }}
+          />
+        )}
+        {inside(baseline) && <i className="basePin" style={{ left: base }} />}
+        {inside(due) && (
+          <i
+            className={
+              (actual ? "actualPin" : "duePin") +
+              (inside(baseline) && apart < 8 ? " samePin" : "")
+            }
+            style={{ left: current }}
+          >
+            {actual && <Check size={11} />}
+          </i>
+        )}
+      </span>
+    );
+  }
+  function laneBars(lane: Item[]) {
+    const shown = lane.filter(
+      (i) =>
+        !i.start ||
+        i.task.id === drag?.id ||
+        (i.start <= right && i.end >= first),
+    );
+    if (!shown.length) {
+      const distance = (i: Item) =>
+        i.start > right ? diff(i.start, right) : diff(first, i.end);
+      return bar(
+        lane.reduce((a, b) => (distance(a) < distance(b) ? a : b)),
+        total,
+      );
+    }
+    if (
+      overview &&
+      shown.length > 1 &&
+      !drag &&
+      shown.some((v, i) => i && x(v.start) - x(shown[i - 1].start) < 42)
+    ) {
+      return cluster(
+        shown[0].start < first ? first : shown[0].start,
+        shown.at(-1)!.end > right ? right : shown.at(-1)!.end,
+        shown.length + " 项特性",
+        shown.map((v) => v.task.name),
+        shown.some((v) => m.errors.has(v.task.id)) ? "groupRisk" : "groupTasks",
+      );
+    }
+    return shown.map((item, k) =>
+      bar(item, shown[k + 1] ? x(shown[k + 1].start) : total),
+    );
+  }
+  function bar(i: Item, next: number) {
     const { task: t } = i,
       person = m.people.get(t.owner),
       errors = m.errors.get(t.id) || [],
       ghost = drag?.id === t.id ? drag : null;
     const a = ghost?.start || i.start,
       b = ghost?.end || i.end;
+    const unassigned = !t.mode && !t.owner;
+    const isEvent = t.mode === "event";
+    const draggable =
+      dragEnabled &&
+      !t.actual &&
+      !t.delivery?.actual &&
+      !t.locked &&
+      t.mode !== "unknown";
+    const showTask = () =>
+      i.overhead ? open("overhead", t.id) : open("task", t.id, i.feature.id);
+    const release = ghost?.release ?? i.release;
     const tip = [
       t.name,
-      person?.name || "未指派",
-      amount(t.days),
-      t.rate + " 人天/工作日",
-      a + " 至 " + b,
+      taskOwner(t, person?.name),
+      taskMeasure(t, amount),
+      unassigned && "待分配，不占用人力",
+      t.mode
+        ? "不占用人力"
+        : i.overhead
+          ? "公共投入"
+          : i.variable
+            ? "逐日投入"
+            : t.rate + " 人天/工作日",
+      "计划 " + a + " 至 " + b,
+      !i.overhead && versionLabel,
+      !i.overhead && comparisonNote(baselineNode(baseline, t.id)),
+      t.delivery && "开发准出 " + (release || "待定"),
+      t.delivery?.actual && "实际准出 " + t.delivery.actual,
+      t.delivery?.releaseBaseline && "准出基线 " + t.delivery.releaseBaseline,
+      t.delivery &&
+        varianceLabel(releaseDates([{ ...i, release }], comparisonCalendar)),
+      t.delivery?.freeDevelopment &&
+        "已释放 " + t.delivery.freeDevelopment + " 后的开发人力",
+      t.delivery?.freeRepair &&
+        "已释放 " + t.delivery.freeRepair + " 后的修复人力",
+      t.delivery && "修复预留 " + t.delivery.repair + " 人日",
+      t.delivery && "完整交付 " + (t.actual || b || "待定"),
+      t.baseline && "基线 " + t.baseline,
+      t.actual && "实际完成 " + t.actual,
+      varianceLabel(deliveryDates([{ ...i, end: b }], comparisonCalendar)),
       errors.length ? "超载 " + errors.length + " 天" : "",
     ]
       .filter(Boolean)
       .join(" · ");
+    if (!columns) return null;
     if (!a)
       return (
         <button
           key={t.id}
           className="unscheduled"
-          onPointerDown={(e) => pointer(e, t, true)}
-          onClick={() => open("task", t.id, i.feature.id)}
+          onPointerDown={(e) =>
+            pointer(e, { kind: "task", item: t, fromLeft: true })
+          }
+          onClick={showTask}
         >
-          {edit && <GripVertical />}
-          {t.owner ? "拖动排期" : "待指派"}
+          {draggable && <GripVertical />}
+          {t.mode === "unknown"
+            ? "待估算"
+            : i.overhead
+              ? "无工作日"
+              : draggable && (s.resources || t.owner)
+                ? "拖动排期"
+                : "未排期"}
         </button>
       );
     if (!ghost && (a > right || b < first))
@@ -359,71 +1067,199 @@ export function Schedule() {
         <button
           key={t.id}
           className={"outside " + (a > right ? "after" : "")}
-          onClick={() => jump(t.id)}
+          onClick={() => {
+            if (a < p.from || b > p.to) lock(false);
+            jump(t.id);
+          }}
         >
           {md(a)} {t.name}
         </button>
       );
-    const pos = Math.max(0, x(a)),
-      length = Math.max(3, Math.min(total, x(b) + size) - pos - 5);
+    const center = x(a) + (win.visible(a) ? size / 2 : 0);
+    const edge = Math.min(total, x(b) + (win.visible(b) ? size : 0));
+    const hidden = edge <= x(a);
+    const point = isEvent || hidden;
+    const pointWidth = overview ? 10 : 24;
+    const pos = point
+        ? Math.max(0, Math.min(total - pointWidth, center - pointWidth / 2))
+        : Math.max(0, x(a)),
+      endPx = point ? pos + pointWidth : edge,
+      gap = Math.min(5, Math.max(0, (endPx - pos) * 0.17)),
+      length = Math.max(1, endPx - pos - gap),
+      narrow = length < (errors.length ? 76 : 56),
+      room = next - endPx - 10;
     return (
-      <button
-        key={t.id}
-        title={tip}
-        aria-label={tip}
-        className={
-          "bar c" +
-          i.feature.color +
-          (ghost ? " moving" : "") +
-          (focus === t.id ? " highlight" : "") +
-          (errors.length ? " risky" : "") +
-          (edit ? " editable" : "")
-        }
-        style={{
-          left: pos + 2,
-          width: length,
-          paddingInline: length < 45 ? 0 : undefined,
-        }}
-        onPointerDown={(e) => pointer(e, t)}
-        onClick={() => open("task", t.id, i.feature.id)}
-        onKeyDown={(e) => {
-          if (!edit || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-          e.preventDefault();
-          const n = e.key === "ArrowLeft" ? -1 : 1;
-          let d = add(a, n);
-          while (!work(d, cal)) d = add(d, n);
-          update(t, d);
-        }}
-      >
-        {length > 35 && <b>{t.name}</b>}
-        {length > 118 && <span>{amount(t.days)}</span>}
-        {length > 177 && <span>{person?.name || "未指派"}</span>}
-        {!!errors.length && !ghost && (
-          <>
-            <i
-              className="risk"
-              title={"查看 " + errors.length + " 天冲突"}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                open("conflicts", t.id);
-              }}
+      <React.Fragment key={t.id}>
+        <button
+          title={tip}
+          aria-label={tip}
+          className={
+            "bar c" +
+            i.feature.color +
+            (isEvent
+              ? " eventBar"
+              : t.mode === "wait"
+                ? " waitBar"
+                : i.variable
+                  ? " variable"
+                  : " uniform") +
+            (t.delivery ? " dualBar" : "") +
+            (unassigned ? " unassignedBar" : "") +
+            (i.overhead ? " overheadBar" : "") +
+            (ghost ? " moving" : "") +
+            (focus === t.id ? " highlight" : "") +
+            (errors.length ? " risky" : "") +
+            (length < 30 ? " slimBar" : "") +
+            (overview && length < 12 ? " compactPoint" : "") +
+            (draggable ? " editable" : "")
+          }
+          style={{
+            left:
+              overview && length < 12
+                ? Math.min(total - 8, Math.max(0, pos + length / 2 - 4))
+                : pos + gap / 2,
+            width: overview && length < 12 ? 8 : length,
+            paddingInline: length < 30 ? 0 : length < 100 ? 4 : undefined,
+          }}
+          onPointerDown={(e) => pointer(e, { kind: "task", item: t })}
+          onClick={showTask}
+          onKeyDown={(e) => {
+            if (
+              t.locked ||
+              t.actual ||
+              t.delivery?.actual ||
+              !dragEnabled ||
+              !["ArrowLeft", "ArrowRight"].includes(e.key)
+            )
+              return;
+            e.preventDefault();
+            const n = e.key === "ArrowLeft" ? -1 : 1;
+            let d = add(a, n);
+            if (!usesCalendarDays(t))
+              while (validDate(d) && !work(d, cal)) d = add(d, n);
+            if (validDate(d)) update(t, d);
+          }}
+        >
+          {t.delivery && length >= 12 && release && (
+            <svg
+              className="miniWave dualWave"
+              aria-hidden="true"
+              preserveAspectRatio="none"
+              viewBox={"0 0 " + length + " 10"}
             >
-              <TriangleAlert size={14} />
-            </i>
-            {errors.map((c) => (
-              <i
-                key={c.day}
-                className="stripe"
-                style={{ left: x(c.day) - pos - 3, width: size }}
+              <path
+                d={"M0 8 H" + length}
+                fill="none"
+                stroke="#a1acbd"
+                strokeWidth="1.3"
+                strokeDasharray="4 3"
               />
-            ))}
-          </>
+              {[false, true].map((repair) => (
+                <path
+                  key={String(repair)}
+                  fill={repair ? "#d67517" : "#276cda"}
+                  d={(ghost?.slots ?? i.slots)
+                    .filter(
+                      (slot) =>
+                        slot.day >= first &&
+                        slot.day <= right &&
+                        slot.day > release === repair &&
+                        reserved(t, release, slot.day),
+                    )
+                    .map(
+                      (slot) =>
+                        "M" +
+                        (x(slot.day) - pos - gap / 2 - (length < 30 ? 0 : 3)) +
+                        " 10v-" +
+                        Math.max(3, slot.load * 10) +
+                        "h" +
+                        size +
+                        "V10Z",
+                    )
+                    .join("")}
+                />
+              ))}
+            </svg>
+          )}
+          {i.variable && !t.delivery && (
+            <svg
+              className="miniWave"
+              aria-hidden="true"
+              preserveAspectRatio="none"
+              viewBox={"0 0 " + length + " 1"}
+            >
+              <path
+                d={(ghost?.slots ?? i.slots)
+                  .filter((s) => s.day >= first && s.day <= right)
+                  .map(
+                    (s) =>
+                      "M" +
+                      (x(s.day) - pos - gap / 2 - (length < 30 ? 0 : 3)) +
+                      " 1v-" +
+                      s.load +
+                      "h" +
+                      size +
+                      "v" +
+                      s.load +
+                      "Z",
+                  )
+                  .join("")}
+              />
+            </svg>
+          )}
+          {!narrow && <b>{t.name}</b>}
+          {length > 178 && <span>{taskMeasure(t, amount)}</span>}
+          {length > 220 && <span>{taskOwner(t, person?.name)}</span>}
+          {!!errors.length && !ghost && (
+            <>
+              {length >= 18 && (
+                <i
+                  className="risk"
+                  title={"查看 " + errors.length + " 天冲突"}
+                  onPointerDown={(e) => {
+                    if (e.pointerType !== "touch") e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    open("conflicts", t.id);
+                  }}
+                >
+                  <TriangleAlert size={14} />
+                </i>
+              )}
+              {errors.map((c) => (
+                <i
+                  key={c.day}
+                  className="stripe"
+                  style={{ left: x(c.day) - pos - 3, width: size }}
+                />
+              ))}
+            </>
+          )}
+        </button>
+        {narrow && room > 38 && !drag && (
+          <button
+            className={"barNote c" + i.feature.color}
+            style={{ left: endPx + 5, maxWidth: room }}
+            title={tip}
+            onPointerDown={(e) => {
+              if (e.pointerType === "touch")
+                pointer(e, { kind: "task", item: t });
+            }}
+            onClick={showTask}
+          >
+            {!win.visible(a) && md(a) + " 休 · "}
+            {t.name}
+          </button>
         )}
-      </button>
+      </React.Fragment>
     );
   }
-  const phases = [...p.phases].sort((a, b) => a.date.localeCompare(b.date));
+  function previewDate(v: Mark) {
+    return drag?.id === v.id ? { ...v, date: drag.start } : v;
+  }
+  const byDate = (a: Mark, b: Mark) => a.date.localeCompare(b.date);
+  const phases = p.phases.map(previewDate).sort(byDate);
   const dateLabel =
     first.slice(0, 4) +
     "年" +
@@ -438,200 +1274,421 @@ export function Schedule() {
         Number(right.slice(5, 7)) +
         "月");
   const markerRows: number[] = [];
-  const marks = [...p.marks]
-    .filter((v) => v.date >= first && v.date <= right)
-    .sort((a, b) => a.date.localeCompare(b.date))
+  // Keep DOM order stable during a drag so crossing a marker retains capture.
+  const marks = p.marks
+    .filter((v) => v.id === drag?.id || (v.date >= first && v.date <= right))
+    .sort(byDate)
+    .map(previewDate)
     .map((v) => {
-      const pos = x(v.date) + size / 2,
-        len = Math.min(155, v.name.length * 14 + 27),
+      const label = win.visible(v.date)
+        ? v.name
+        : md(v.date) + " 休 · " + v.name;
+      const pos = Math.max(
+          7,
+          Math.min(total - 7, x(v.date) + (win.visible(v.date) ? size / 2 : 0)),
+        ),
+        len = Math.min(155, label.length * 14 + 27),
         a = pos + len > total ? Math.max(0, pos - len) : pos;
       let row = markerRows.findIndex((b) => b < a - 8);
       if (row < 0) row = markerRows.length;
       markerRows[row] = a + len;
-      return { ...v, pos, row, flip: a < pos };
+      return { ...v, label, pos, row, flip: a < pos };
     });
-  const markerHeight = Math.max(36, markerRows.length * 30 + 6);
-  function row(f: Feature, items: Item[]) {
-    const all = f.tasks.map((t) => m.items.get(t.id)!),
-      finish = completion(all);
+  const visiblePhases = phases.filter(
+    (v, i) => v.date <= right && (phases[i + 1]?.date ?? add(p.to, 1)) > first,
+  );
+  const phaseGroup =
+    overview &&
+    drag?.kind !== "phase" &&
+    visiblePhases.some(
+      (v, i) => i && x(v.date) - x(visiblePhases[i - 1].date) < 22,
+    );
+  const markGroup = overview && drag?.kind !== "mark" && markerRows.length > 1;
+  const markerHeight = markGroup
+    ? 36
+    : Math.max(36, Math.min(3, markerRows.length) * 30 + 6);
+  function status(items: Item[], baseline?: string) {
+    return delivery(
+      items,
+      items.some((i) => m.errors.has(i.task.id)),
+      now,
+      comparisonCalendar,
+      baseline,
+    );
+  }
+  function summaryRow(node: TreeNode) {
+    const f = node.feature!;
+    const target = baselineNode(baseline, f.id),
+      note = comparisonNote(target);
+    const all = node.leaves.map((t) => displayItems.get(t.id)!),
+      group = status(all, target?.due ?? ""),
+      release = all.some((i) => i.task.delivery)
+        ? releaseDates(all, comparisonCalendar, target?.release ?? "")
+        : undefined,
+      finish = group.due;
+    const unassigned = all.filter((i) => !i.task.owner && !i.task.mode).length;
+    const unknown = all.filter((i) => i.task.mode === "unknown").length;
     const ds = all
       .filter((i) => i.start)
       .flatMap((i) => [i.start, i.end])
       .sort();
-    const collapsed = fold.includes(f.id) && !focus;
+    const collapsed = fold.includes(f.id) && !showing?.has(f.id);
     const a = ds[0],
       b = ds.at(-1)!;
     return (
-      <React.Fragment key={f.id}>
-        <div className={"row parent c" + f.color}>
-          <div className="side">
-            <button
-              className="featureName"
-              onClick={() =>
-                foldSet(
-                  collapsed ? fold.filter((x) => x !== f.id) : [...fold, f.id],
-                )
+      <div
+        key={f.id}
+        data-rel-row={f.id}
+        {...(tree ? controls.props(f.id) : {})}
+        style={indent(node)}
+        className={
+          "row parent c" +
+          f.color +
+          (release
+            ? " withDelivery dualRow"
+            : group.baseline || group.actual || note
+              ? " withDelivery"
+              : "")
+        }
+      >
+        <div className="side nodeTitle">
+          {tree && controls.handle(node)}
+          <button
+            aria-expanded={!collapsed}
+            title={pathOf(hierarchy, node.id)}
+            className="featureName"
+            onClick={() => {
+              if (focus) clearFocus();
+              foldSet(
+                collapsed ? fold.filter((x) => x !== f.id) : [...fold, f.id],
+              );
+            }}
+          >
+            {collapsed ? <ChevronRight /> : <ChevronDown />}
+            {!tree && <Folder className="folder" />}
+            {badge(node)}
+            <PlanLabel
+              risk={
+                node.leaves.some((t) => warning(t) === "前置冲突")
+                  ? "前置冲突"
+                  : undefined
               }
-            >
-              {collapsed ? <ChevronRight /> : <ChevronDown />}
-              <Folder className="folder" />
-              <strong>{f.name}</strong>
-              <small>{f.tasks.length}</small>
-            </button>
+              name={f.name}
+              comparisonNote={note}
+              description={f.description}
+              info={group}
+              release={release}
+              count={all.length}
+            />
+          </button>
+          <button
+            className="icon tiny more"
+            title="查看或编辑汇总节点"
+            onClick={() => open("feature", f.id)}
+          >
+            <MoreHorizontal />
+          </button>
+          {edit && (
             <button
-              className="icon tiny more"
-              title="编辑 L2"
-              onClick={() => open("feature", f.id)}
+              className="icon tiny"
+              title="添加子项"
+              onClick={() => {
+                foldSet((v) => v.filter((k) => k !== f.id));
+                open("task", "", f.id);
+              }}
             >
-              <MoreHorizontal />
+              <Plus />
             </button>
-            {edit && (
-              <button
-                className="icon tiny"
-                title="添加 L3 特性"
-                onClick={() => open("task", "", f.id)}
-              >
-                <Plus />
-              </button>
-            )}
-          </div>
-          {tree ? (
-            <div className="treeSummary">
-              {finish ? "预计完成 " + finish : "尚未排齐"} ·{" "}
-              {amount(all.reduce((n, i) => n + i.task.days, 0))}
-            </div>
-          ) : (
-            <div className="lane">
-              {a && a <= right && b >= first && (
-                <>
-                  <i
-                    className="bracket"
-                    style={{
-                      left: Math.max(0, x(a)) + 3,
-                      width: Math.max(
-                        2,
-                        Math.min(total, x(b) + size) - Math.max(0, x(a)) - 6,
-                      ),
-                    }}
-                  />
-                  {finish && (
-                    <span
-                      className="completion"
-                      style={
-                        x(b) + size > total - 110
-                          ? { right: Math.max(2, total - x(b) - size + 9) }
-                          : { left: x(b) + size + 6 }
-                      }
-                    >
-                      {md(finish)} 完成
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
           )}
         </div>
-        {!collapsed &&
-          (compact && !tree && !focus
-            ? pack(items)
-            : items.map((i) => [i])
-          ).map((lane, n) => {
-            const i = lane[0],
-              t = i.task,
-              person = m.people.get(t.owner);
-            return (
-              <div className="row child" key={t.id}>
-                <div className={"side" + (focus === t.id ? " highlight" : "")}>
-                  {lane.length === 1 ? (
-                    <button
-                      className={
-                        "childName" + (!tree && edit ? " movable" : "")
-                      }
-                      title={
-                        t.name +
-                        " · " +
-                        (person?.name || "未指派") +
-                        " · " +
-                        amount(t.days)
-                      }
-                      onClick={() => open("task", t.id, f.id)}
-                      onPointerDown={(e) => {
-                        if (!tree) pointer(e, t, true);
-                      }}
-                    >
-                      <span className="branch" />
-                      <span className="ell">{t.name}</span>
-                      {!tree &&
-                        (person ? (
-                          <Avatar p={person} size={24} />
-                        ) : (
-                          <UserRound className="push" />
-                        ))}
-                    </button>
-                  ) : (
-                    <button className="childName" onClick={() => stack(false)}>
-                      <span className="branch" />
-                      排期 {n + 1} · {lane.length} 项
-                    </button>
-                  )}
-                </div>
-                {tree ? (
-                  <div className="treeDetail">
-                    <button onClick={() => open("task", t.id, f.id)}>
-                      {person && <Avatar p={person} />}
-                      {person?.name || "未指派"}
-                    </button>
-                    <span>{amount(t.days)}</span>
-                    <span>{t.rate}</span>
-                    <span>{i.start || "未排期"}</span>
-                    <span>{i.end || "—"}</span>
-                    <button
-                      className={m.errors.has(t.id) ? "red" : "blue"}
-                      onClick={() =>
-                        m.errors.has(t.id)
-                          ? open("conflicts", t.id)
-                          : jump(t.id)
-                      }
-                    >
-                      {m.errors.has(t.id) ? "查看冲突" : "定位排期"}
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    className="lane"
-                    onDoubleClick={(e) => {
-                      if (edit && e.target === e.currentTarget)
-                        open(
-                          "task",
-                          "",
-                          f.id,
-                          add(
-                            first,
-                            Math.floor(
-                              (e.clientX -
-                                e.currentTarget.getBoundingClientRect().left) /
-                                size,
-                            ),
-                          ),
-                        );
-                    }}
+        {tree ? (
+          <div className="treeSummary">
+            <span>
+              {[
+                ...new Set(
+                  all
+                    .map((i) => m.people.get(i.task.owner)?.name)
+                    .filter(Boolean),
+                ),
+              ].join("、")}
+              　{all.length} 个执行项 ·{" "}
+            </span>
+            <span>
+              {unassigned > 0 && unassigned + " 待分配 · "}
+              {unknown > 0 && unknown + " 待估算 · "}
+              {finish
+                ? (group.actual ? "实际完成 " : "预计完成 ") + finish
+                : all.length
+                  ? "尚未排齐"
+                  : "暂无执行项"}{" "}
+              ·
+            </span>{" "}
+            {amount(all.reduce((n, i) => n + i.task.days, 0))}
+          </div>
+        ) : (
+          <div className="lane" onPointerDown={axis.background}>
+            {comparison(group, f.id, release ? "delivery" : undefined)}
+            {release && comparison(release, "release-" + f.id, "release")}
+            {columns > 0 && a && a <= right && b >= first && (
+              <>
+                <i
+                  className="bracket"
+                  style={{
+                    left: Math.max(0, x(a)) + 3,
+                    width: Math.max(
+                      2,
+                      Math.min(total, x(b) + (win.visible(b) ? size : 0)) -
+                        Math.max(0, x(a)) -
+                        6,
+                    ),
+                  }}
+                />
+                {finish && (
+                  <span
+                    className="completion"
+                    style={
+                      x(b) + size > total - 110
+                        ? { right: Math.max(2, total - x(b) - size + 9) }
+                        : { left: x(b) + size + 6 }
+                    }
                   >
-                    {lane.map(bar)}
-                  </div>
+                    {group.actual ? "实际" : "预计"} {md(finish)}
+                  </span>
                 )}
-              </div>
-            );
-          })}
-      </React.Fragment>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     );
   }
+  function leafRow(lane: Item[], n: number) {
+    const node = hierarchy.byId.get(lane[0].task.id)!;
+    const f = lane[0].feature;
+    const i = lane[0],
+      t = i.task,
+      person = m.people.get(t.owner),
+      info = status(lane),
+      dual = lane.some((i) => i.task.delivery),
+      note =
+        lane.length === 1 ? comparisonNote(baselineNode(baseline, t.id)) : "",
+      tracked =
+        !!note || dual || lane.some((i) => i.task.baseline || i.task.actual);
+    const label =
+      lane.length === 1 && canSeeExecution(s, t, edit)
+        ? executionLabel(t, progress.get(t.id))
+        : "";
+    const avatar = person ? (
+      <Avatar p={person} size={24} />
+    ) : (
+      <UserRound className={label ? undefined : "push"} />
+    );
+    const execution = label && (
+      <button
+        type="button"
+        className="executionStatus"
+        data-status={t.actual ? "done" : progress.get(t.id)?.status}
+        aria-label={t.name + " · 执行状态 " + label}
+        title={taskOwner(t, person?.name) + " · 查看执行反馈"}
+        onClick={() => open("execution", t.id, p.id)}
+      >
+        {!tree && avatar}
+        <span>{label}</span>
+      </button>
+    );
+    return (
+      <div
+        className={
+          "row child" +
+          (dual ? " withDelivery dualRow" : tracked ? " withDelivery" : "")
+        }
+        key={t.id}
+        data-rel-row={t.id}
+        {...(tree ? controls.props(t.id) : {})}
+        style={indent(node)}
+      >
+        <div
+          className={"side nodeTitle" + (focus === t.id ? " highlight" : "")}
+        >
+          {tree && controls.handle(node)}
+          {lane.length === 1 ? (
+            <button
+              className={
+                "childName" +
+                (!tree &&
+                dragEnabled &&
+                !t.locked &&
+                !t.actual &&
+                !t.delivery?.actual &&
+                t.mode !== "unknown"
+                  ? " movable"
+                  : "")
+              }
+              title={
+                t.name +
+                " · " +
+                taskOwner(t, person?.name) +
+                " · " +
+                taskMeasure(t, amount)
+              }
+              onClick={() => open("task", t.id, f.id)}
+              onPointerDown={(e) => {
+                if (!tree)
+                  pointer(e, { kind: "task", item: t, fromLeft: true });
+              }}
+            >
+              {!tree && <span className="branch" />}
+              {badge(node)}
+              <PlanLabel
+                risk={
+                  warning(t) ??
+                  (t.mode === "event"
+                    ? "事件"
+                    : t.mode === "wait"
+                      ? "等待"
+                      : undefined) ??
+                  (risks?.get(t.id)?.rules.length ||
+                  risks?.get(t.id)?.marks.length ||
+                  risks?.get(t.id)?.status === "关键"
+                    ? risks?.get(t.id)?.status
+                    : undefined)
+                }
+                locked={t.locked}
+                name={t.name}
+                description={t.description}
+                comparisonNote={note}
+                release={
+                  t.delivery
+                    ? releaseDates(lane, comparisonCalendar)
+                    : undefined
+                }
+                info={info}
+              />
+              {!tree && !execution && avatar}
+            </button>
+          ) : (
+            <button className="childName" onClick={() => stack(false)}>
+              <span className="branch" />
+              <PlanLabel
+                name={"排期 " + (n + 1) + " · " + lane.length + " 项"}
+                info={info}
+              />
+            </button>
+          )}
+          {!tree && execution}
+          {tree && edit && s.featureTree && (
+            <button
+              type="button"
+              className="icon tiny leafAdd"
+              title="添加子项"
+              aria-label="添加子项"
+              onClick={() => open("addChild", t.id)}
+            >
+              <Plus />
+            </button>
+          )}
+        </div>
+        {tree ? (
+          <div className="treeDetail">
+            <button onClick={() => open("task", t.id, f.id)}>
+              {person && <Avatar p={person} />}
+              <span className="ell">{taskOwner(t, person?.name)}</span>
+            </button>
+            <span>{t.mode === "wait" ? "等待" : taskMeasure(t, amount)}</span>
+            <span>
+              {t.mode === "wait"
+                ? t.waitDays + (t.waitUnit === "work" ? " 工作日" : " 自然日")
+                : t.mode
+                  ? "—"
+                  : i.variable
+                    ? "逐日"
+                    : t.rate}
+            </span>
+            <span className="startDate">
+              {i.start || (t.mode === "unknown" ? "—" : "未排期")}
+            </span>
+            <span className="endDate">{info.due || "—"}</span>
+            {execution}
+            <button
+              className={m.errors.has(t.id) ? "red" : "blue"}
+              onClick={() =>
+                m.errors.has(t.id) ? open("conflicts", t.id) : jump(t.id)
+              }
+            >
+              {m.errors.has(t.id) ? "查看冲突" : "定位排期"}
+            </button>
+          </div>
+        ) : (
+          <div
+            className="lane"
+            onPointerDown={axis.background}
+            onDoubleClick={(e) => {
+              if (dragEnabled && e.target === e.currentTarget)
+                open(
+                  "task",
+                  "",
+                  f.id,
+                  win.at(
+                    Math.min(
+                      columns - 1,
+                      Math.floor(
+                        (e.clientX -
+                          e.currentTarget.getBoundingClientRect().left) /
+                          size,
+                      ),
+                    ),
+                  ),
+                );
+            }}
+          >
+            {laneBars(lane)}
+            {tracked &&
+              lane.map((item) =>
+                comparison(
+                  deliveryDates(
+                    [
+                      item.task.id === drag?.id
+                        ? { ...item, end: drag.end }
+                        : item,
+                    ],
+                    comparisonCalendar,
+                  ),
+                  item.task.id,
+                  item.task.delivery ? "delivery" : undefined,
+                ),
+              )}
+            {dual &&
+              lane.map(
+                (item) =>
+                  item.task.delivery &&
+                  comparison(
+                    releaseDates(
+                      [
+                        item.task.id === drag?.id
+                          ? { ...item, release: drag.release ?? item.release }
+                          : item,
+                      ],
+                      comparisonCalendar,
+                    ),
+                    "release-" + item.task.id,
+                    "release",
+                  ),
+              )}
+          </div>
+        )}
+      </div>
+    );
+  }
+  const moving = drag?.kind === "task" && displayItems.get(drag.id);
   return (
     <section className="panel sheet">
-      <div className="toolbar">
+      {tree && controls.hint}
+      <div className="toolbar" data-options={toolsOpen || undefined}>
         {!tree && (
           <>
             <button
               className="btn today"
+              disabled={locked && (now < p.from || now > p.to)}
               onClick={() => {
                 setScale("日");
                 setAnchor(add(now, -((week(now) + 6) % 7)));
@@ -643,18 +1700,22 @@ export function Schedule() {
               <button
                 className="icon tiny"
                 aria-label="上一段"
+                disabled={locked && first === p.from}
                 onClick={() => step(-1)}
               >
                 <ChevronLeft />
               </button>
               <label className="datePick">
-                {dateLabel}
+                <span title={dateLabel}>{dateLabel}</span>
                 <ChevronDown size={14} />
                 <input
                   type="date"
+                  min={locked ? p.from : "2000-01-01"}
+                  max={locked ? p.to : "2099-12-31"}
+                  aria-label="定位日期"
                   value={first}
                   onChange={(e) => {
-                    if (e.target.value) {
+                    if (validDate(e.target.value)) {
                       setAnchor(e.target.value);
                       setScale("日");
                     }
@@ -669,6 +1730,7 @@ export function Schedule() {
               <button
                 className="icon tiny"
                 aria-label="下一段"
+                disabled={locked && right === p.to}
                 onClick={() => step(1)}
               >
                 <ChevronRight />
@@ -680,98 +1742,132 @@ export function Schedule() {
                 <button
                   key={v}
                   onClick={() => {
-                    if (v === "全局") setAnchor("");
-                    setScale(v);
+                    preset(v);
                   }}
-                  className={v === scale ? "on" : ""}
+                  className={!spanDays && v === scale ? "on" : ""}
                 >
                   {v}
                 </button>
               ))}
             </div>
+            <ZoomButtons {...axis} />
+            <div className="viewOptions">
+              <RestToggle />
+              <label
+                className="restSwitch"
+                title={"缩放和平移限于 " + p.from + " 至 " + p.to}
+              >
+                <input
+                  type="checkbox"
+                  checked={locked}
+                  onChange={(e) => {
+                    lock(e.target.checked);
+                    preset("全局");
+                  }}
+                />
+                仅项目周期
+              </label>
+            </div>
+            {toolsOpen && (
+              <small className="mobileOnly gestureHint">
+                横滑平移 · 双指缩放
+                {edit
+                  ? overview
+                    ? " · 放大后长按改期"
+                    : " · 长按后拖动改期"
+                  : " · 只读"}
+              </small>
+            )}
+            {locked && outsideCount > 0 && (
+              <button
+                className="plain outsideHint"
+                title="显示周期外的特性和里程碑"
+                onClick={() => {
+                  lock(false);
+                  preset("全局");
+                }}
+              >
+                周期外 {outsideCount} 项
+              </button>
+            )}
           </>
         )}
-        {tree && <strong>特性清单</strong>}
+        {tree && <strong>特性树 · {hierarchy.rows.length} 项</strong>}
+        {tree && edit && s.featureTree && (
+          <small className="treeHelp">拖手柄调整层级 · 点手柄拆分或移动</small>
+        )}
         <div className="push" />
+        <button
+          className="plain baselineButton"
+          aria-label="基线"
+          title="管理项目基线，查看历史承诺"
+          onClick={() => open("baselines")}
+        >
+          <GitCompareArrows />
+          基线
+        </button>
+        {canSwitch ? (
+          <select
+            className="baselineChoice"
+            aria-label="时间轴对比基线"
+            title="仅切换当前对比视角，智能排期仍采用批准基线"
+            value={showingOriginal ? "original" : "approved"}
+            onChange={(e) =>
+              showOriginalFor(e.target.value === "original" ? sourceKey : "")
+            }
+          >
+            <option value="approved">批准 V{approved}</option>
+            <option value="original">立项 V{original}</option>
+          </select>
+        ) : (
+          versionLabel && <span className="baselineChoice">{versionLabel}</span>
+        )}
         {!!conflict.length && (
           <button
-            title="此项目超载的 L3 数量"
+            title="此项目有冲突的执行项和公共投入数量"
             className="warning"
-            onClick={() => open("conflicts")}
+            onClick={() =>
+              open("conflicts", undefined, tree ? "features" : undefined)
+            }
           >
             <TriangleAlert />
             人力冲突 <b>{conflict.length}</b>
           </button>
         )}
-        <div className="popupbase">
-          <button
-            className={
-              "plain " + (query || filter !== filters[0] ? "blue" : "")
-            }
-            onClick={() => pop(menu ? "" : "filter")}
-          >
-            <SlidersHorizontal />
-            {filter === filters[0] ? "筛选" : filter}
-          </button>
-          {menu && (
-            <>
-              <div className="dismiss" onClick={() => pop("")} />
-              <div className="menu end">
-                <label className="search">
-                  <Search />
-                  <input
-                    autoFocus
-                    placeholder="特性名或成员"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                  {query && (
-                    <button onClick={() => setQuery("")}>
-                      <X />
-                    </button>
-                  )}
-                </label>
-                {filters.map((f, i) => (
-                  <button
-                    key={f}
-                    onClick={() => {
-                      setFilter(f);
-                      foldSet([]);
-                      if (!i) setQuery("");
-                      pop("");
-                    }}
-                  >
-                    {f}{" "}
-                    <small>
-                      {
-                        [
-                          list.length,
-                          pending.length,
-                          list.filter((i) => !i.task.owner).length,
-                          conflict.length,
-                        ][i]
-                      }
-                    </small>
-                    {filter === f && <Check className="blue push" />}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
+        <ScheduleFilters {...filterProps} />
         {!tree && (
           <button
-            className={"icon " + (compact ? "blue" : "")}
+            className={
+              "plain mobileOnly viewButton" +
+              (locked || showRest || compact ? " blue" : "")
+            }
+            aria-expanded={toolsOpen}
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            视图 <ChevronDown size={15} />
+          </button>
+        )}
+        {!tree && (
+          <button
+            className={"icon compactButton " + (compact ? "blue" : "")}
             title={compact ? "展开为单行" : "自动紧凑排列 · 合并不重叠的特性"}
-            onClick={() => stack(!compact)}
+            aria-pressed={compact}
+            onClick={() => {
+              if (focus) clearFocus();
+              locate("");
+              stack(!compact);
+            }}
           >
             {compact ? <Rows2 /> : <Rows3 />}
+            <span className="mobileOnly">紧凑</span>
           </button>
         )}
         <button
-          className="icon hideSmall"
+          className="icon hideSmall undoButton"
           onClick={undo}
-          title="撤销上次修改"
+          title="撤销上次修改（⌘Z / Ctrl+Z）"
+          aria-label="撤销上次修改"
+          aria-keyshortcuts="Meta+Z Control+Z"
           disabled={!undoable}
         >
           <Undo2 />
@@ -780,52 +1876,66 @@ export function Schedule() {
         <button
           className="icon"
           title={full ? "退出全屏" : "全屏"}
+          aria-label={full ? "退出全屏" : "全屏"}
           onClick={toggleFull}
         >
           {full ? <Shrink /> : <Expand />}
         </button>
       </div>
-      <div className={"scroll" + (tree ? " tree" : "")} ref={scroll}>
+      <SelectedFilters {...filterProps} />
+      <MatrixViewport tree={tree} viewport={scroll} rows={rows}>
         <div
           className="matrix"
           style={
             {
-              "--total": tree ? "770px" : total + "px",
+              "--total": tree ? "700px" : total + "px",
               "--day": size + "px",
             } as React.CSSProperties
           }
         >
           {!tree && (
             <div className="background">
-              {days.map((d, k) =>
-                size < 18 && d.slice(8) !== "01" ? null : (
-                  <div
-                    key={d}
-                    style={{ left: k * size, width: size }}
-                    className={work(d, cal) ? "" : "rest"}
-                  />
-                ),
-              )}
-              {marks.map((v) => (
-                <i
-                  className="guide"
-                  key={v.id}
-                  style={{ left: v.pos, top: 112 + v.row * 30 }}
+              {layout.ticks.map((t) => (
+                <div
+                  key={t.date}
+                  style={{ left: t.offset * size, width: t.count * size }}
+                  className={
+                    layout.unit === "day" && !work(t.date, cal) ? "rest" : ""
+                  }
                 />
               ))}
-              {first <= now && right >= now && (
+              {layout.bands.slice(1).map((t) => (
+                <i
+                  key={t.date}
+                  className="periodLine"
+                  style={{ left: t.offset * size }}
+                />
+              ))}
+              {!markGroup &&
+                marks.map((v) => (
+                  <i
+                    className="guide"
+                    key={v.id}
+                    style={{
+                      left: v.pos,
+                      top: Math.min(112 + v.row * 30, 100 + markerHeight),
+                    }}
+                  />
+                ))}
+              {first <= now && right >= now && win.visible(now) && (
                 <i className="todayLine" style={{ left: x(now) + size / 2 }} />
               )}
             </div>
           )}
           <div className="matrixHead">
-            <div className="row datesRow">
+            <div className="row datesRow" {...(tree ? controls.props("") : {})}>
               <div className="side" ref={left}>
                 <button
                   className="plain"
-                  onClick={() =>
-                    foldSet(fold.length ? [] : p.features.map((f) => f.id))
-                  }
+                  onClick={() => {
+                    if (focus) clearFocus();
+                    foldSet(fold.length ? [] : p.features.map((f) => f.id));
+                  }}
                   title="全部折叠或展开"
                 >
                   {fold.length ? <ChevronsUpDown /> : <ChevronsDownUp />}
@@ -833,12 +1943,12 @@ export function Schedule() {
                 </button>
                 {edit && (
                   <button
-                    title="新建 L2 特性"
+                    title="新建根汇总"
                     className="plain blue"
                     onClick={() => open("feature")}
                   >
                     <Plus />
-                    L2
+                    {s.featureTree ? "汇总" : "L2"}
                   </button>
                 )}
               </div>
@@ -847,40 +1957,23 @@ export function Schedule() {
                   {[
                     "负责人",
                     "工作量",
-                    "日投入",
+                    list.some((i) => i.task.mode === "wait")
+                      ? "日投入 / 时长"
+                      : "日投入",
                     "开始时间",
-                    "完成时间",
+                    "交期",
                     "操作",
                   ].map((x) => (
                     <span key={x}>{x}</span>
                   ))}
                 </div>
               ) : (
-                <div className="lane dayCells">
-                  {days.map((d, i) => {
-                    if (size < 23 && i % Math.ceil(52 / size) !== 0)
-                      return null;
-                    return (
-                      <div
-                        className={
-                          (work(d, cal) ? "" : "rest ") +
-                          (d === now ? "current" : "")
-                        }
-                        key={d}
-                        style={{ left: i * size, width: size < 23 ? 52 : size }}
-                        title={d + (work(d, cal) ? " 工作日" : " 休息日")}
-                      >
-                        <small>{"日一二三四五六"[week(d)]}</small>
-                        <strong>
-                          {size < 23 ? md(d) : Number(d.slice(-2))}
-                        </strong>
-                        {cal[d] !== undefined && (
-                          <sup>{cal[d] ? "班" : "休"}</sup>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <TimeRuler
+                  layout={layout}
+                  axis={axis}
+                  calendar={cal}
+                  reset={() => preset("全局")}
+                />
               )}
             </div>
             {!tree && (
@@ -898,27 +1991,93 @@ export function Schedule() {
                       </button>
                     )}
                   </div>
-                  <div className="lane">
-                    {phases.map((v, i) => {
-                      const l = Math.max(0, x(v.date)),
-                        r = Math.min(
-                          total,
-                          phases[i + 1]
-                            ? x(phases[i + 1].date)
-                            : x(p.to) + size,
-                        );
-                      return r <= l ? null : (
-                        <button
-                          key={v.id}
-                          title={v.name + " · " + v.date}
-                          onClick={() => open("phase", v.id)}
-                          className={"phase c" + v.color}
-                          style={{ left: l + 2, width: Math.max(1, r - l - 4) }}
-                        >
-                          {v.name}
-                        </button>
-                      );
-                    })}
+                  <div className="lane" onPointerDown={axis.background}>
+                    {phaseGroup
+                      ? cluster(
+                          visiblePhases[0].date < first
+                            ? first
+                            : visiblePhases[0].date,
+                          visiblePhases.at(-1)!.date,
+                          visiblePhases.length + " 个阶段",
+                          visiblePhases.map((v) => v.name),
+                          "groupPhases",
+                        )
+                      : phases.map((v, i) => {
+                          const l = Math.max(0, x(v.date)),
+                            r = Math.min(
+                              total,
+                              phases[i + 1]
+                                ? x(phases[i + 1].date)
+                                : x(p.to) + (win.visible(p.to) ? size : 0),
+                            );
+                          const moving = drag?.id === v.id;
+                          if (!moving && r <= l) return null;
+                          const boundary = x(v.date);
+                          const spanWidth = r - l;
+                          const short = spanWidth < 70;
+                          const inset = spanWidth < 40 ? 1 : 2;
+                          const phaseLabel =
+                            spanWidth < 16
+                              ? ""
+                              : spanWidth < 26
+                                ? i + 1
+                                : short
+                                  ? Array.from(v.name).slice(0, 2).join("")
+                                  : v.name;
+                          return (
+                            <React.Fragment key={v.id}>
+                              <button
+                                aria-label={v.name + " · " + v.date}
+                                title={v.name + " · " + v.date}
+                                onClick={() => open("phase", v.id)}
+                                onKeyDown={(e) => markerKeys(e, "phase", v)}
+                                className={
+                                  "phase c" +
+                                  v.color +
+                                  (short ? " shortPhase" : "")
+                                }
+                                style={{
+                                  left: l + inset,
+                                  width: Math.max(1, spanWidth - inset * 2),
+                                }}
+                              >
+                                <span>{phaseLabel}</span>
+                              </button>
+                              {dragEnabled && (moving || boundary >= 0) && (
+                                <span
+                                  aria-hidden="true"
+                                  title={
+                                    "拖动调整「" +
+                                    v.name +
+                                    "」开始日 · " +
+                                    v.date
+                                  }
+                                  className={
+                                    "phaseHandle" + (moving ? " moving" : "")
+                                  }
+                                  style={{
+                                    left: boundary,
+                                    maxWidth: Math.max(
+                                      3,
+                                      Math.min(
+                                        24,
+                                        spanWidth * 0.4,
+                                        i
+                                          ? diff(v.date, phases[i - 1].date) *
+                                              size *
+                                              0.4
+                                          : 16,
+                                      ),
+                                    ),
+                                  }}
+                                  onPointerDown={(e) =>
+                                    pointer(e, { kind: "phase", item: v })
+                                  }
+                                />
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
                   </div>
                 </div>
                 <div className="row markRow" style={{ height: markerHeight }}>
@@ -934,43 +2093,153 @@ export function Schedule() {
                       </button>
                     )}
                   </div>
-                  <div className="lane">
-                    {marks.map((v) => (
-                      <button
-                        key={v.id}
-                        onClick={() => open("mark", v.id)}
-                        title={v.date + " " + v.name}
-                        className={"mark" + (v.flip ? " flip" : "")}
-                        style={{ left: v.pos, top: v.row * 30 + 3 }}
-                      >
-                        <i />
-                        <span>{v.name}</span>
-                      </button>
-                    ))}
+                  <div
+                    className={
+                      "lane" + (markerRows.length > 3 ? " denseMarks" : "")
+                    }
+                    onPointerDown={axis.background}
+                  >
+                    {markGroup
+                      ? cluster(
+                          marks[0].date,
+                          marks.at(-1)!.date,
+                          marks.length + " 个节点",
+                          marks.map((v) => v.label),
+                          "groupMarks",
+                        )
+                      : marks.map((v) => (
+                          <button
+                            key={v.id}
+                            onClick={() => open("mark", v.id)}
+                            onPointerDown={(e) =>
+                              pointer(e, { kind: "mark", item: v })
+                            }
+                            onKeyDown={(e) => markerKeys(e, "mark", v)}
+                            title={v.date + " " + v.name}
+                            className={
+                              "mark" +
+                              (v.flip ? " flip" : "") +
+                              (dragEnabled ? " editable" : "") +
+                              (drag?.id === v.id ? " moving" : "")
+                            }
+                            style={{ left: v.pos, top: v.row * 30 + 3 }}
+                          >
+                            <i />
+                            <span>{v.label}</span>
+                          </button>
+                        ))}
                   </div>
                 </div>
               </>
             )}
           </div>
-          {visible.map((v) => row(v.f, v.items))}
-          {!visible.length && (
+          {!tree && !drag && !compact && !!relations?.graph.incoming.size && (
+            <DependencyLines
+              key={[
+                first,
+                count,
+                total,
+                showRest,
+                query,
+                JSON.stringify(filter),
+                fold,
+                focus,
+              ].join("|")}
+              plan={relations}
+              visibleDay={win.visible}
+              x={x}
+              size={size}
+            />
+          )}
+          {rows.map((v, i) =>
+            Array.isArray(v) ? leafRow(v, i) : summaryRow(v),
+          )}
+          {!!reservations.length && (
+            <>
+              <div className="row parent c5 overheadGroup">
+                <div className="side nodeTitle">
+                  <button
+                    className="featureName"
+                    aria-expanded={overheadOpen}
+                    onClick={() => {
+                      if (focus) clearFocus();
+                      if (overheadSearch)
+                        closeSearchGroup(overheadOpen ? overheadSearch : "");
+                      else setShowOverheads(!overheadOpen);
+                    }}
+                  >
+                    {overheadOpen ? <ChevronDown /> : <ChevronRight />}
+                    <strong>公共投入</strong>
+                    <small>{reservations.length}</small>
+                  </button>
+                  {edit && (
+                    <button
+                      className="icon tiny"
+                      title="新增公共投入"
+                      onClick={() => open("overhead")}
+                    >
+                      <Plus />
+                    </button>
+                  )}
+                </div>
+                <div className="lane" onPointerDown={axis.background}>
+                  <span>
+                    {amount(reservations.reduce((n, i) => n + i.task.days, 0))}{" "}
+                    · 独立计入人力
+                  </span>
+                  {reservations.some((i) => m.errors.has(i.task.id)) && (
+                    <span className="red"> · 人力冲突</span>
+                  )}
+                </div>
+              </div>
+              {overheadOpen &&
+                reservations.map((i) => (
+                  <div key={i.task.id} className="row child overheadRow">
+                    <div
+                      className={
+                        "side nodeTitle" +
+                        (focus === i.task.id ? " highlight" : "")
+                      }
+                    >
+                      <button
+                        className="childName"
+                        onClick={() => open("overhead", i.task.id)}
+                      >
+                        <span className="branch" />
+                        <span className="planLabel">
+                          <span className="ell">{i.task.name}</span>
+                          <span className="planMeta ell">
+                            {taskOwner(
+                              i.task,
+                              m.people.get(i.task.owner)?.name,
+                            )}{" "}
+                            · {amount(i.task.days)}
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                    <div className="lane" onPointerDown={axis.background}>
+                      {bar(i, total)}
+                    </div>
+                  </div>
+                ))}
+            </>
+          )}
+          {!visible.length && !reservations.length && (
             <div className="noRows">
-              {!p.features.length ? "尚未添加 L2 特性" : "没有匹配的特性"}
-              {edit && !p.features.length ? (
+              {!hierarchy.rows.length ? "尚未添加特性" : "没有匹配的特性"}
+              {edit && !hierarchy.rows.length ? (
                 <button
-                  title="新建 L2 特性"
+                  title="新建根汇总"
                   className="plain blue"
                   onClick={() => open("feature")}
                 >
-                  添加 L2 特性
+                  添加汇总节点
                 </button>
               ) : (
                 <button
                   className="plain blue"
-                  onClick={() => {
-                    setFilter(filters[0]);
-                    setQuery("");
-                  }}
+                  onClick={() => filterProps.change({}, "")}
                 >
                   清除筛选
                 </button>
@@ -978,17 +2247,17 @@ export function Schedule() {
             </div>
           )}
         </div>
-      </div>
+      </MatrixViewport>
       <footer>
         <span>
-          共 <strong>{list.length}</strong> 个特性
+          共 <strong>{list.length}</strong> 个执行项
         </span>
         <span className="divider" />
         <button
           className="plain"
           onClick={() => {
-            foldSet([]);
-            setFilter(filter === "未排期" ? filters[0] : "未排期");
+            setSearchFold([]);
+            setFilter(toggleOption(filter, "schedule", "未排期"));
           }}
         >
           未排期 <strong>{pending.length}</strong>
@@ -1001,10 +2270,23 @@ export function Schedule() {
         <div className="push" />
         {!tree && (
           <>
-            <span className="legend">
-              <i />
-              非工作日
+            {list.some((i) => i.task.delivery) && (
+              <span className="dualLegend">
+                <b>◆ 开发准出</b>
+                <b>━ 修复</b>
+                <b>● 完整交付</b>
+              </span>
+            )}
+            <span className="axisHelp">
+              {overview ? "概览 · 放大后可拖动改期" : "拖动日期平移"} · Ctrl +
+              滚轮缩放
             </span>
+            {showRest && layout.unit === "day" && (
+              <span className="legend">
+                <i />
+                非工作日
+              </span>
+            )}
             <span className="legend">
               <i className="diamond" />
               里程碑
@@ -1014,16 +2296,64 @@ export function Schedule() {
         )}
         <Unit />
       </footer>
+      {held && !drag && (
+        <div
+          className="dragTip"
+          role="status"
+          style={{
+            left: Math.min(innerWidth - 222, Math.max(5, held.x - 80)),
+            top: Math.max(8, held.y - 96),
+          }}
+        >
+          已选中 · 左右拖动改期
+          <br />
+          {held.name}
+        </div>
+      )}
       {drag && (
         <div
           className="dragTip"
           style={{
             left: Math.min(innerWidth - 222, Math.max(5, drag.x - 80)),
-            top: Math.max(8, drag.y - 70),
+            top: Math.max(8, drag.y - (held ? 120 : 70)),
           }}
         >
-          {md(drag.start)} – {md(drag.end)} · {m.items.get(drag.id)?.task.name}
+          {drag.kind === "task"
+            ? md(drag.start) + " – " + md(drag.end)
+            : (drag.kind === "phase" ? "开始 " : "") + drag.start}{" "}
+          · {drag.name}
+          {moving && drag.release && (
+            <div>
+              准出 {md(drag.release)} · 完整交付 {md(drag.end)}
+            </div>
+          )}
+          {moving && drag.release && moving.task.delivery?.releaseBaseline && (
+            <div>
+              准出基线 {md(moving.task.delivery.releaseBaseline)} ·{" "}
+              {varianceLabel(
+                releaseDates(
+                  [{ ...moving, release: drag.release }],
+                  comparisonCalendar,
+                ),
+              )}
+            </div>
+          )}
+          {moving && moving.task.baseline && (
+            <div>
+              基线 {md(moving.task.baseline)} ·{" "}
+              {varianceLabel(
+                deliveryDates(
+                  [{ ...moving, end: drag.end }],
+                  comparisonCalendar,
+                ),
+              )}
+            </div>
+          )}
+          {moving && !moving.task.owner && !moving.task.mode && (
+            <div>待分配 · 不占用人力</div>
+          )}
           {!!drag.errors && <div>超载 {drag.errors} 天 · 仍可排期</div>}
+          {held && <div>松手保存 · 上下移出取消</div>}
         </div>
       )}
     </section>

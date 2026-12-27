@@ -90,4 +90,43 @@ test("时序助手通过 HTTP 查询、预演、批量提交并核对版本", as
   );
   const final = await query({ op: "report", group });
   assert.equal(final.projects[0].features[0].tasks[0].start, "2027-01-06");
+  const state = await query({ op: "read", group });
+  assert.equal(state.resources, true);
+  const args = {
+    group,
+    revision: state.revision,
+    resources: true,
+    planning: true,
+    featureTree: true,
+    dependencyTree: true,
+    ops: [
+      {
+        op: "set",
+        path: ["projects", "alpha", "features", "a", "tasks", "at0", "owner"],
+        value: "",
+      },
+      {
+        op: "set",
+        path: ["projects", "alpha", "overheads"],
+        value: [
+          {
+            id: "watch",
+            name: "研发看护",
+            owner: "p0",
+            scope: "project",
+            mode: "fixed",
+            days: 2,
+          },
+        ],
+      },
+    ],
+  };
+  const plan = await query({ ...args, op: "preview" });
+  assert.equal(plan.projects[0].features[0].tasks[0].end, "2027-01-11");
+  assert.equal(plan.projects[0].overheads[0].days, 2);
+  await query({ ...args, op: "batch" });
+  assert.deepEqual(
+    (await query({ op: "report", group })).projects[0],
+    plan.projects[0],
+  );
 });

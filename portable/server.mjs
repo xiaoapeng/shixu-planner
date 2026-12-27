@@ -1,11 +1,14 @@
+import { webPath } from "./web-path.mjs";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { endpoint } from "../src/server/service.ts";
 import { connect } from "./sqlite.mjs";
+import { planEvents } from "./events.mjs";
 import { identity } from "./identity.mjs";
-const dir = fileURLToPath(new URL("web/", import.meta.url));
+import { access, guard } from "./access.mjs";
+const dir = fileURLToPath(new URL(webPath, import.meta.url));
 const types = {
   ".js": "text/javascript",
   ".html": "text/html; charset=utf-8",
@@ -14,10 +17,40 @@ const types = {
   ".md": "text/markdown; charset=utf-8",
 };
 export function makeServer(db) {
-  return createServer(async (req, res) => {
+  const events = planEvents(db);
+  const route = access(db, events, serveFile);
+  const server = createServer(async (req, res) => {
     try {
+      if (
+        (process.env.SHIXU_AUTH || "local") === "local" &&
+        !/^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/.test(
+          req.headers.host || "",
+        )
+      ) {
+        res.writeHead(403).end();
+        return;
+      }
       const url = new URL(req.url, "http://localhost");
+      const local = (process.env.SHIXU_AUTH || "local") === "local";
+      const tokenRequest =
+        url.pathname === "/api/plan" &&
+        req.method === "POST" &&
+        (req.headers["x-shixu-token"] || req.headers.authorization);
+      if (local && !tokenRequest) {
+        const origin = "http://" + req.headers.host;
+        return await guard(origin, (request, response, path) =>
+          route(request, response, path, origin),
+        )(req, res);
+      }
       res.setHeader("X-Content-Type-Options", "nosniff");
+      if (url.pathname === "/api/events" && req.method === "GET") {
+        const user = identity(req.headers);
+        return await events.open(
+          res,
+          url.searchParams.get("group"),
+          () => user,
+        );
+      }
       if (url.pathname === "/api/plan" && req.method === "POST") {
         let length = 0;
         const chunks = [];
@@ -39,30 +72,25 @@ export function makeServer(db) {
             headers,
             body: Buffer.concat(chunks),
           }),
-          db,
-          identity(req.headers),
+          local ? db.scoped() : db,
+          local ? null : identity(req.headers),
+          local,
         );
         res.writeHead(response.status, Object.fromEntries(response.headers));
         res.end(Buffer.from(await response.arrayBuffer()));
         return;
       }
-      const path = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-      if (
-        !/^(index\.html|favicon\.svg|api-guide\.md|assets\/[\w.-]+)$/.test(
-          path,
-        ) ||
-        !types[extname(path)]
-      ) {
-        res.writeHead(404).end();
-        return;
-      }
-      const body = readFileSync(resolve(dir, path));
-      res.setHeader("Content-Type", types[extname(path)]);
-      res.end(body);
+      serveFile(res, url.pathname);
     } catch {
       res.writeHead(500).end("Request failed");
     }
   });
+  const close = server.close.bind(server);
+  server.close = (callback) => {
+    events.stop();
+    return close(callback);
+  };
+  return server;
 }
 if (
   process.argv[1] &&
@@ -74,4 +102,18 @@ if (
   makeServer(connect(filename)).listen(port, "127.0.0.1", () =>
     console.log("时序 http://127.0.0.1:" + port),
   );
+}
+
+export function serveFile(res, pathname) {
+  const path = pathname === "/" ? "index.html" : pathname.slice(1);
+  if (
+    !/^(index\.html|favicon\.svg|api-guide\.md|assets\/[\w.-]+)$/.test(path) ||
+    !types[extname(path)]
+  ) {
+    res.writeHead(404).end();
+    return;
+  }
+  const body = readFileSync(resolve(dir, path));
+  res.setHeader("Content-Type", types[extname(path)]);
+  res.end(body);
 }

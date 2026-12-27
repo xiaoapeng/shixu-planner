@@ -1,0 +1,1 @@
+ALTER TABLE `teams` ADD `work` text DEFAULT '{}' NOT NULL;

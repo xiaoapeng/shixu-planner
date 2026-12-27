@@ -1,0 +1,168 @@
+.executionForm,
+.executionUpdates {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.executionForm h3 {
+  font-size: 1.14rem;
+  margin: 2px 0 12px;
+}
+.executionFacts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #f4f7fc;
+  padding: 12px 14px;
+  border-radius: 10px;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+.executionFacts strong {
+  display: block;
+  color: #324568;
+}
+.executionFacts strong[data-state="blocked"] {
+  color: #b93e23;
+}
+.executionFacts strong[data-state="review"] {
+  color: #97600c;
+}
+.executionFacts strong[data-state="active"] {
+  color: #2456c9;
+}
+.executionFacts strong[data-state="done"] {
+  color: #05705b;
+}
+.executionForm p {
+  font-size: 0.88rem;
+  line-height: 1.65;
+  color: #445578;
+  white-space: pre-wrap;
+}
+.executionLog,
+.executionAccept,
+.executionNotice,
+.executionUpdates {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: #eef5ff;
+}
+.executionLog small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.executionAccept {
+  display: grid;
+  gap: 6px;
+  background: #eef8f4;
+}
+.executionNotice {
+  background: #fff4d9;
+  color: #805214;
+}
+.executionActions {
+  gap: 10px;
+}
+.executionActions legend {
+  padding-bottom: 8px;
+  font-weight: 600;
+}
+.executionActions > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.executionActions > div button {
+  border: 1px solid var(--edge);
+  padding: 9px 3px;
+  min-height: 44px;
+  color: #425476;
+  border-radius: 7px;
+  font-size: 0.86rem;
+  gap: 4px;
+}
+.executionActions > div button[aria-pressed="true"] {
+  color: #1a53ca;
+  border-color: #7ca8fa;
+  background: #eff5ff;
+  font-weight: 600;
+}
+.executionForm textarea {
+  resize: vertical;
+  line-height: 1.55;
+  min-height: 80px;
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  padding: 10px;
+  font: inherit;
+}
+.executionForm .body button.plain,
+.executionForm summary {
+  white-space: normal;
+  text-align: left;
+  min-height: 36px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.executionForm .mdPreview {
+  overflow: auto;
+  max-height: 40dvh;
+}
+.executionRules > div {
+  display: grid;
+  gap: 3px;
+  margin-top: 6px;
+}
+.executionRules .peekLink {
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+}
+.executionUpdates {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 1200px;
+  margin: 10px auto;
+  background: #e6f0ff;
+  color: #1c489d;
+}
+.executionUpdates details {
+  min-width: 0;
+}
+.executionUpdates summary {
+  cursor: pointer;
+}
+.executionUpdates ul {
+  padding-left: 18px;
+  max-height: 28vh;
+  overflow: auto;
+}
+.executionUpdates li {
+  margin-top: 6px;
+}
+@media (max-width: 400px) {
+  .executionActions > div button {
+    flex-direction: column;
+  }
+}
+@media (min-width: 921px) and (max-width: 1240px) {
+  .top nav {
+    margin-left: 0;
+    gap: 14px;
+  }
+  .top .team {
+    flex-shrink: 1;
+    min-width: 70px;
+  }
+  .top nav button {
+    font-size: 0.86rem;
+    gap: 5px;
+  }
+  .top .synced {
+    display: none;
+  }
+}

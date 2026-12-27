@@ -8,6 +8,6 @@ export function identity(headers) {
       name: decodeURIComponent(headers["x-employee-name"] || id).slice(0, 120),
     };
   }
-  if (process.env.SHIXU_AUTH && process.env.SHIXU_AUTH !== "local") return null;
-  return { id: "standalone-owner", name: "本地用户" };
+  // Independent installations use the session adapter in access.mjs.
+  return null;
 }

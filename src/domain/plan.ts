@@ -1,6 +1,28 @@
-export type Calendar = Record<string, boolean>;
+import {
+  developmentCents,
+  reserved,
+  minimumTail,
+  repairCurve,
+  repairSearch,
+  type Delivery,
+} from "./delivery.ts";
+export type { Delivery } from "./delivery.ts";
+import { overheadItem, type Overhead } from "./overhead.ts";
+
+import {
+  add,
+  diff,
+  range,
+  validDate,
+  work,
+  natural,
+  type Calendar,
+} from "./calendar.ts";
+export * from "./calendar.ts";
 export type WindowRate = { from: string; to: string; rate: number };
+export type Skill = { name: string; level: number };
 export type Person = {
+  skills?: Skill[];
   id: string;
   name: string;
   role: string;
@@ -8,15 +30,51 @@ export type Person = {
   windows: WindowRate[];
   color: number;
 };
+export const DESCRIPTION_LIMIT = 10000;
+export type DependencyType = "FS" | "SS" | "FF" | "SF";
+export type Predecessor = {
+  id: string;
+  lag: number;
+  gate?: "release";
+  type?: DependencyType;
+};
 export type Task = {
+  splitFrom?: string;
+  mergedFrom?: string;
+  delivery?: Delivery;
+  // No mode means ordinary effort, with or without an assigned person.
+  mode?: "event" | "wait" | "unknown";
+  waitDays?: number;
+  waitUnit?: "work" | "calendar";
+  role?: string;
+  locked?: boolean;
+  predecessors?: Predecessor[];
+  milestoneId?: string;
+  skills?: Skill[];
+  kind?: string;
+  order?: number;
+  description?: string;
   id: string;
   name: string;
   owner: string;
   start: string;
   days: number;
   rate: number;
+  baseline?: string;
+  actual?: string;
+  // Indexed by working day from start. Null and missing entries use rate.
+  profile?: (number | null)[];
 };
 export type Feature = {
+  splitFrom?: string;
+  predecessors?: Predecessor[];
+  milestoneId?: string;
+  parentId?: string;
+  kind?: string;
+  order?: number;
+  owner?: string;
+  baseline?: string;
+  description?: string;
   id: string;
   name: string;
   color: number;
@@ -24,6 +82,10 @@ export type Feature = {
 };
 export type Mark = { id: string; name: string; date: string; color: number };
 export type Project = {
+  dualDefault?: boolean;
+  review?: { original?: number; baseline?: number; actual?: string };
+  overheads?: Overhead[];
+  freezeUntil?: string;
   id: string;
   name: string;
   from: string;
@@ -31,15 +93,47 @@ export type Project = {
   phases: Mark[];
   marks: Mark[];
   features: Feature[];
+  rootTasks?: Task[];
 };
 export type Data = {
   people: Person[];
   projects: Project[];
   calendar: Calendar;
 };
+export function containers(p: Project): Feature[] {
+  if (!p.rootTasks?.length) return p.features;
+  return [
+    ...p.features,
+    { id: "", name: p.name, color: 0, tasks: p.rootTasks },
+  ];
+}
+
+export function hasTreeData(data: Data): boolean {
+  return data.projects.some(
+    (p) =>
+      p.rootTasks !== undefined ||
+      p.features.some(
+        (f) =>
+          f.parentId !== undefined ||
+          f.kind !== undefined ||
+          f.order !== undefined ||
+          f.owner !== undefined ||
+          f.baseline !== undefined ||
+          f.tasks.some((t) => t.kind !== undefined || t.order !== undefined),
+      ),
+  );
+}
+
 export type User = { id: string; name: string };
 export type Member = User & { manager: boolean; projects: string[] };
 export type State = {
+  baselines?: import("./baselines.ts").BaselineMap;
+  dualDelivery?: boolean;
+  work?: import("./execution.ts").WorkState;
+  resources?: boolean;
+  planning?: boolean;
+  dependencyTree?: boolean;
+  featureTree?: boolean;
   id: string;
   name: string;
   revision: number;
@@ -48,26 +142,27 @@ export type State = {
   members: Member[];
   admin: boolean;
   setup: boolean;
+  mobile?: "read" | "edit" | "member";
+  localAccounts?: boolean;
+  projectUndo?: boolean;
   history: { by: string; at: number; action: string }[];
 };
-export const dayNumber = (d: string) => Date.parse(d + "T00:00:00Z") / 86400000;
-export const add = (d: string, n: number) =>
-  new Date((dayNumber(d) + n) * 86400000).toISOString().slice(0, 10);
-export const diff = (a: string, b: string) =>
-  Math.round(dayNumber(a) - dayNumber(b));
-export const week = (d: string) => new Date(d + "T00:00:00Z").getUTCDay();
-export const today = () =>
-  new Date(Date.now() + 28800000).toISOString().slice(0, 10);
-export const md = (d: string) =>
-  d ? Number(d.slice(5, 7)) + "/" + Number(d.slice(8)) : "—";
-export const range = (n: number) =>
-  Array.from({ length: Math.max(0, n) }, (_, i) => i);
-export const validDate = (d: string) =>
-  /^20\d\d-\d\d-\d\d$/.test(d) &&
-  Number.isFinite(dayNumber(d)) &&
-  add(d, 0) === d;
-export const natural = (d: string) => week(d) !== 0 && week(d) !== 6;
-export const work = (d: string, c: Calendar) => c[d] ?? natural(d);
+export function hasResources(data: Data) {
+  return data.projects.some(
+    (p) =>
+      p.overheads !== undefined ||
+      containers(p).some((f) =>
+        f.tasks.some(
+          (t) =>
+            !!t.mode ||
+            t.role !== undefined ||
+            t.days < 0.5 ||
+            (!!t.start && !t.owner),
+        ),
+      ),
+  );
+}
+
 export const fmt = (n: number, months = false) =>
   +(months ? (n / 21.75).toFixed(3) : n.toFixed(2));
 export const uid = () => crypto.randomUUID();
@@ -114,21 +209,131 @@ export function capacity(p: Person, d: string) {
   return p.windows.find((w) => w.from <= d && w.to >= d)?.rate ?? p.rate;
 }
 export type Slot = { day: string; load: number };
+export const MAX_WORKDAYS = 3600;
+const cents = (value: number) => Math.round(value * 100);
+
+export function usesCalendarDays(t: Task) {
+  return t.mode === "event" || (t.mode === "wait" && t.waitUnit === "calendar");
+}
+
+export function duration(t: Task, calendar?: Calendar): number {
+  if (t.delivery && !t.mode) {
+    if (calendar && t.start) {
+      const p = schedule(t, calendar);
+      return p.end ? p.timeline.length : MAX_WORKDAYS + 1;
+    }
+    return (
+      duration({ ...t, delivery: undefined, days: developmentCents(t) / 100 }) +
+      minimumTail(t)
+    );
+  }
+  if (t.mode === "event") return 1;
+  if (t.mode === "wait") return t.waitDays ?? 0;
+  if (t.mode === "unknown") return 0;
+  const step = cents(t.rate);
+  if (step < 1 || t.days < 0.01) return 0;
+  let left = cents(t.days),
+    count = 0;
+  for (const value of t.profile ?? []) {
+    if (left <= 0) break;
+    left -= cents(value ?? t.rate);
+    count++;
+  }
+  return count + Math.ceil(Math.max(left, 0) / step);
+}
+
+export function* workingDays(start: string, calendar: Calendar) {
+  if (!validDate(start)) return;
+  let count = 0;
+  for (
+    let d = start;
+    d <= "2099-12-31" && count < MAX_WORKDAYS;
+    d = add(d, 1)
+  ) {
+    if (!work(d, calendar)) continue;
+    count++;
+    yield d;
+  }
+}
+
 export function schedule(t: Task, c: Calendar) {
-  const slots: Slot[] = [];
-  if (t.start && validDate(t.start) && t.rate > 0 && t.days >= 0.5) {
-    let left = Math.round(t.days * 100),
-      step = Math.round(t.rate * 100);
-    for (let d = t.start, n = 0; left > 0 && n < 18000; d = add(d, 1), n++) {
-      if (!work(d, c)) continue;
-      const used = Math.min(left, step);
-      slots.push({ day: d, load: used / 100 });
+  const timeline: Slot[] = [],
+    slots: Slot[] = [];
+  if (t.mode) {
+    // Events and waits occupy dates only. Never synthesize a booking, even
+    // when a contact is assigned. Unknown estimates have no inferred dates.
+    const length: number = duration(t);
+    let start = "",
+      end = "";
+    if (
+      validDate(t.start) &&
+      Number.isInteger(length) &&
+      length > 0 &&
+      length <= MAX_WORKDAYS
+    ) {
+      if (usesCalendarDays(t)) {
+        start = t.start;
+        const last = add(start, length - 1);
+        if (validDate(last)) end = last;
+      } else if (t.waitUnit === "work") {
+        let remaining = length;
+        for (const day of workingDays(t.start, c)) {
+          start ||= day;
+          if (!--remaining) {
+            end = day;
+            break;
+          }
+        }
+      }
+    }
+    return {
+      slots,
+      timeline,
+      variable: false,
+      start,
+      end,
+      release: "",
+      repairSlots: [] as Slot[],
+    };
+  }
+  let left = developmentCents(t);
+  let variable = false;
+  if (t.start && t.rate >= 0.01 && left > 0) {
+    for (const day of workingDays(t.start, c)) {
+      const used = Math.min(
+        left,
+        cents(t.profile?.[timeline.length] ?? t.rate),
+      );
+      if (used !== Math.min(left, cents(t.rate))) variable = true;
+      const slot = { day, load: used / 100 };
+      timeline.push(slot);
+      if (used > 0) slots.push(slot);
       left -= used;
+      if (!left) break;
     }
   }
-  return { slots, start: slots[0]?.day || "", end: slots.at(-1)?.day || "" };
+  const last = !left ? (slots.at(-1)?.day ?? "") : "";
+  const release = t.delivery ? last : "";
+  const curve = release
+    ? repairCurve(t, release, c, MAX_WORKDAYS - timeline.length)
+    : null;
+  const repairSlots = curve?.repairSlots ?? [];
+  if (curve) {
+    timeline.push(...curve.timeline);
+    slots.push(...repairSlots);
+  }
+  return {
+    slots,
+    timeline,
+    variable: variable || !!t.delivery,
+    start: timeline[0]?.day ?? "",
+    end: t.delivery ? (curve?.end ?? "") : last,
+    release,
+    repairSlots,
+  };
 }
 export type Item = ReturnType<typeof schedule> & {
+  overhead?: Overhead;
   task: Task;
   project: Project;
   feature: Feature;
@@ -146,40 +351,43 @@ export function analyze(data: Data) {
   const items = new Map<string, Item>(),
     cells = new Map<string, Cell>(),
     errors = new Map<string, Cell[]>();
-  for (const project of data.projects)
-    for (const feature of project.features)
-      for (const task of feature.tasks) {
-        const item = {
-          project,
-          feature,
-          task,
-          ...schedule(task, data.calendar),
+  function record(item: Item) {
+    const { task } = item;
+    items.set(task.id, item);
+    const person = people.get(task.owner);
+    if (!person) return;
+    for (const { day, load } of item.slots) {
+      if (!reserved(task, item.release, day)) continue;
+      const k = key(person.id, day);
+      let cell = cells.get(k);
+      if (!cell) {
+        cell = {
+          person,
+          day,
+          used: 0,
+          limit: capacity(person, day),
+          items: [],
         };
-        items.set(task.id, item);
-        const person = people.get(task.owner);
-        if (!person) continue;
-        for (const { day, load } of item.slots) {
-          const k = key(person.id, day);
-          let cell = cells.get(k);
-          if (!cell) {
-            cell = {
-              person,
-              day,
-              used: 0,
-              limit: capacity(person, day),
-              items: [],
-            };
-            cells.set(k, cell);
-          }
-          cell.used = fmt(cell.used + load);
-          cell.items.push({ item, load });
-        }
+        cells.set(k, cell);
       }
+      cell.used = fmt(cell.used + load);
+      cell.items.push({ item, load });
+    }
+  }
+  for (const project of data.projects) {
+    for (const feature of containers(project))
+      for (const task of feature.tasks)
+        record({ project, feature, task, ...schedule(task, data.calendar) });
+    for (const input of project.overheads ?? [])
+      record(overheadItem(input, project, data.calendar));
+  }
   const conflicts = [...cells.values()]
     .filter((c) => c.used > c.limit)
     .sort((a, b) => a.day.localeCompare(b.day));
   for (const c of conflicts)
     for (const { item } of c.items) {
+      // Completed bookings still consume capacity. Only actionable items get alerts.
+      if (item.task.actual) continue;
       const id = item.task.id;
       if (!errors.has(id)) errors.set(id, []);
       errors.get(id)!.push(c);
@@ -187,8 +395,347 @@ export function analyze(data: Data) {
   return { items, people, cells, errors, conflicts };
 }
 export type Model = ReturnType<typeof analyze>;
+export function projectConflicts(
+  model: Model,
+  project: string,
+  featuresOnly = false,
+) {
+  return model.conflicts.filter((c) =>
+    c.items.some(
+      ({ item }) =>
+        item.project.id === project &&
+        !item.task.actual &&
+        (!featuresOnly || !item.overhead),
+    ),
+  );
+}
+// Remove the original booking, including when the draft changes owner or date.
+export function availability(t: Task, m: Model, day: string) {
+  const person = m.people.get(t.owner);
+  const limit = person ? capacity(person, day) : 0;
+  const others =
+    m.cells
+      .get(key(t.owner, day))
+      ?.items.filter((e) => e.item.task.id !== t.id) ?? [];
+  const used = others.reduce((n, e) => n + cents(e.load), 0);
+  const balance = cents(limit) - used;
+  return {
+    others,
+    limit,
+    used: used / 100,
+    free: Math.max(0, balance) / 100,
+    excess: Math.max(0, -balance) / 100,
+  };
+}
+
+export function overloads(t: Task, m: Model, slots: Slot[]) {
+  if (!t.owner || t.mode) return [];
+  return slots.filter(({ day, load }) => load > availability(t, m, day).free);
+}
+
+export function trimProfile(profile: (number | null)[]) {
+  while (profile.length && profile.at(-1) === null) profile.pop();
+  return profile.length ? profile : undefined;
+}
+
+// A dated proposal does not consume personal capacity. An explicit freeze
+// still protects it against assigning a different owner.
+export function frozenProposal(item: Item | undefined) {
+  const until = item?.project.freezeUntil;
+  return !!(
+    item &&
+    !item.task.owner &&
+    until &&
+    item.slots.some((s) => s.day <= until)
+  );
+}
+
+// Earliest finish with other commitments fixed. Never return a partial plan.
+export function fitCapacity(
+  t: Task,
+  m: Model,
+  calendar: Calendar,
+  policy?: { first: string; protect: string; finish?: string },
+) {
+  if (
+    t.actual ||
+    t.delivery?.actual ||
+    t.mode ||
+    t.locked ||
+    m.items.get(t.id)?.overhead ||
+    !m.people.has(t.owner) ||
+    t.days < 0.01 ||
+    t.rate < 0.01 ||
+    t.rate > 1
+  )
+    return null;
+  const existing = m.items.get(t.id);
+  if (frozenProposal(existing) || existing?.task.delivery?.actual) return null;
+  const protect = [
+    existing?.project.freezeUntil ?? "",
+    policy?.protect ?? "",
+  ].sort()[1];
+  if (existing?.release && existing.task.owner && existing.release <= protect)
+    return null;
+  const fixed = existing?.task.owner
+    ? existing.slots.filter((slot) => slot.day <= protect)
+    : [];
+  if (
+    fixed.length &&
+    (existing?.task.owner !== t.owner ||
+      (!!t.delivery &&
+        fixed.reduce((n, s) => n + cents(s.load), 0) >= developmentCents(t)) ||
+      existing.start !== schedule(t, calendar).start ||
+      fixed.at(-1)!.day === existing.end ||
+      fixed.reduce((n, s) => n + cents(s.load), 0) >= cents(t.days))
+  )
+    return null;
+  return allocate(
+    t,
+    calendar,
+    (day) => (day < (policy?.first ?? "") ? 0 : availability(t, m, day).free),
+    (day, index) =>
+      day <= protect
+        ? cents(fixed.length ? (existing?.timeline[index]?.load ?? 0) : 0)
+        : undefined,
+    policy?.finish,
+  );
+}
+
+function allocate(
+  t: Task,
+  calendar: Calendar,
+  free: (day: string) => number,
+  fixed?: (day: string, index: number) => number | undefined,
+  finish = "",
+) {
+  const profile: (number | null)[] = [];
+  let left = developmentCents(t);
+  if (left <= 0) return null;
+  const step = cents(t.rate);
+  let backfill = -1;
+  const forecast = t.delivery
+    ? repairSearch(t, workingDays(t.start, calendar), MAX_WORKDAYS, free)
+    : null;
+  for (const day of workingDays(t.start, calendar)) {
+    const need = Math.min(left, step);
+    const reserved = fixed?.(day, profile.length);
+    let used = reserved ?? Math.min(need, cents(free(day)));
+    // A day that could finish early can cover any shortfall on the first
+    // legal FF/SF finish day. Only mutable days can be used for this split.
+    // A dual task can finish development only if the chosen repair curve
+    // also fits. Keep the strategy, wait length and repair budget immutable.
+    if (forecast && used > 0 && (used === left || backfill >= 0)) {
+      const end = forecast(profile.length);
+      if (end && end >= finish) {
+        if (used < left) profile[backfill] = (left - used) / 100;
+        if (reserved !== undefined && reserved !== need)
+          profile.push(used / 100);
+        return { profile: trimProfile(profile), end };
+      }
+      if (reserved !== undefined) return null;
+      if (used === left) backfill = profile.length;
+      used = 0;
+    }
+    if (!t.delivery && day < finish && used === left) {
+      if (reserved !== undefined) return null;
+      backfill = profile.length;
+      used = 0;
+    } else if (
+      !t.delivery &&
+      day >= finish &&
+      backfill >= 0 &&
+      used > 0 &&
+      used < left
+    ) {
+      profile[backfill] = (left - used) / 100;
+      // The default rate consumes exactly the remaining 'used' on this day.
+      return { profile: trimProfile(profile), end: day };
+    }
+    profile.push(used === need ? null : used / 100);
+    left -= used;
+    if (!left) return { profile: trimProfile(profile), end: day };
+  }
+  return null;
+}
+
+// Reserve everything outside the selection before taking turns in priority order.
+export function coordinate(
+  owner: string,
+  ids: string[],
+  m: Model,
+  calendar: Calendar,
+  protection?: {
+    today: string;
+    limits: (
+      id: string,
+      placed: ReadonlyMap<
+        string,
+        { first: string; due: string; release: string }
+      >,
+    ) => { start: string; finish: string } | null;
+  },
+) {
+  const placed = new Map<
+    string,
+    { first: string; due: string; release: string }
+  >();
+  const person = m.people.get(owner);
+  if (!person || new Set(ids).size !== ids.length) return null;
+  const used = new Map<string, number>();
+  const load = (day: string) =>
+    used.get(day) ?? cents(m.cells.get(key(owner, day))?.used ?? 0);
+  const balance = (day: string) => cents(capacity(person, day)) - load(day);
+  const changes = new Map<string, { profile: Task["profile"]; end: string }>();
+  const fixed = (item: Item, day: string) =>
+    day < (protection?.today ?? "") || day <= (item.project.freezeUntil ?? "");
+  for (const id of ids) {
+    const item = m.items.get(id);
+    if (
+      !item ||
+      item.overhead ||
+      item.task.mode ||
+      item.task.actual ||
+      item.task.delivery?.actual ||
+      (item.release && fixed(item, item.release)) ||
+      item.task.locked ||
+      item.task.owner !== owner ||
+      !item.start
+    )
+      return null;
+    for (const slot of item.slots)
+      if (!fixed(item, slot.day))
+        used.set(slot.day, load(slot.day) - cents(slot.load));
+  }
+  for (const id of ids) {
+    const item = m.items.get(id)!;
+    const { task, timeline } = item;
+    const limits = protection?.limits(id, placed);
+    if (limits === null) return null;
+    const fit = allocate(
+      task,
+      calendar,
+      (day) =>
+        day < (limits?.start ?? "") ? 0 : Math.max(0, balance(day)) / 100,
+      (day, index) =>
+        fixed(item, day) ? cents(timeline[index]?.load ?? 0) : undefined,
+      limits?.finish,
+    );
+    if (!fit) return null;
+    changes.set(id, fit);
+    const { slots, release, end } = schedule(
+      { ...task, profile: fit.profile },
+      calendar,
+    );
+    if (!end || end !== fit.end || !slots.length) return null;
+    placed.set(id, {
+      first: slots[0].day,
+      due: fit.end,
+      release: release || fit.end,
+    });
+    for (const slot of slots)
+      if (!fixed(item, slot.day))
+        used.set(slot.day, load(slot.day) + cents(slot.load));
+  }
+  const remaining = m.conflicts
+    .filter((c) => c.person.id === owner && balance(c.day) < 0)
+    .map((c) => c.day);
+  return { changes, remaining };
+}
+
+// Count each leaf once, regardless of how many slots or conflicts it produced.
+export function projectEffort(items: Item[]) {
+  let total = 0,
+    scheduled = 0;
+  for (const { task, end } of items) {
+    const value = cents(task.days);
+    total += value;
+    if (task.owner && end) scheduled += value;
+  }
+  const units = (value: number) => ({
+    days: value / 100,
+    months: fmt(value / 100, true),
+  });
+  return {
+    total: units(total),
+    scheduled: units(scheduled),
+    pending: units(total - scheduled),
+  };
+}
+
+// Workdays in (earlier, later]. Count complete weeks and apply only overrides in range.
+export function workdayDelta(from: string, to: string, calendar: Calendar) {
+  if (from === to) return 0;
+  const [a, b] = from < to ? [from, to] : [to, from];
+  const days = diff(b, a);
+  let n = Math.floor(days / 7) * 5;
+  for (let k = 0; k < days % 7; k++) if (natural(add(b, -k))) n++;
+  for (const d in calendar)
+    if (d > a && d <= b) n += Number(work(d, calendar)) - Number(natural(d));
+  return n && from > to ? -n : n;
+}
+export function forecastDue(t: Task, end: string) {
+  const release = t.delivery?.actual;
+  return t.actual || (release && release > end ? release : end);
+}
+
+export function deliveryDates(
+  items: Item[],
+  calendar: Calendar,
+  parentBaseline?: string,
+) {
+  function latest(get: (item: Item) => string | undefined) {
+    let last = "";
+    for (const item of items) {
+      const d = get(item);
+      if (!d) return "";
+      if (d > last) last = d;
+    }
+    return last;
+  }
+  const baseline = parentBaseline ?? latest((i) => i.task.baseline);
+  const actual = latest((i) => i.task.actual);
+  const due = actual || latest((i) => forecastDue(i.task, i.end));
+  const delta = baseline && due ? workdayDelta(baseline, due, calendar) : null;
+  return { baseline, actual, due, delta };
+}
+export function releaseDates(
+  items: Item[],
+  calendar: Calendar,
+  parentBaseline?: string,
+) {
+  const latest = (get: (i: Item) => string | undefined) => {
+    let result = "";
+    for (const i of items) {
+      const date = get(i);
+      if (!date) return "";
+      if (date > result) result = date;
+    }
+    return result;
+  };
+  const baseline =
+    parentBaseline ??
+    latest((i) =>
+      i.task.delivery ? i.task.delivery.releaseBaseline : i.task.baseline,
+    );
+  const actual = latest((i) =>
+    i.task.delivery ? i.task.delivery.actual : i.task.actual,
+  );
+  const due = latest((i) =>
+    i.task.delivery
+      ? i.task.delivery.actual || i.release
+      : i.task.actual || i.end,
+  );
+  const delta = baseline && due ? workdayDelta(baseline, due, calendar) : null;
+  return { baseline, actual, due, delta };
+}
+export function baselineCandidates(items: Item[]) {
+  return items.filter(
+    (i) => !i.overhead && i.end && !i.task.baseline && !i.task.actual,
+  );
+}
 export function completion(list: Item[]) {
-  return list.length && list.every((i) => i.end && i.task.owner)
+  return list.length && list.every((i) => i.end)
     ? list
         .map((i) => i.end)
         .sort()
@@ -197,26 +744,62 @@ export function completion(list: Item[]) {
 }
 export function pack(items: Item[]) {
   const lanes: Item[][] = [];
+  const left = (i: Item) =>
+    [
+      i.start,
+      i.task.baseline || i.start,
+      i.task.actual || i.start,
+      i.task.delivery?.releaseBaseline || i.start,
+      i.task.delivery?.actual || i.start,
+    ].sort()[0];
+  const right = (i: Item) =>
+    [
+      i.end,
+      i.task.baseline || "",
+      i.task.actual || "",
+      i.task.delivery?.releaseBaseline || "",
+      i.task.delivery?.actual || "",
+    ].sort()[4];
   for (const item of [...items].sort((a, b) =>
-    a.start.localeCompare(b.start),
+    left(a).localeCompare(left(b)),
   )) {
     const lane = lanes.find(
-      (l) => item.start && l.at(-1)!.end && l.at(-1)!.end < item.start,
+      (l) => item.start && l.at(-1)!.end && right(l.at(-1)!) < left(item),
     );
     if (lane) lane.push(item);
     else lanes.push([item]);
   }
   return lanes;
 }
+export function phaseStart(p: Project, phase: Mark, target: string) {
+  let min = p.from,
+    max = p.to;
+  for (const { date } of p.phases) {
+    if (date < phase.date && date >= min) min = add(date, 1);
+    if (date > phase.date && date <= max) max = add(date, -1);
+  }
+  return target < min ? min : target > max ? max : target;
+}
 export function bounds(p: Project, m: Model) {
-  const items = p.features.flatMap((f) =>
+  const items = containers(p).flatMap((f) =>
     f.tasks.map((t) => m.items.get(t.id)!),
   );
   const dates = [
     p.from,
     p.to,
     ...p.marks.map((x) => x.date),
-    ...items.flatMap((i) => [i.start, i.end]),
+    ...(p.overheads ?? []).flatMap((o) =>
+      o.scope === "custom" ? [o.from || "", o.to || ""] : [],
+    ),
+    ...p.features.map((f) => f.baseline || ""),
+    ...items.flatMap((i) => [
+      i.start,
+      i.end,
+      i.task.baseline || "",
+      i.task.actual || "",
+      i.task.delivery?.actual || "",
+      i.task.delivery?.releaseBaseline || "",
+    ]),
   ]
     .filter(Boolean)
     .sort();
@@ -226,22 +809,39 @@ export function bounds(p: Project, m: Model) {
 // Look for a contiguous set of working days, charging only the remainder on the last one.
 export function nextAvailable(task: Task, model: Model, calendar: Calendar) {
   const p = model.people.get(task.owner);
-  if (!p || !validDate(task.start) || task.rate < 0.01 || task.days < 0.5)
+  if (
+    !p ||
+    task.actual ||
+    task.delivery?.actual ||
+    task.mode ||
+    task.locked ||
+    model.items.get(task.id)?.overhead ||
+    task.profile?.length ||
+    !validDate(task.start) ||
+    task.rate < 0.01 ||
+    task.days < 0.01
+  )
     return "";
+  if (task.delivery) {
+    const limit = add(task.start, 365);
+    for (const start of workingDays(task.start, calendar)) {
+      if (start > limit) break;
+      const shifted = schedule({ ...task, start }, calendar);
+      if (shifted.end && !overloads(task, model, shifted.slots).length)
+        return start;
+    }
+    return "";
+  }
   const amount = Math.round(task.days * 100),
     step = Math.round(task.rate * 100);
   let remaining = amount,
     from = "";
   for (let i = 0; i <= 365 + Math.ceil(amount / step) * 2 && i < 10000; i++) {
     const day = add(task.start, i);
+    if (day > "2099-12-31") return "";
     if (!work(day, calendar)) continue;
-    const used =
-      model.cells
-        .get(key(p.id, day))
-        ?.items.filter((e) => e.item.task.id !== task.id)
-        .reduce((n, e) => n + Math.round(e.load * 100), 0) || 0;
     const need = Math.min(step, remaining);
-    if (used + need > Math.round(capacity(p, day) * 100)) {
+    if (need > cents(availability(task, model, day).free)) {
       from = "";
       remaining = amount;
       continue;

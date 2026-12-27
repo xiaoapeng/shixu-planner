@@ -1,0 +1,415 @@
+.retrospective {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 24px;
+}
+.rvPanel,
+.reviewForm {
+  padding: 20px;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rvPanel small,
+.reviewForm small {
+  color: #586984;
+}
+.rvPanel .rvLate {
+  color: #b94522;
+}
+.rvTools,
+.rvHead,
+.rvLegend,
+.rvSearch {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.rvHead {
+  justify-content: space-between;
+}
+.rvTools {
+  justify-content: flex-end;
+}
+.rvTools .segments {
+  max-width: 100%;
+}
+.rvTools .segments button {
+  padding: 5px 11px;
+  font-size: 13px;
+}
+.rvTools button {
+  min-height: 34px;
+}
+.rvNote,
+.rvScope {
+  background: #f3f7ff;
+  color: #365277;
+  border-radius: 10px;
+  padding: 12px 16px;
+  line-height: 1.65;
+}
+.rvNote,
+.reviewForm label {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.reviewForm select,
+.reviewForm input,
+.reviewForm .select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.rvCards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.rvCards > div {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  padding: 15px;
+  background: #f5f8fc;
+  border-radius: 10px;
+}
+.rvCards > div:nth-child(2) {
+  background: #ecf8f5;
+}
+.rvCards span {
+  color: #4f617c;
+  font-size: 13px;
+}
+.rvCards b {
+  font-size: clamp(16px, 1.6vw, 23px);
+  letter-spacing: -0.03em;
+}
+.rvProgress {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto 1fr minmax(115px, auto);
+  gap: 16px;
+}
+.rvProgress b {
+  text-align: right;
+}
+.rvProgress progress {
+  width: 100%;
+  min-width: 0;
+  height: 14px;
+  accent-color: #3872e8;
+}
+.rvProgress + .rvProgress progress {
+  accent-color: #008574;
+}
+.rvCosts {
+  display: grid;
+  grid-template-columns: 1.2fr repeat(3, 1fr);
+  text-align: right;
+  gap: 5px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.rvCosts > :first-child {
+  text-align: left;
+}
+.rvCosts:nth-child(2) {
+  color: #52637e;
+  font-size: 13px;
+}
+.rvLegend span:before {
+  content: "";
+  display: inline-block;
+  height: 9px;
+  width: 9px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+.rvPlot {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 3px 0 8px;
+}
+.rvPlot button {
+  display: grid;
+  gap: 5px;
+  min-width: 83px;
+  flex: 1 0 0;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 7px;
+  color: #42536c;
+  font-size: 12px;
+  padding: 8px 4px;
+}
+.rvPlot button:hover,
+.rvPlot button[aria-pressed="true"] {
+  background: #f1f5fc;
+}
+.rvPlot button span {
+  height: 116px;
+  display: flex;
+  gap: 3px;
+  align-items: end;
+  justify-content: center;
+  width: 100%;
+  border-bottom: 1px solid var(--edge);
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0 28px,
+    #e8edf6 28px 29px
+  );
+}
+.rvPlot i {
+  border-radius: 3px 3px 0 0;
+  width: min(22%, 44px);
+}
+.rvPlot i,
+.rvLegend span:before {
+  background: #a3b2cb;
+}
+.rvPlot i:nth-last-child(2),
+.rvLegend span:nth-last-child(2):before {
+  background: #356ded;
+}
+.rvPlot i:last-child,
+.rvLegend span:last-child:before {
+  background: #008775;
+}
+.rvSearch {
+  position: relative;
+}
+.rvSearch svg {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+}
+.retrospective .rvSearch input[type="search"] {
+  min-width: 0;
+  width: 100%;
+  padding-left: 34px !important;
+}
+.rvRow {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.rvRow summary {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  cursor: pointer;
+}
+.rvRow summary span {
+  display: grid;
+  gap: 2px;
+}
+.rvRow summary span:first-child {
+  color: var(--blue);
+  padding-left: 18px;
+  position: relative;
+}
+.rvRow summary span:first-child:before {
+  content: "›";
+  position: absolute;
+  left: 1px;
+  top: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+.rvRow[open] summary span:first-child:before {
+  transform: rotate(90deg);
+}
+.rvRow[open] summary {
+  margin-bottom: 10px;
+}
+.rvRow .rvTools {
+  justify-content: start;
+}
+@media (max-width: 900px) {
+  .rvCards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .subnav button svg.lucide {
+    display: none;
+  }
+  .subnav button {
+    min-width: 0;
+    font-size: 13px;
+  }
+  .rvPanel,
+  .reviewForm {
+    padding: 12px;
+    gap: 12px;
+  }
+  .rvCards {
+    gap: 6px;
+  }
+  .rvCards > div {
+    padding: 9px;
+  }
+  .rvPanel small {
+    font-size: 12px;
+  }
+  .rvHead,
+  .rvTools,
+  .rvLegend {
+    gap: 7px;
+  }
+  .rvTools {
+    justify-content: start;
+  }
+  .rvTools button {
+    min-height: 38px;
+  }
+  .rvTools button.btn,
+  .rvTools button.primary {
+    padding: 7px 9px;
+    font-size: 13px;
+  }
+  .rvTools .segments button {
+    padding: 5px 8px;
+  }
+  .rvProgress {
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+  }
+  .rvProgress progress {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .rvRow summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .rvRow summary span:first-child {
+    grid-column: 1/-1;
+  }
+  .rvCosts {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .rvCosts span {
+    word-break: normal;
+  }
+  .rvLegend {
+    font-size: 12px;
+  }
+}
+.rvLegend[data-actual="false"] span:first-of-type:not(:last-child):before,
+.rvPlot[data-actual="false"] i:first-child:not(:last-child) {
+  background: #a3b2cb;
+}
+.rvLegend[data-actual="false"] span:last-child:before,
+.rvPlot[data-actual="false"] i:last-child {
+  background: #356ded;
+}
+.rvEstimate {
+  font-size: 13px;
+  color: #415775;
+}
+.rvEstimate summary {
+  cursor: pointer;
+  color: #265fed;
+}
+.rvEstimate p {
+  padding: 6px 0;
+}
+
+.blMilestones {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.blMilestones > div {
+  border-radius: 10px;
+  display: grid;
+  gap: 6px;
+  background: #f4f7fc;
+  padding: 12px 10px;
+}
+.blMilestones > div:last-child {
+  background: #ecf8f5;
+}
+.blManager {
+  font-variant-numeric: tabular-nums;
+}
+.blManager .rvHead input[type="search"] {
+  min-width: 0;
+  max-width: 100%;
+  width: 180px;
+}
+.blManager .rvHead button {
+  min-height: 38px;
+}
+.blDetails,
+.blRecord,
+.blArchive > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.blRecord,
+.blArchive > div {
+  padding: 12px 0;
+  border-top: 1px solid var(--edge);
+}
+.blArchive summary {
+  cursor: pointer;
+  color: var(--blue);
+  padding: 10px 0;
+}
+.blArchive[open] > small {
+  display: block;
+  margin-bottom: 10px;
+}
+.rvCommitment {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: #415778;
+}
+.rvCommitment b {
+  color: #233755;
+}
+.rvCommitment .rvLate {
+  color: #b94522;
+}
+.rvCommitment .rvEarly {
+  color: #007861;
+}
+@media (max-width: 640px) {
+  .blMilestones,
+  .rvCommitment {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .rvCommitment {
+    border-left: 2px solid #a7c6fb;
+    padding-left: 8px;
+  }
+  .rvCommitment b,
+  .rvCommitment strong {
+    grid-column: 1/-1;
+  }
+  .blManager .rvHead input[type="search"] {
+    width: 100%;
+  }
+  .blManager .rvHead button {
+    min-height: 44px;
+  }
+}

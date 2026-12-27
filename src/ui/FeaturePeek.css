@@ -1,0 +1,195 @@
+button.peekLink,
+.relHead button.peekLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+  max-inline-size: 100%;
+  width: fit-content;
+  white-space: normal;
+  color: #1655bc;
+  font-weight: 600;
+  min-height: 31px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.peekLink svg,
+.peekPath svg,
+.peekPrev svg {
+  flex: none;
+}
+.peekLink:hover span,
+.peekLink:focus-visible span,
+.peekPrev:hover span {
+  text-decoration: underline;
+}
+.relHead > span {
+  min-width: 0;
+}
+.featurePeek {
+  font-size: 13px;
+  color: #556782;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.peekPrev,
+.peekPath,
+.peekHeading,
+.peekSigns,
+.peekSigns > span,
+.peekOwners,
+.peekOwners > span,
+.featurePeek h4,
+.peekBookingHead,
+.peekRule {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.peekHero {
+  padding: 16px 18px;
+  background: #f2f6ff;
+  border: 1px solid #dee8fc;
+  border-radius: 14px;
+}
+.peekPath,
+.peekPrev {
+  color: #2359aa;
+  text-align: left;
+  font-size: 13px;
+}
+.peekPath {
+  align-items: baseline;
+}
+.peekPath svg {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.peekHeading,
+.peekBookingHead {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.peekHeading h3 {
+  font-size: 21px;
+  line-height: 1.4;
+  color: var(--ink);
+  margin: 4px 0;
+}
+.peekStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+  border-top: 1px solid #d8e4fa;
+  padding-top: 12px;
+}
+.peekStats b {
+  display: block;
+  font-size: 15px;
+  color: #132c54;
+  white-space: nowrap;
+}
+.peekSigns,
+.peekOwners {
+  flex-wrap: wrap;
+}
+.peekSigns b {
+  background: #fff;
+  border-radius: 6px;
+  padding: 2px 8px;
+  color: #2359aa;
+}
+.featurePeek h4 {
+  font-size: 15px;
+  color: var(--ink);
+  margin: 0 0 8px;
+}
+.peekOwners > span {
+  color: #2b405f;
+  margin-right: 10px;
+}
+.peekBooking,
+.peekRule {
+  padding-block: 9px;
+  border-top: 1px solid var(--line);
+}
+.peekBookingHead {
+  gap: 3px 12px;
+}
+.peekLoad {
+  margin-top: 6px;
+  width: 100%;
+  height: 12px;
+  background: #eef3fc;
+  display: block;
+  border-radius: 3px;
+  fill: #5984e4;
+}
+.peekRule {
+  align-items: flex-start;
+  gap: 12px;
+}
+.peekRule > span {
+  margin-top: 4px;
+  color: #43557b;
+  background: #eef2f9;
+  padding: 2px 7px;
+  border-radius: 5px;
+  flex: none;
+}
+.peekRule > div {
+  min-width: 0;
+}
+.peekFooter .peekPrev {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 38px;
+  justify-content: flex-start;
+}
+.peekFooter > span {
+  font-size: 12px;
+  color: #596b85;
+}
+@media (max-width: 680px) {
+  .body.featurePeek {
+    padding: 14px;
+    gap: 15px;
+  }
+  .peekHero {
+    padding: 12px;
+  }
+  .peekStats {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .peekStats b {
+    font-size: 14px;
+  }
+  button.peekLink,
+  .relHead button.peekLink,
+  .peekPrev {
+    min-height: 39px;
+  }
+  .peekRule > span {
+    margin-top: 7px;
+  }
+  .peekBookingHead > .peekLink {
+    font-size: 14px;
+  }
+}
+@media (max-width: 355px) {
+  .peekStats b {
+    font-size: 12px;
+  }
+  .peekStats {
+    gap: 4px;
+  }
+  .peekFooter button {
+    padding: 0 10px;
+  }
+}

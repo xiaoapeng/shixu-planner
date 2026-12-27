@@ -1,3 +1,5 @@
+@import "./allocation.css";
+@import "./timeline.css";
 :root {
   --blue: #265fed;
   --ink: #182338;
@@ -371,7 +373,7 @@ main {
 .sheet {
   flex: 1;
   height: calc(100dvh - 235px);
-  min-height: 510px;
+  min-height: 465px;
   display: flex;
   flex-direction: column;
   flex-basis: auto;
@@ -555,37 +557,6 @@ main {
   min-width: 0;
   overflow: hidden;
 }
-.dayCells > div {
-  height: 100%;
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  border-right: 1px solid #edf0f5;
-  gap: 1px;
-  font-size: 0.91rem;
-}
-.dayCells small {
-  font-size: 0.75rem;
-}
-.rest small {
-  color: inherit;
-}
-.dayCells sup {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  color: #cd622d;
-  font-size: 10px;
-}
-.current strong {
-  background: var(--blue);
-  border-radius: 50%;
-  width: 24px;
-  text-align: center;
-  color: white;
-}
 .phaseRow {
   height: 42px;
 }
@@ -613,6 +584,40 @@ main {
 .phase:hover {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+.phaseHandle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  transform: translateX(-50%);
+  z-index: 1;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+}
+.phaseHandle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  height: 16px;
+  width: 2px;
+  border-radius: 3px;
+  background: #c2ccdc;
+}
+.phaseHandle:hover::after,
+.phaseHandle.moving::after {
+  height: 28px;
+  width: 4px;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px white;
+}
+@media (pointer: coarse) {
+  .phaseHandle {
+    width: 24px;
+  }
+}
 .mark {
   height: 29px;
   transform: translateX(-6px);
@@ -639,7 +644,12 @@ main {
   border: 1px solid #ea951a;
   border-radius: 2px;
 }
-.mark:hover {
+.mark.moving {
+  cursor: grabbing;
+  z-index: 1;
+}
+.mark:hover,
+.mark.moving {
   color: #f28d13;
 }
 .parent {
@@ -997,7 +1007,12 @@ dialog {
   padding: 0;
   box-shadow: none !important;
 }
+html:has(dialog[open]) {
+  overflow: hidden;
+}
 dialog {
+  overscroll-behavior: contain;
+  scroll-padding-block: 76px 84px;
   border: 0;
   padding: 0;
   color: inherit;
@@ -1652,7 +1667,7 @@ progress {
 .projectName h1 {
   max-width: min(42vw, 620px);
 }
-.bar[style*="padding-inline: 0"] {
+.bar.slimBar {
   border-width: 0;
   background: var(--accent);
 }
@@ -1688,8 +1703,7 @@ progress {
     right: -65px;
   }
   .toolbar .datePick {
-    max-width: 130px;
-    overflow: hidden;
+    font-size: 12px;
   }
   .toolbar .segments {
     margin-left: auto;
@@ -1697,4 +1711,95 @@ progress {
   .sheet {
     border-radius: 9px;
   }
+}
+
+.calendarActions {
+  position: sticky;
+  bottom: var(--dock, 0px);
+  padding: 10px 14px;
+  border-top: 1px solid var(--edge);
+  background: white;
+  box-shadow: 0 -5px 14px #17264e0a;
+  z-index: 2;
+}
+.calendarActions .flex {
+  justify-content: flex-end;
+}
+.calendarActions strong {
+  color: #4a5873;
+  margin-right: auto;
+}
+.calendarActions .error {
+  margin-bottom: 6px;
+}
+.calendarPanel .month button {
+  scroll-margin-bottom: calc(var(--dock, 0px) + 72px);
+}
+@media (max-width: 530px) {
+  .calendarActions {
+    padding: 8px 4px;
+  }
+  .calendarActions .flex {
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .calendarActions button {
+    min-height: 40px;
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+  .calendarActions strong {
+    display: none;
+  }
+}
+
+dialog.discardPrompt {
+  width: min(390px, 92vw);
+  height: fit-content;
+  max-height: 90dvh;
+  margin: auto;
+  border-radius: 16px;
+}
+dialog.discardPrompt > div {
+  display: grid;
+  gap: 12px;
+  padding: clamp(16px, 5vw, 24px);
+}
+.discardPrompt h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.discardPrompt p {
+  color: #556279;
+  line-height: 1.65;
+  margin: 0 0 8px;
+}
+.discardPrompt > div > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.discardPrompt button {
+  min-height: 44px;
+}
+.passwordBody {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.passwordBody label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.passwordBody input,
+.passwordBody .select,
+.passwordBody select {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+.passwordBody input[readonly] {
+  font-family: monospace;
+  letter-spacing: 0.06em;
 }

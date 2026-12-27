@@ -1,0 +1,571 @@
+.dependencyFields {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 9px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.dependencyFields {
+  gap: 12px;
+}
+.dependencyFields summary,
+.riskGuide summary {
+  padding-block: 4px;
+  color: var(--blue);
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.dependencyFields .select,
+.riskOptions .select,
+.dependencyFields select,
+.dependencyFields input,
+.dependencyFields > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.relHead,
+.summaryOwners,
+.relPick .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.relHead {
+  justify-content: space-between;
+}
+.relHead button {
+  flex: none;
+}
+.relHead small,
+.relInherited small,
+.relPick span > small:last-child {
+  display: block;
+}
+.relHead .plain {
+  font-size: 13px;
+}
+.relHead svg {
+  width: 17px;
+}
+.relEdge,
+.relPicker,
+.relInherited,
+.summaryDependencies {
+  background: #f7f9fd;
+  border: 1px solid #dce5f3;
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.relPicker,
+.relEdge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.relParams {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px auto;
+  gap: 6px;
+  align-items: center;
+  color: #455b7a;
+}
+.relParams input,
+.relParams select {
+  padding-left: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.relParams input {
+  padding-right: 3px;
+}
+.relParams select {
+  padding-right: 21px;
+}
+.relTree {
+  overflow: auto;
+  max-height: min(35dvh, 330px);
+  overscroll-behavior: contain;
+}
+.relTree strong {
+  display: block;
+  color: #4d6080;
+  padding-block: 8px;
+}
+.relPick {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: center;
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.relPick .check {
+  min-height: 46px;
+  cursor: pointer;
+  padding: 6px;
+}
+.relPick input {
+  flex: none;
+  accent-color: var(--blue);
+}
+.relPick:has(input:checked) {
+  background: #e6efff;
+  color: #124da3;
+}
+.relPick .check:has(input:disabled) {
+  cursor: not-allowed;
+  color: #637388;
+}
+.relPick input:disabled + span small:last-child {
+  color: #a34e20;
+}
+.relPick small,
+.relEdge small,
+.relInherited small {
+  font-size: 12px;
+}
+.relInherited p {
+  margin-top: 5px;
+}
+.summaryDependencies {
+  background: white;
+  grid-column: 1/-1;
+}
+.summaryDependencies > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--blue);
+}
+.summaryDependencies > summary span {
+  margin-left: 10px;
+  font-weight: 400;
+  color: #566984;
+}
+.summaryDependencies[open] > summary {
+  margin-bottom: 12px;
+}
+.summaryOwners {
+  flex-direction: column;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.saveFailure {
+  display: block;
+  color: #a12b23;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  max-height: 18dvh;
+  overflow: auto;
+}
+@media (max-width: 600px) {
+  .relPicker,
+  .relEdge,
+  .summaryDependencies {
+    padding: 8px;
+  }
+  .relHead button,
+  .relPick button {
+    min-height: 36px;
+  }
+  .relParams select {
+    font-size: 14px;
+  }
+}
+.dependencyHint,
+.riskOverview {
+  background: #f1f6ff;
+  color: #435983;
+  padding: 10px 12px;
+  border-radius: 9px;
+  line-height: 1.65;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.riskOptions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 125px;
+  gap: 12px;
+}
+.riskOverview {
+  padding: 13px 16px;
+  font-size: 14px;
+}
+.riskOverview strong {
+  color: #194dbd;
+  font-size: 16px;
+}
+.riskDialog {
+  gap: 12px;
+  font-size: 14px;
+}
+.riskGuide,
+.riskRow {
+  font-size: 13px;
+  color: #596b85;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.riskGuide p + p {
+  margin-top: 6px;
+}
+.riskRow {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  font-variant-numeric: tabular-nums;
+}
+.riskHeading,
+.riskDates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+.riskHeading button {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+}
+.riskHeading button:hover,
+.riskDates b {
+  color: var(--blue);
+}
+.riskDates {
+  margin-block: 6px 4px;
+  justify-content: space-between;
+  color: var(--ink);
+  font-size: 14px;
+}
+.riskBadge {
+  border-radius: 6px;
+  padding: 1px 7px;
+  background: #edf1f7;
+  font-weight: 550;
+  font-size: 12px;
+}
+.riskBadge[data-risk="关键"] {
+  background: #ffebe6;
+  color: #ab3124;
+}
+.riskBadge[data-risk="临近风险"] {
+  background: #fff3d9;
+  color: #90540b;
+}
+.riskBadge[data-risk="有余量"] {
+  background: #def7ee;
+  color: #07654f;
+}
+@media (max-width: 600px) {
+  .body.riskDialog {
+    padding: 14px;
+  }
+  .riskDates > span:first-child {
+    width: 100%;
+  }
+  .riskHeading button,
+  .riskGuide summary,
+  .dependencyFields summary {
+    min-height: 36px;
+  }
+  .riskHeading {
+    gap: 5px 8px;
+  }
+}
+@media (max-width: 365px) {
+  .relParams {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .relParams .select {
+    grid-column: 1/-1;
+  }
+  .relParams input {
+    width: 100%;
+  }
+}
+.riskTag[data-risk="前置冲突"] {
+  background: #ffebed;
+  color: #af3543;
+}
+@container (max-width:140px) {
+  .planName .riskTag {
+    display: none;
+  }
+}
+.matrix .dependencyLines {
+  position: absolute;
+  pointer-events: none;
+  left: var(--side);
+  top: 0;
+  width: var(--total);
+  height: 100%;
+  z-index: 2;
+  overflow: hidden;
+}
+.impact,
+.impactList,
+.impactActions {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.impactSummary {
+  background: #f0f5ff;
+  color: #3b5685;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.impactSummary > div,
+.impactSub,
+.impactTitle,
+.impactDates,
+.impactWait,
+.impactChoices .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.impactSummary > div {
+  color: #194dbd;
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.impactSummary svg,
+.impactDates svg,
+.impactChoices input {
+  flex: none;
+}
+.impactChoices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.impactChoices .check {
+  background: white;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 12px;
+  cursor: pointer;
+}
+.impactChoices .check:has(:checked) {
+  background: #f6f9ff;
+  box-shadow: inset 0 0 0 1px var(--blue);
+  border-color: var(--blue);
+  color: #164aba;
+}
+.impactChoices .check small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+}
+.impactSub,
+.impactTitle {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.impactSub span {
+  color: #5a6986;
+  font-size: 13px;
+}
+.impactStop {
+  color: #8f4719;
+  background: #fff4e5;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.impactStop svg {
+  vertical-align: -2px;
+}
+.impactStep {
+  margin-left: 12px;
+  position: relative;
+  padding: 0 0 18px 24px;
+  color: #5b6a84;
+  font-size: 13px;
+  min-width: 0;
+}
+.impactStep:not(:last-child) {
+  border-left: 2px solid #dee9fc;
+}
+.impactStep:last-child {
+  padding-bottom: 0;
+  border-left: 2px solid transparent;
+}
+.impactStep .impactNumber {
+  position: absolute;
+  left: -14px;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #e6efff;
+  color: #1953c2;
+  font-weight: 650;
+}
+.impactTitle strong {
+  color: var(--ink);
+  font-size: 15px;
+}
+.impactTitle span,
+.impactWait span {
+  border-radius: 6px;
+  font-weight: 550;
+  font-size: 12px;
+  padding: 2px 7px;
+  color: #205bc6;
+  background: #eaf2ff;
+}
+.impactStep[data-blocked="true"] .impactTitle span,
+.impactStep[data-blocked="true"] .impactNumber,
+.impactWait span + span {
+  background: #fff0db;
+  color: #91460d;
+}
+.impactCause {
+  margin-block: 6px;
+  color: #404e6b;
+}
+.impactDates {
+  font-size: 14px;
+  color: var(--ink);
+  flex-wrap: wrap;
+}
+.impactDates time:last-child {
+  font-weight: 650;
+  color: #194dbd;
+}
+.impactWait {
+  margin-block: 6px;
+  flex-wrap: wrap;
+}
+.impactWait span {
+  background: #eff3fa;
+  color: #495d7e;
+  font-weight: 400;
+}
+.impactActions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.impactActions p {
+  font-size: 13px;
+  flex: 1;
+  color: #425575;
+}
+@media (max-width: 570px) {
+  .impactActions p {
+    flex-basis: 100%;
+  }
+  .impactActions button {
+    padding-inline: 10px;
+  }
+  .impactChoices {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .impactChoices .check {
+    padding: 8px 10px;
+  }
+  .impactSummary {
+    font-size: 13px;
+    padding: 10px 12px;
+  }
+  .impactStep {
+    padding-left: 18px;
+  }
+  .impactDates {
+    gap: 4px;
+    font-size: 13px;
+  }
+}
+.impactChoices .check input[type="radio"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--blue);
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  flex: 0 0 17px;
+}
+.impactChoices .check span {
+  flex: 1;
+  min-width: 0;
+}
+.relLink {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+  width: 100%;
+  white-space: normal;
+  gap: 2px;
+  padding: 10px 6px;
+  margin-top: 6px;
+  border-top: 1px solid #dbe5f4;
+  color: var(--ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.relLink .editRule {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #1955bf;
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 34px;
+  justify-self: start;
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.relLink .editRule:hover,
+.relLink .editRule:focus-visible {
+  text-decoration: underline;
+}
+.relLink .editRule svg {
+  flex: none;
+}
+@media (max-width: 680px) {
+  .relLink .editRule {
+    min-height: 40px;
+  }
+}
+.relatedScope {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: #465b7b;
+  overflow-wrap: anywhere;
+}
+.relatedScope strong {
+  color: var(--ink);
+  font-size: 18px;
+}
+.relatedScope p + p {
+  color: #965300;
+}
+.relatedEditor .relFocused {
+  padding: 12px;
+  background: #f3f7ff;
+  border: 1px solid #9dbdfb;
+  border-radius: 12px;
+}
+.relatedEditor .dependencyFields {
+  gap: 10px;
+}
+.relWhen {
+  display: block;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

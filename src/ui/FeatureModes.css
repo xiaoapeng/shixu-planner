@@ -1,0 +1,79 @@
+.planner .taskLayout .modeChoice {
+  grid-column: 1 / -1;
+}
+.modePreview {
+  padding: 18px;
+  border: 1px solid var(--line);
+  background: #f8faff;
+  border-radius: 10px;
+  display: grid;
+  gap: 12px;
+  line-height: 1.6;
+}
+.modePreview strong,
+.modePreview b {
+  color: #275ba9;
+  font-size: 16px;
+}
+.modePreview p {
+  margin: 0;
+}
+.modeWarning,
+.allocation .pendingOwner {
+  color: #924900;
+  background: #fff3dc;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.matrix .bar.unassignedBar {
+  --accent: #c16a0d;
+  --dark: #83430d;
+  background: repeating-linear-gradient(130deg, #fff1da 0 6px, #ffe5ba 6px 9px);
+}
+.matrix .bar.eventBar {
+  justify-content: center;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.matrix .bar.eventBar::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--accent);
+  transform: rotate(45deg);
+  border-radius: 2px;
+}
+.matrix .bar.eventBar.compactPoint::before {
+  width: 6px;
+  height: 6px;
+}
+.matrix .bar.eventBar:hover::before {
+  background: var(--dark);
+}
+.matrix .bar.waitBar {
+  border: 1px dashed var(--accent);
+  border-inline-width: 2px;
+  background: color-mix(in srgb, var(--tint) 60%, white);
+  height: 27px;
+}
+.matrix .overheadGroup .lane {
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  color: #5b5880;
+  font-size: 13px;
+}
+.matrix .overheadRow .planMeta {
+  display: block;
+}
+.matrix .overheadRow .bar {
+  cursor: pointer;
+}
+.matrix .overheadRow .bar.overheadBar:not(.unassignedBar) {
+  background: #f1efff;
+}
+.matrix .unscheduled:not(:has(svg)) {
+  cursor: pointer;
+}

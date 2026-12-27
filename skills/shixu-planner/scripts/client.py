@@ -31,12 +31,13 @@ def main():
             sys.exit('仅向对应的私有站点发送平台凭据')
         headers['OAI-Sites-Authorization'] = 'Bearer ' + gate
     body = json.load(sys.stdin)
-    if body['op'] in ('join','read','report','poll','preview','batch','save','grant') and not body.get('group'):
+    if body['op'] in ('join', 'read', 'report', 'poll', 'preview', 'batch', 'save', 'grant',
+                      'versions', 'version', 'snapshot', 'publish') and not body.get('group'):
         sys.exit('请指定 group')
     output = os.getenv('SHIXU_TOKEN_OUT')
     if body['op'] == 'mint' and (not output or os.path.lexists(output)):
         sys.exit('请用 SHIXU_TOKEN_OUT 指定未占用的安全文件路径')
-    req = urllib.request.Request(base + '/api/plan', json.dumps(body).encode(), headers)
+    req = urllib.request.Request(base + '/api/plan', json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode(), headers)
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as res:
             result = json.load(res)

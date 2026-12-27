@@ -1,0 +1,351 @@
+.resourceReport,
+.overheadEditor {
+  font-variant-numeric: tabular-nums;
+}
+.resourceTabs {
+  display: flex;
+  padding-inline: 20px;
+  border-bottom: 1px solid var(--line);
+  gap: clamp(12px, 2.5vw, 36px);
+}
+.resourceTabs button {
+  font-size: 14px;
+  padding: 13px 2px 11px;
+  border-bottom: 3px solid transparent;
+  color: #52637e;
+}
+.resourceTabs button[aria-pressed="true"],
+.resourceTabs button:hover {
+  color: var(--blue);
+  border-color: var(--blue);
+  font-weight: 600;
+}
+.resourceReport .resourceIntro,
+.waveTools,
+.waveCaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.resourceIntro {
+  padding: 12px 22px;
+  background: #f7f9fc;
+  color: #566782;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+.resourceStates {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 22px 20px;
+}
+.resourceStates button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  gap: 6px;
+}
+.resourceStates button span {
+  font-size: 0.83rem;
+  color: #46566f;
+  grid-column: 1/-1;
+}
+.resourceStates button small {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.resourceStates button strong {
+  font-size: 1rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.resourceStates button:first-child strong {
+  color: #087866;
+}
+.resourceStates button[aria-pressed="true"],
+.resourceStates button:hover {
+  background: #f3f7ff;
+  border-color: #92b5ff;
+  color: var(--blue);
+}
+.resourceReport td small {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.resourceReport .resourceLink,
+.resourceReport .chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+.resourceReport .resourceLink {
+  color: var(--blue);
+  font-weight: 550;
+  padding-block: 3px;
+}
+.resourceLink:hover {
+  text-decoration: underline;
+}
+.resourceReport summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.resourceReport details[open] {
+  max-height: 200px;
+  overflow: auto;
+}
+.monthlyWave {
+  padding: 18px 22px 26px;
+  border-top: 1px solid var(--line);
+}
+.monthlyWave p {
+  margin: 10px 0 18px;
+  color: #596882;
+  font-size: 0.85rem;
+}
+.waveScroll {
+  display: flex;
+  padding: 3px;
+  overflow: auto;
+  justify-content: safe center;
+  background: repeating-linear-gradient(
+      to top,
+      #e8eef7 0 1px,
+      transparent 1px 40px
+    )
+    bottom 32px left / 100% 161px no-repeat;
+}
+.waveScroll button {
+  flex: 1 0 84px;
+  max-width: 250px;
+  display: block;
+  font-size: 13px;
+  color: #60718c;
+  border-radius: 6px;
+  padding: 30px 0 4px;
+}
+.waveScroll button:hover {
+  background: #558eee0b;
+}
+.waveScroll button[aria-pressed="true"] {
+  color: #1d50cc;
+  background: #558eee14;
+}
+.waveScroll button:focus-visible {
+  outline-offset: -3px;
+}
+.monthlyPlot {
+  height: 160px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  margin-bottom: 5px;
+}
+.monthlyPlot b {
+  padding-bottom: 2px;
+}
+.waveStack {
+  display: flex;
+  flex-direction: column-reverse;
+  flex-shrink: 0;
+  box-shadow: inset 1px 0 #ffffffa0;
+  overflow: hidden;
+  border-radius: 3px 3px 0 0;
+}
+.waveStack > span {
+  display: block;
+  border-inline: 1px solid #ffffff50;
+}
+.waveCaption {
+  padding: 12px 15px;
+  background: #f5f8fe;
+  color: #375277;
+  border-radius: 6px;
+  margin-block: 12px;
+  font-size: 0.85rem;
+}
+.waveDetails {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 8px 32px;
+}
+.waveDetails > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 2px;
+  overflow-wrap: anywhere;
+}
+.waveDetails strong {
+  flex-shrink: 0;
+}
+.waveDetails i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 8px;
+}
+.overheadEditor .body {
+  gap: 12px;
+}
+.overheadProject {
+  font-size: 0.86rem;
+  color: #4c617e;
+  overflow-wrap: anywhere;
+}
+.overheadGrid,
+.phaseRates > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.phaseRates > div {
+  border-top: 1px solid var(--line);
+  padding-block: 9px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.phaseRates small {
+  display: block;
+}
+.percentControl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 75px auto;
+  gap: 8px;
+  align-items: center;
+}
+.overheadEditor .percentControl input[type="range"] {
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.overheadEditor .percentControl input[type="range"]:focus-visible {
+  outline: 2px solid #97bdff;
+}
+.overheadPreview,
+.overheadNotice {
+  display: grid;
+  gap: 4px;
+  border-radius: 9px;
+  background: #eff5ff;
+  color: #3b5579;
+  padding: 12px 14px;
+  font-size: 0.87rem;
+}
+.overheadPreview strong {
+  font-size: 1.1rem;
+  color: #214fbb;
+}
+.overheadNotice {
+  color: #975215;
+  background: #fff5e6;
+}
+@media (max-width: 920px) {
+  .resourceStates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .resourceReport .demandMetrics[data-compact="true"] > div:not(:first-child) {
+    display: none;
+  }
+  .resourceReport .demandMetrics[data-compact="true"] > div:first-child {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .resourceReport .demandMetrics[data-compact="true"] .effort strong {
+    font-size: 1.1rem;
+  }
+  .resourceTabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 6px 9px;
+    gap: 3px;
+  }
+  .resourceTabs button {
+    padding: 10px 0;
+    font-size: 0.85rem;
+    border: none;
+    transition: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .resourceTabs button:not([aria-pressed="true"]):hover {
+    color: #52637e;
+    font-weight: 400;
+  }
+  .resourceTabs button[aria-pressed="true"] {
+    border-radius: 7px;
+    background: #eaf2ff;
+  }
+  .resourceStates {
+    gap: 6px;
+    padding: 10px;
+  }
+  .resourceStates button {
+    padding: 9px;
+    gap: 4px;
+  }
+  .resourceStates button :is(strong, span, small) {
+    font-size: 0.8rem;
+  }
+  .resourceIntro,
+  .monthlyWave,
+  .overheadEditor .body {
+    padding: 12px;
+  }
+  .resourceReport .resourceLink {
+    min-height: 35px;
+  }
+  .monthlyWave .segments {
+    width: 100%;
+  }
+  .monthlyWave .segments button {
+    flex: 1;
+    height: 36px;
+    padding: 0 4px;
+  }
+  .waveCaption {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .overheadEditor .phaseRates > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .overheadEditor .overheadGrid {
+    gap: 10px;
+  }
+  .overheadEditor .overheadGrid input[type="date"] {
+    min-width: 0;
+    width: 100%;
+    padding-inline: 3px;
+  }
+  .overheadEditor .overheadGrid select {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 400px) {
+  .resourceStates button strong {
+    grid-column: 1/-1;
+  }
+  .overheadEditor .overheadGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

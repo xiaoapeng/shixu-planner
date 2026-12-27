@@ -1,10 +1,26 @@
 "use client";
+import { confirmDiscard } from "./discard";
+import { leave, useSessionNavigation } from "./SignOut";
+import {
+  changesForPerson,
+  transitions,
+  type WorkAction,
+} from "../domain/execution";
+import { MyTasks } from "./MyTasks";
+import { ImpactDialog, type Review } from "./Impact";
+import { protectionError } from "../domain/protection";
+import { dependencyWarnings } from "../domain/dependencies";
 import React, { useEffect, useState, useRef, useMemo } from "react";
 import {
   ChevronDown,
+  Link2,
+  GitCompareArrows,
   Users,
   CalendarDays,
+  ListChecks,
   ChartGantt,
+  ChartNoAxesCombined,
+  Workflow,
   CloudCheck,
   CloudOff,
   ShieldCheck,
@@ -22,6 +38,10 @@ import {
 } from "lucide-react";
 import {
   analyze,
+  containers,
+  hasTreeData,
+  hasResources,
+  fmt,
   add,
   today,
   type State,
@@ -35,12 +55,18 @@ import {
   Avatar,
   amount,
   usePlan,
+  useUndo,
+  usePopupEscape,
   type Popup,
   type View,
   type Ctx,
   type Filter,
   type Scale,
 } from "./common";
+import { overheadItem } from "../domain/overhead";
+import { readRoute, resolveProject, routePath, type Route } from "./navigation";
+import { subscribePlan } from "./sync";
+import { ProjectReview } from "./ProjectReview";
 import { Schedule } from "./Schedule";
 import { People, Calendar, ProjectPeople } from "./Reports";
 import { Modals, Groups } from "./Modals";
@@ -53,13 +79,28 @@ const blank: Project = {
   from: "",
   to: "",
 };
-const tabs = ["时间轴", "特性树", "项目人力"] as const;
-function Top({ offline, saving }: { offline: boolean; saving: boolean }) {
+const tabs = ["时间轴", "特性树", "项目人力", "项目复盘"] as const;
+function primaryView(view: View) {
+  return view === "人力管理" || view === "工作日历" || view === "我的任务"
+    ? view
+    : "项目排期";
+}
+function Top({
+  offline,
+  saving,
+  live,
+}: {
+  offline: boolean;
+  saving: boolean;
+  live: boolean;
+}) {
   const { s, open, view, setView } = usePlan();
   return (
     <header className="top">
       <div className="brand">
-        <img src="/favicon.svg" alt="" width="36" />
+        <picture>
+          <img src="/favicon.svg" alt="" width="36" />
+        </picture>
         时序
       </div>
       <span className="divider" />
@@ -72,33 +113,47 @@ function Top({ offline, saving }: { offline: boolean; saving: boolean }) {
         {s.name}
         <ChevronDown size={15} />
       </button>
-      <nav>
-        {(["项目排期", "人力管理", "工作日历"] as const).map((v, i) => {
-          const I = [ChartGantt, Users, CalendarDays][i];
-          return (
-            <button
-              key={v}
-              onClick={() => setView(i === 0 ? "时间轴" : (v as View))}
-              className={
-                (
-                  i === 0
-                    ? !["人力管理", "工作日历"].includes(view)
-                    : view === v
-                )
-                  ? "active"
-                  : ""
-              }
-            >
-              <I />
-              {v}
-            </button>
-          );
-        })}
+      <nav aria-label="主导航">
+        {(["项目排期", "人力管理", "工作日历", "我的任务"] as const).map(
+          (v, i) => {
+            if (v === "我的任务" && !s.work) return null;
+            const I = [ChartGantt, Users, CalendarDays, ListChecks][i];
+            return (
+              <button
+                key={v}
+                onClick={() => {
+                  if (primaryView(view) !== v)
+                    setView(i === 0 ? "时间轴" : (v as View));
+                }}
+                className={primaryView(view) === v ? "active" : ""}
+                aria-current={primaryView(view) === v ? "page" : undefined}
+              >
+                <I />
+                {v}
+              </button>
+            );
+          },
+        )}
       </nav>
       <div className="right">
-        <span className={"synced" + (offline ? " error" : "")}>
+        <span
+          className={"synced" + (offline ? " error" : "")}
+          title={
+            offline
+              ? "暂时无法同步，正在重试"
+              : live
+                ? "保存后实时同步。未保存的草稿仅自己可见"
+                : "定时检查工作组更新"
+          }
+        >
           {offline ? <CloudOff /> : <CloudCheck />}
-          {offline ? "重连中" : saving ? "保存中" : "已同步"}
+          {offline
+            ? "重连中"
+            : saving
+              ? "保存中"
+              : live
+                ? "实时同步"
+                : "定时同步"}
         </span>
         <span className="divider" />
         <button
@@ -117,16 +172,19 @@ function Top({ offline, saving }: { offline: boolean; saving: boolean }) {
         >
           <HelpCircle />
         </button>
-        <button
-          className={"icon " + (s.admin ? "blue" : "")}
-          title="管理员系统"
-          aria-label="管理员系统"
-          onClick={() => open(s.admin ? "admin" : "unlock")}
-        >
-          <ShieldCheck />
-        </button>
+        {!s.mobile && (
+          <button
+            className={"icon " + (s.admin ? "blue" : "")}
+            title="管理员系统"
+            aria-label="管理员系统"
+            onClick={() => open(s.admin ? "admin" : "unlock")}
+          >
+            <ShieldCheck />
+          </button>
+        )}
         <button
           className="user"
+          aria-label={"账号与数据 · " + s.me.name}
           onClick={() => open("account")}
           title={s.me.name}
         >
@@ -137,16 +195,25 @@ function Top({ offline, saving }: { offline: boolean; saving: boolean }) {
   );
 }
 function ProjectHead() {
-  const { s, p, edit, manager, view, open, project, setView, m } = usePlan();
+  const { s, p, edit, manager, view, open, project, setView, m, notify } =
+    usePlan();
   const [menu, set] = useState(false);
-  const people = s.data.people.filter((x) =>
-    p.features.some((f) => f.tasks.some((t) => t.owner === x.id)),
+  const projectButton = usePopupEscape(menu, () => set(false));
+  const people = s.data.people.filter(
+    (x) =>
+      p.overheads?.some((o) => o.owner === x.id) ||
+      containers(p).some((f) => f.tasks.some((t) => t.owner === x.id)),
   );
   return (
     <>
-      <div className="heading">
+      <div className="heading projectHeading">
         <div className="popupbase">
-          <button className="projectName" onClick={() => set(!menu)}>
+          <button
+            ref={projectButton}
+            className="projectName"
+            aria-expanded={menu}
+            onClick={() => set(!menu)}
+          >
             <span className="projectIcon">
               <Box size={23} />
             </span>
@@ -162,8 +229,9 @@ function ProjectHead() {
                   <button
                     key={q.id}
                     onClick={() => {
-                      project(q.id);
+                      if (q.id !== p.id) project(q.id);
                       set(false);
+                      projectButton.current?.focus({ preventScroll: true });
                     }}
                   >
                     <Box />
@@ -188,9 +256,38 @@ function ProjectHead() {
           )}
         </div>
         {p.id && (
-          <span className="status">
-            {today() < p.from ? "未开始" : today() > p.to ? "已到期" : "进行中"}
+          <span
+            className="status"
+            title={p.review?.actual ? "实际交付 " + p.review.actual : undefined}
+          >
+            {p.review?.actual
+              ? "已交付"
+              : today() < p.from
+                ? "未开始"
+                : today() > p.to
+                  ? "已到期"
+                  : "进行中"}
           </span>
+        )}
+        {p.id && (
+          <a
+            className="icon projectLink"
+            title={"复制项目链接 · 编号 " + p.id}
+            aria-label="复制项目链接"
+            href={routePath({ group: s.id, project: p.id, view })}
+            onClick={async (e) => {
+              if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+              e.preventDefault();
+              try {
+                await navigator.clipboard.writeText(e.currentTarget.href);
+                notify("已复制项目链接 · 打开时需要工作组访问权限");
+              } catch {
+                notify("请复制地址栏链接，或按 ⌘D / Ctrl+D 收藏当前项目");
+              }
+            }}
+          >
+            <Link2 />
+          </a>
         )}
         {!edit && <small>只读</small>}
         <div className="right">
@@ -206,19 +303,50 @@ function ProjectHead() {
               {people.length > 4 && <span>+{people.length - 4}</span>}
             </button>
           )}
+          {s.dualDelivery && p.id && view !== "时间轴" && (
+            <button
+              className="btn projectAction decisionTrigger"
+              aria-label="基线管理"
+              title="项目基线管理"
+              onClick={() => open("baselines")}
+            >
+              <GitCompareArrows />
+              <span>基线管理</span>
+            </button>
+          )}
+          {s.planning && p.id && (
+            <button
+              className="btn projectAction decisionTrigger"
+              aria-label="排期决策"
+              title="排期决策"
+              onClick={() => open("decisions")}
+            >
+              <Workflow />
+              <span>排期决策</span>
+            </button>
+          )}
           {p.id && (
-            <button className="btn" onClick={() => open("project", p.id)}>
+            <button
+              className="btn projectAction"
+              aria-label="项目设置"
+              title="项目设置"
+              onClick={() => open("project", p.id)}
+            >
               <SlidersHorizontal />
-              项目设置
+              <span>项目设置</span>
             </button>
           )}
           {edit && p.id && (
             <button
-              className="primary"
-              onClick={() => open(p.features.length ? "task" : "feature")}
+              className="primary projectAction"
+              aria-label="新建特性"
+              title="新建特性"
+              onClick={() =>
+                open(s.featureTree || p.features.length ? "task" : "feature")
+              }
             >
               <Plus />
-              新建特性
+              <span>新建特性</span>
             </button>
           )}
           {!p.id && manager && (
@@ -232,12 +360,13 @@ function ProjectHead() {
       {p.id && (
         <div className="subnav">
           {tabs.map((v, i) => {
-            const Icon = [ChartGantt, Network, Users][i];
+            const Icon = [ChartGantt, Network, Users, ChartNoAxesCombined][i];
             return (
               <button
                 key={v}
                 onClick={() => setView(v)}
                 className={view === v ? "active" : ""}
+                aria-current={view === v ? "page" : undefined}
               >
                 <Icon />
                 {v}
@@ -250,6 +379,7 @@ function ProjectHead() {
   );
 }
 export default function App() {
+  useSessionNavigation();
   const [s, setS] = useState<State | null>(null),
     [pid, setPid] = useState(""),
     [view, setScreen] = useState<View>("时间轴"),
@@ -260,39 +390,113 @@ export default function App() {
   const [months, swap] = useState(false),
     [saving, saveFlag] = useState(false),
     [offline, off] = useState(false),
+    [live, setLive] = useState(false),
     [previous, prev] = useState<{ rev: number; data: Data } | null>(null);
-  const [filter, setFilter] = useState<Filter>("全部特性"),
+  const [filter, setFilter] = useState<Filter>({}),
     [query, setQuery] = useState(""),
-    [anchor, setAnchor] = useState(""),
+    [anchor, anchorAt] = useState(""),
+    [spanDays, resizeSpan] = useState(0),
+    [showRest, setShowRest] = useState(false),
     [scale, setScale] = useState<Scale>("日"),
     [focus, highlight] = useState(""),
     [full, fuller] = useState(false);
+  const clearFocus = React.useCallback(() => highlight(""), []);
   const busy = useRef(false),
     epoch = useRef(0),
-    timer = useRef<any>(null);
+    timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    pendingRefresh = useRef(false),
+    refreshing = useRef(false);
   const now = useRef<State | null>(null);
+  const [updates, setUpdates] = useState<string[]>([]);
+  const burst = useRef<{
+    from: State;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  function clearBurst() {
+    if (burst.current) clearTimeout(burst.current.timer);
+    burst.current = null;
+  }
+  useEffect(() => () => clearBurst(), []);
+  function queueUpdates(from: State) {
+    const initial = burst.current?.from ?? from;
+    clearBurst();
+    burst.current = {
+      from: initial,
+      timer: setTimeout(() => {
+        clearBurst();
+        if (!now.current) return;
+        const changes = changesForPerson(initial, now.current);
+        if (!changes.length) return;
+        setUpdates((list) => [...changes, ...list].slice(0, 30));
+        notify(
+          changes.length === 1
+            ? changes[0]
+            : "我的任务 · " + changes.length + " 项变化",
+        );
+      }, 1500),
+    };
+  }
+  const [calendarDirty, setCalendarDirty] = useState(false);
+  // A response belongs to the picker that started it, even on re-opening.
+  const activeModal = useRef(modal);
+  React.useLayoutEffect(() => {
+    activeModal.current = modal;
+  }, [modal]);
   const m = useMemo(
     () => analyze(s?.data || { projects: [], people: [], calendar: {} }),
     [s],
   );
   const p =
     s?.data.projects.find((x) => x.id === pid) || s?.data.projects[0] || blank;
+  const [review, showReview] = useState<Review | null>(null);
+  const [saveError, setSaveError] = useState("");
   function notify(t: string) {
     clearTimeout(timer.current);
     tell(t);
     timer.current = setTimeout(() => tell(""), 4800);
   }
   function open(kind = "", id?: string, sub?: string, at?: string) {
+    if (busy.current) return;
+    const current = Array.from(document.querySelectorAll("dialog[open]")).at(
+      -1,
+    );
+    if (current?.querySelector("[data-draft]")) {
+      void confirmDiscard().then((ok) => {
+        if (ok && !busy.current && activeModal.current === modal) {
+          setSaveError("");
+          setModal({ kind, id, sub, at });
+        }
+      });
+      return;
+    }
+    setSaveError("");
     setModal({ kind, id, sub, at });
   }
   function receive(x: State) {
+    if (
+      now.current?.me.id !== x.me.id ||
+      now.current?.id !== x.id ||
+      now.current?.work?.person !== x.work?.person
+    ) {
+      clearBurst();
+      setUpdates([]);
+      tell("");
+    }
+    if (now.current && now.current.me.id !== x.me.id) {
+      prev(null);
+      setModal({ kind: "" });
+    }
     now.current = x;
     setS(x);
     off(false);
   }
+  function setAnchor(d: string, count = 0) {
+    anchorAt(d);
+    resizeSpan(count);
+  }
   function reset() {
     setQuery("");
-    setFilter("全部特性");
+    setFilter({});
     highlight("");
     setAnchor("");
     setScale("日");
@@ -300,85 +504,254 @@ export default function App() {
   function project(id: string) {
     setPid(id);
     reset();
-    open();
+    setModal({ kind: "" });
   }
-  function setView(v: View) {
+  async function leaveCalendar() {
+    return (
+      !calendarDirty || confirmDiscard("离开后，尚未应用的工作日历修改将丢失。")
+    );
+  }
+  function showView(v: View) {
+    if (view !== v) window.scrollTo(0, 0);
     setScreen(v);
     fuller(false);
-    open();
+    setModal({ kind: "" });
   }
-  async function selectGroup(id: string, join = false) {
+  async function setView(v: View) {
+    if (
+      busy.current ||
+      (view !== v && calendarDirty && !(await leaveCalendar()))
+    )
+      return;
+    showView(v);
+  }
+  async function selectGroup(id: string, join = false, route?: Route) {
+    if (busy.current || activeModal.current !== modal) return false;
+    if (!route && id === now.current?.id) {
+      open();
+      return false;
+    }
+    if (calendarDirty && !(await leaveCalendar())) return false;
     const ticket = ++epoch.current;
     const x = await api(join ? "join" : "read", { group: id });
-    if (ticket !== epoch.current) return;
+    if (ticket !== epoch.current || activeModal.current !== modal) return false;
+    const selected = resolveProject(x.data.projects, route?.project ?? "");
     receive(x);
     prev(null);
     setChoose(false);
-    project(x.data.projects[0]?.id || "");
-    setView("时间轴");
+    project(selected);
+    const home =
+      x.work?.person &&
+      !x.me.manager &&
+      (x.mobile === "member" || window.matchMedia("(max-width: 680px)").matches)
+        ? "我的任务"
+        : "时间轴";
+    const explicit =
+      route &&
+      (route.project || new URLSearchParams(location.search).has("view"));
+    showView(explicit ? route.view : home);
     localStorage.setItem("sx-group", id);
+    return true;
   }
   async function init() {
     setFail("");
     try {
-      const { groups } = await api("list");
-      const g =
-        groups.find(
-          (x: any) => x.joined && x.id === localStorage.getItem("sx-group"),
-        ) || groups.find((x: any) => x.joined);
-      if (g) await selectGroup(g.id);
+      const route = readRoute(window.location.search);
+      const { groups }: { groups: Array<{ id: string; joined: boolean }> } =
+        await api("list");
+      const joined = groups.filter((g) => g.joined);
+      const id =
+        route.group ||
+        joined.find((g) => g.id === localStorage.getItem("sx-group"))?.id ||
+        joined[0]?.id;
+      if (route.group && !joined.some((g) => g.id === route.group))
+        throw new Error(
+          "工作组不存在或你尚未加入。请在工作组列表中确认访问权限。",
+        );
+      if (id) await selectGroup(id, false, route);
       else setChoose(true);
-    } catch (e: any) {
-      setFail(e.message);
+    } catch (e) {
+      setFail(e instanceof Error ? e.message : "无法打开项目");
     }
   }
+  const linked = useRef(false);
+  const group = s?.id;
   useEffect(() => {
+    if (!group) return;
+    const path = routePath({
+      group,
+      project: view === "我的任务" ? "" : p.id,
+      view,
+    });
+    if (location.pathname + location.search !== path) {
+      if (linked.current) history.pushState(history.state, "", path);
+      else history.replaceState(history.state, "", path);
+    }
+    linked.current = true;
+    document.title = [p.id ? p.name : "", view, "时序"]
+      .filter(Boolean)
+      .join(" · ");
+  }, [group, p.id, p.name, view]);
+  const onHistory = React.useEffectEvent(async () => {
+    if (!s) {
+      location.reload();
+      return;
+    }
+    if (
+      busy.current ||
+      (document.querySelector("[data-draft]") &&
+        !(await confirmDiscard("离开当前页面后，未保存的修改将丢失。")))
+    ) {
+      history.pushState(
+        history.state,
+        "",
+        routePath({ group: s.id, project: p.id, view }),
+      );
+      return;
+    }
+    document
+      .querySelectorAll("[data-draft]")
+      .forEach((element) => element.removeAttribute("data-draft"));
+    try {
+      const route = readRoute(location.search);
+      if (route.group !== s.id) {
+        location.reload();
+        return;
+      }
+      const id = resolveProject(s.data.projects, route.project);
+      if (id !== p.id) project(id);
+      showView(route.view);
+    } catch {
+      location.reload();
+    }
+  });
+  useEffect(() => {
+    const restore = () => onHistory();
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (document.querySelector("[data-draft]")) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    window.addEventListener("popstate", restore);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
+  }, []);
+  const boot = React.useEffectEvent(() => {
     swap(localStorage.getItem("sx-unit") === "months");
-    init();
+    void init();
+  });
+  useEffect(() => {
+    let mounted = true;
+    queueMicrotask(() => {
+      if (mounted) boot();
+    });
     const fn = (e: KeyboardEvent) => {
-      if (e.key === "Escape") fuller(false);
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        !document.querySelector("dialog[open]")
+      )
+        fuller(false);
     };
     window.addEventListener("keydown", fn);
-    return () => window.removeEventListener("keydown", fn);
+    return () => {
+      mounted = false;
+      window.removeEventListener("keydown", fn);
+    };
   }, []);
   async function refresh() {
     const x = now.current;
-    if (!x || busy.current) return;
+    if (!x) return;
+    if (busy.current || refreshing.current) {
+      pendingRefresh.current = true;
+      return;
+    }
+    refreshing.current = true;
     const ticket = epoch.current;
     try {
       const newer = await api("poll", {
         group: x.id,
         revision: x.revision,
+        viewer: x.me.id,
         admin: x.admin,
         setup: x.setup,
       });
       if (ticket !== epoch.current || busy.current || x !== now.current) return;
       off(false);
-      if (!newer.same) {
+      if (!("same" in newer)) {
         receive(newer);
-        if (newer.revision !== x.revision)
-          notify("已同步 · " + (newer.history[0]?.action || "最新修改"));
+        if (newer.revision !== x.revision && newer.me.id === x.me.id) {
+          if (newer.work?.person !== x.work?.person)
+            notify(
+              newer.work?.person
+                ? "已关联人员，可在「我的任务」查看安排"
+                : "人员关联已解除",
+            );
+          else if (newer.work?.person) queueUpdates(x);
+          else if (newer.history[0]?.at !== x.history[0]?.at)
+            notify("已同步 · " + (newer.history[0]?.action || "最新修改"));
+        }
       }
-    } catch {
-      off(true);
+    } catch (e) {
+      if (
+        ticket === epoch.current &&
+        x === now.current &&
+        e instanceof Error &&
+        "status" in e &&
+        [401, 403].includes(Number(e.status))
+      ) {
+        if (Number(e.status) === 401 && (x.mobile || x.localAccounts)) leave();
+        else location.replace("/");
+        return;
+      }
+      if (ticket === epoch.current && x === now.current) off(true);
+    } finally {
+      refreshing.current = false;
+      flushRefresh();
     }
   }
+  function flushRefresh() {
+    if (!pendingRefresh.current || busy.current || refreshing.current) return;
+    pendingRefresh.current = false;
+    void refresh();
+  }
+  const checkVersion = React.useEffectEvent(() => void refresh());
   useEffect(() => {
-    const fn = () => {
-      if (!document.hidden) refresh();
-    };
-    const id = setInterval(fn, 2500);
-    window.addEventListener("focus", fn);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener("focus", fn);
-    };
-  }, []);
+    if (!group) return;
+    return subscribePlan(
+      group,
+      () => checkVersion(),
+      setLive,
+      document,
+      window,
+      process.env.NEXT_PUBLIC_PORTABLE === "true" &&
+        typeof EventSource !== "undefined"
+        ? (url) => new EventSource(url)
+        : undefined,
+    );
+  }, [group, s?.me.id]);
+  useUndo(
+    !modal.kind &&
+      !choose &&
+      !saving &&
+      view !== "工作日历" &&
+      s &&
+      previous?.rev === s.revision
+      ? () => undo()
+      : undefined,
+  );
   if (!s) {
     if (choose) return <Groups select={selectGroup} />;
     return (
       <div className="boot">
-        <img width="52" alt="" src="/favicon.svg" />
+        <picture>
+          <img width="52" alt="" src="/favicon.svg" />
+        </picture>
         <h1>时序</h1>
         {fail ? (
           <>
@@ -387,8 +760,25 @@ export default function App() {
               <RefreshCw />
               重新连接
             </button>
+            {fail !== "请先登录" && (
+              <button
+                className="plain blue"
+                onClick={() => {
+                  history.replaceState(history.state, "", "/");
+                  void init();
+                }}
+              >
+                返回工作台
+              </button>
+            )}
             {fail === "请先登录" && (
-              <a href="/signin-with-chatgpt?return_to=/" target="_top">
+              <a
+                href={
+                  "/signin-with-chatgpt?return_to=" +
+                  encodeURIComponent(routePath(readRoute(location.search)))
+                }
+                target="_top"
+              >
                 登录
               </a>
             )}
@@ -401,7 +791,65 @@ export default function App() {
   }
   const { manager } = s.me,
     edit = manager || s.me.projects.includes(p.id);
-  const change: Ctx["change"] = async (action, mutate, keep = false) => {
+  async function workAction(input: WorkAction) {
+    if (busy.current) return false;
+    const current = now.current;
+    if (
+      !current?.work ||
+      current !== s ||
+      current.revision !== input.revision
+    ) {
+      setSaveError("工作组已更新，请核对最新内容。");
+      return false;
+    }
+    busy.current = true;
+    saveFlag(true);
+    epoch.current++;
+    setSaveError("");
+    try {
+      const { op, ...fields } = input;
+      const updated = await api(op, {
+        ...fields,
+        group: current.id,
+        viewer: current.me.id,
+      });
+      receive(updated);
+      prev(null);
+      if (input.op !== "logEffort") setModal({ kind: "" });
+      notify(
+        input.op === "verifyEffort"
+          ? "已核对项目实际投入"
+          : input.op === "logEffort"
+            ? "已确认实际投入 · " + input.days + " 人日"
+            : input.op === "transition"
+              ? transitions[input.step] + " · " + input.day
+              : input.op === "bind"
+                ? input.account
+                  ? "已关联，已有任务自动同步"
+                  : "已解除账号关联"
+                : input.op === "accept"
+                  ? "已验收 · 实际完成 " + input.actual
+                  : input.status === "review"
+                    ? "已申请完成，等待验收"
+                    : "执行反馈已更新",
+      );
+      return true;
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "未能保存，请重试");
+      pendingRefresh.current = true;
+      return false;
+    } finally {
+      busy.current = false;
+      saveFlag(false);
+      flushRefresh();
+    }
+  }
+  const change = async (
+    action: string,
+    mutate: (data: Data) => void,
+    keep = false,
+    undoing: boolean | "publish" | "snapshot" | "restore" = false,
+  ) => {
     if (busy.current) return false;
     if (now.current !== s) {
       notify("排期已更新，请重新操作");
@@ -412,47 +860,184 @@ export default function App() {
     epoch.current++;
     try {
       const data = structuredClone(s.data);
+      setSaveError("");
       mutate(data);
-      const x = await api("save", {
-        group: s.id,
-        data,
-        revision: s.revision,
-        action,
+      if (!undoing || undoing === "restore") {
+        const issues = dependencyWarnings(s.data, data);
+        if (issues.length) {
+          const day = today();
+          const selection = await new Promise<Map<string, string> | null>(
+            (resolve) =>
+              showReview({ action, data, issues, day, decide: resolve }),
+          );
+          showReview(null);
+          if (!selection) {
+            setSaveError("已返回调整，计划未变。");
+            return false;
+          }
+          if (selection.size) {
+            if (day !== today()) throw Error("日期已变，请重新预演");
+            for (const project of data.projects)
+              for (const f of containers(project))
+                for (const task of f.tasks) {
+                  const start = selection.get(task.id);
+                  if (start) task.start = start;
+                }
+            action = "联动顺延 " + selection.size + " 项 · " + action;
+          }
+        }
+      }
+      if (!s.resources && (hasResources(data) || hasResources(s.data)))
+        throw Error("请升级服务并刷新页面后再保存新版排期与公共投入");
+      if (!s.featureTree && (hasTreeData(data) || hasTreeData(s.data)))
+        throw Error("当前服务版本无法保存多层特性，请升级服务后刷新");
+      // A new protection can make it impossible to restore the original plan.
+      const irreversible =
+        (!undoing || undoing === "restore") && protectionError(data, s.data);
+      if (
+        irreversible &&
+        !window.confirm(
+          "本次保存会锁定排期或冻结投入，无法直接撤销。\n" +
+            irreversible +
+            "。\n可以取消，先保存排期，再单独设置保护。仍要一起保存吗？",
+        )
+      )
+        return false;
+      const restoreDeleted =
+        undoing === true &&
+        data.projects.some((p) => !s.data.projects.some((q) => q.id === p.id));
+      // Date and calendar changes can redistribute reservations even when
+      // their definitions stay unchanged. Keep drag-to-save uninterrupted.
+      let publicDelta = 0,
+        redistributed = false;
+      for (const q of data.projects) {
+        if (!q.overheads?.length) continue;
+        const old = s.data.projects.find((x) => x.id === q.id);
+        if (
+          !old ||
+          (old.from === q.from &&
+            old.to === q.to &&
+            JSON.stringify(old.phases) === JSON.stringify(q.phases) &&
+            JSON.stringify(s.data.calendar) === JSON.stringify(data.calendar))
+        )
+          continue;
+        for (const o of q.overheads) {
+          const original = m.items.get(o.id);
+          if (!original?.overhead) continue;
+          const next = overheadItem(o, q, data.calendar);
+          if (JSON.stringify(next.slots) !== JSON.stringify(original.slots)) {
+            redistributed = true;
+            publicDelta = fmt(
+              publicDelta + next.task.days - original.task.days,
+            );
+          }
+        }
+      }
+      const record = { group: s.id, revision: s.revision, reason: action };
+      const x =
+        undoing === "publish"
+          ? await api("publish", { ...record, data })
+          : undoing === "snapshot"
+            ? await api("snapshot", record)
+            : await api("save", {
+                ...(undoing === "restore"
+                  ? { restorePlan: true, viewer: s.me.id }
+                  : {}),
+                ...(restoreDeleted ? { restoreDeleted: true } : {}),
+                group: s.id,
+                data,
+                revision: s.revision,
+                action,
+              });
+      // The first project commitment is permanent. Do not offer an undo
+      // which would remove its snapshot reference.
+      const lockedBaseline = data.projects.some((p) => {
+        const before = s.data.projects.find((q) => q.id === p.id)?.review;
+        return (
+          (p.review?.original && !before?.original) ||
+          (p.review?.baseline && !before?.baseline)
+        );
       });
       prev(
-        action === "撤销上次修改" ? null : { data: s.data, rev: x.revision },
+        undoing === true ||
+          undoing === "snapshot" ||
+          irreversible ||
+          lockedBaseline
+          ? null
+          : { data: s.data, rev: x.revision },
       );
       receive(x);
-      if (!keep) open();
-      notify(action + " · 已保存");
+      if (!keep) {
+        document
+          .querySelector("dialog [data-draft]")
+          ?.removeAttribute("data-draft");
+        setModal({ kind: "" });
+      }
+      notify(
+        action +
+          " · 已保存" +
+          (publicDelta
+            ? " · 公共投入 " +
+              (publicDelta > 0 ? "+" : "") +
+              publicDelta +
+              " 人日"
+            : redistributed
+              ? " · 公共投入已重新分摊"
+              : "") +
+          (irreversible ? " · 受排期保护，无法直接撤销" : ""),
+      );
       return true;
-    } catch (e: any) {
-      notify(e.message);
-      if (e.status === 409) {
-        open();
-        receive(await api("read", { group: s.id }));
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "保存失败";
+      if (modal.kind)
+        setSaveError(
+          (["task", "feature"].includes(modal.kind)
+            ? "未能保存，草稿仍在。"
+            : "") + reason,
+        );
+      notify(reason);
+      if (
+        e instanceof Error &&
+        "status" in e &&
+        (e.status === 409 || e.status === 403)
+      ) {
+        // Keep mounted editor state while fetching the version it must reconcile.
+        try {
+          receive(await api("read", { group: s.id }));
+        } catch {
+          off(true);
+          notify("无法同步最新版本，未提交的内容仍在当前页面。");
+        }
       }
       return false;
     } finally {
       busy.current = false;
       saveFlag(false);
+      flushRefresh();
     }
   };
-  function jump(id: string, date?: string) {
+  async function jump(id: string, date?: string) {
+    if (busy.current || (calendarDirty && !(await leaveCalendar()))) return;
     const i = m.items.get(id);
     if (!i) return;
     project(i.project.id);
-    setView("时间轴");
+    showView("时间轴");
     highlight(id);
     const d = date || i.start || i.project.from;
     setAnchor(add(d, -((week(d) + 6) % 7)));
   }
-  const undoable = previous?.rev === s.revision;
+  const undoable = !calendarDirty && !saving && previous?.rev === s.revision;
   function undo() {
     if (undoable)
-      change("撤销上次修改", (d) => Object.assign(d, previous!.data));
+      change(
+        "撤销上次修改",
+        (d) => Object.assign(d, previous!.data),
+        false,
+        true,
+      );
   }
   const ctx: Ctx = {
+    saveError,
     s,
     p,
     m,
@@ -463,6 +1048,7 @@ export default function App() {
     modal,
     open,
     change,
+    workAction,
     notify,
     jump,
     setView,
@@ -480,11 +1066,14 @@ export default function App() {
     query,
     setQuery,
     anchor,
+    spanDays,
+    showRest,
+    setShowRest,
     setAnchor,
     scale,
     setScale,
     focus,
-    clearFocus: () => highlight(""),
+    clearFocus,
     full,
     toggleFull: () => fuller(!full),
     undo,
@@ -493,12 +1082,46 @@ export default function App() {
   return (
     <Context.Provider value={ctx}>
       <div className={"app" + (full ? " full" : "")}>
-        <Top offline={offline} saving={saving} />
-        <main>
-          {view === "人力管理" ? (
+        <Top offline={offline} saving={saving} live={live} />
+        <main
+          className={
+            p.id && (view === "时间轴" || view === "特性树")
+              ? "schedulePage"
+              : undefined
+          }
+        >
+          {view === "我的任务" ? (
+            s.work ? (
+              <>
+                {updates.length > 0 && (
+                  <div className="executionUpdates">
+                    <details>
+                      <summary>本次访问的任务变化 · {updates.length}</summary>
+                      <ul>
+                        {updates.map((entry, i) => (
+                          <li key={i}>{entry}</li>
+                        ))}
+                      </ul>
+                    </details>
+                    <button
+                      className="plain blue"
+                      onClick={() => setUpdates([])}
+                    >
+                      清除
+                    </button>
+                  </div>
+                )}
+                <MyTasks key={JSON.stringify([s.id, s.me.id, s.work.person])} />
+              </>
+            ) : (
+              <div className="empty panel">
+                请用个人账号登录新版服务查看我的任务。
+              </div>
+            )
+          ) : view === "人力管理" ? (
             <People />
           ) : view === "工作日历" ? (
-            <Calendar />
+            <Calendar key={s.me.id} onDirty={setCalendarDirty} />
           ) : (
             <>
               <ProjectHead />
@@ -508,12 +1131,14 @@ export default function App() {
                   <h2>这个组还没有项目</h2>
                   <p>
                     {manager
-                      ? "先创建项目，再添加 L2 和 L3 特性。"
+                      ? "先创建项目，再添加特性。"
                       : "请联系组管理者创建项目。"}
                   </p>
                 </div>
+              ) : view === "项目复盘" ? (
+                <ProjectReview key={JSON.stringify([s.id, s.me.id, p.id])} />
               ) : view === "项目人力" ? (
-                <ProjectPeople />
+                <ProjectPeople key={p.id} />
               ) : (
                 <Schedule key={p.id} />
               )}
@@ -521,6 +1146,7 @@ export default function App() {
           )}
         </main>
       </div>
+      {review && <ImpactDialog review={review} />}
       {modal.kind && <Modals key={[modal.kind, modal.id, modal.sub].join()} />}
       {msg && (
         <div className="toast" role="status" onClick={() => tell("")}>

@@ -17,6 +17,18 @@ import { sample } from "../src/domain/sample.ts";
 import { validate } from "../src/server/validate.ts";
 const dates = official();
 const demo = sample();
+test("拖动阶段起点按自然日移动，不能越过项目边界或相邻阶段", async () => {
+  const { phaseStart } = await import("../src/domain/plan.ts");
+  const p = sample().projects[0];
+  const [first, second, , last] = p.phases;
+  p.phases.reverse();
+  assert.equal(phaseStart(p, first, "2027-01-01"), p.from);
+  assert.equal(phaseStart(p, second, "2027-01-01"), "2027-01-05");
+  assert.equal(phaseStart(p, second, "2027-01-10"), "2027-01-10");
+  assert.equal(phaseStart(p, second, "2027-01-28"), "2027-01-17");
+  assert.equal(phaseStart(p, last, "2027-02-01"), p.to);
+  assert.equal(second.date, "2027-01-09");
+});
 const t = { ...demo.projects[0].features[0].tasks[0], days: 3, rate: 0.5 };
 test("3 人天，0.5 投入，跨周末需要六个工作日", () => {
   const plan = schedule(t, dates);
@@ -73,7 +85,7 @@ test("分时段人力可设置为 0", () => {
 test("人力上限、最小工作量、单人指派、时段重叠校验", () => {
   for (const fn of [
     (d) => (d.people[0].rate = 1.1),
-    (d) => (d.projects[0].features[0].tasks[0].days = 0.49),
+    (d) => (d.projects[0].features[0].tasks[0].days = 0.009),
     (d) => (d.projects[0].features[0].tasks[0].owner = ["p1", "p2"]),
     (d) => d.people[6].windows.push(d.people[6].windows[0]),
   ]) {
@@ -92,4 +104,25 @@ test("错峰建议跳过其他项目，自身占用不重复计算", async () =>
     nextAvailable(model.items.get("at0").task, model, dates),
     "2027-01-04",
   );
+});
+
+test("项目总需求包含未排期和未指派的 L3，合计后按 21.75 人日换算，不受其他项目冲突影响", async () => {
+  const { projectEffort } = await import("../src/domain/plan.ts");
+  const data = sample();
+  const first = data.projects[0];
+  const items = [...analyze(data).items.values()].filter(
+    (i) => i.project === first,
+  );
+  const effort = projectEffort(items);
+  assert.deepEqual(effort.total, { days: 59, months: 2.713 });
+  assert.equal(effort.scheduled.days + effort.pending.days, 59);
+  assert.equal(effort.pending.days, 10);
+  assert.deepEqual(projectEffort([]).total, { days: 0, months: 0 });
+  const fractional = [
+    { task: { days: 10.01, owner: "p" }, end: "2027-01-04" },
+    { task: { days: 11.74, owner: "p" }, end: "" },
+  ];
+  const value = projectEffort(fractional);
+  assert.deepEqual(value.total, { days: 21.75, months: 1 });
+  assert.equal(value.pending.days, 11.74);
 });

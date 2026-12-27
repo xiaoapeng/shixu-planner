@@ -1,0 +1,682 @@
+.mobileOnly {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .mobileOnly {
+    display: flex;
+  }
+  .app {
+    --dock: calc(56px + env(safe-area-inset-bottom));
+    --side: clamp(134px, 40vw, 184px);
+    padding-bottom: var(--dock);
+  }
+  .app.full {
+    padding: 0;
+  }
+  .top {
+    padding: 0 12px;
+    min-height: 48px;
+    flex-wrap: nowrap;
+  }
+  .top .divider {
+    margin-inline: 6px;
+  }
+  .top .team {
+    min-width: 0;
+    flex-shrink: 1;
+    white-space: nowrap;
+    gap: 3px;
+  }
+  .top .right .icon {
+    width: 34px;
+    height: 38px;
+  }
+  .top .user {
+    width: 32px;
+    height: 32px;
+  }
+  .top nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 10;
+    height: var(--dock);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: white;
+    border-top: 1px solid var(--edge);
+    box-shadow: 0 -3px 12px #10204706;
+  }
+  .top nav button {
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .top nav button svg.lucide {
+    width: 21px;
+    height: 21px;
+  }
+  .top nav .active:after {
+    display: none;
+  }
+  .heading {
+    min-height: 54px;
+    padding: 6px 2px;
+  }
+  .heading .right {
+    width: auto;
+    margin-left: auto;
+    gap: 5px;
+  }
+  .heading .right:empty {
+    display: none;
+  }
+  .heading .status {
+    padding: 2px 6px;
+    font-size: 12px;
+    max-width: 36vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .projectHeading {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .projectHeading .popupbase {
+    min-width: 0;
+  }
+  .projectHeading .projectName {
+    max-width: 100%;
+    gap: 3px;
+  }
+  .projectHeading .projectName h1 {
+    font-size: 18px;
+    max-width: 100%;
+  }
+  .projectHeading .projectIcon {
+    display: none;
+  }
+  .projectHeading .projectLink {
+    width: 32px;
+    height: 36px;
+  }
+  .projectHeading small {
+    white-space: nowrap;
+    color: #536886;
+  }
+  .projectHeading .projectAction {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+  .projectAction span {
+    display: none;
+  }
+  .subnav {
+    margin: 0 0 8px;
+    padding: 3px;
+    gap: 2px;
+    background: #e8edf5;
+    border: none;
+    height: 42px;
+    border-radius: 10px;
+  }
+  .subnav button {
+    flex: 1;
+    padding: 0;
+    border-radius: 8px;
+  }
+  .subnav .active {
+    background: white;
+    box-shadow: 0 1px 4px #17264e18;
+  }
+  .subnav .active:after {
+    display: none;
+  }
+  .toast {
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    padding: 10px 14px;
+  }
+
+  /* The task list scrolls inside the remaining viewport, even when tools expand. */
+  .app:has(.schedulePage) {
+    height: 100dvh;
+  }
+  .schedulePage {
+    min-height: 0;
+    padding: 0 7px 5px;
+  }
+  .schedulePage .sheet {
+    min-height: 0;
+    flex: 1 1 0;
+    height: auto;
+  }
+  .sheet .toolbar {
+    padding: 6px;
+    gap: 4px;
+    min-height: 0;
+    justify-content: space-between;
+  }
+  .sheet .toolbar .dates {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+    justify-content: space-between;
+  }
+  .toolbar .dates .tiny,
+  .sheet .toolbar .zoomButtons .icon.tiny {
+    width: 32px;
+    height: 34px;
+  }
+  .toolbar .datePick {
+    min-width: 0;
+    min-height: 34px;
+    font-size: 13px;
+  }
+  .toolbar .datePick span {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+  }
+  .sheet .toolbar .segments {
+    margin: 0;
+  }
+  .toolbar .segments button {
+    height: 30px;
+    min-width: 32px;
+    padding: 0 7px;
+  }
+  .toolbar .push {
+    margin: 0;
+    flex-basis: 100%;
+  }
+  .toolbar > strong,
+  .toolbar > strong + .push {
+    display: none;
+  }
+  .toolbar > .plain,
+  .filterMenu > button,
+  .toolbar > .warning {
+    font-size: 13px;
+    min-height: 36px;
+    gap: 4px;
+    padding: 0 4px;
+  }
+  .toolbar > .warning {
+    order: 1;
+    padding-inline: 7px;
+  }
+  .toolbar .baselineButton,
+  .toolbar .filterMenu,
+  .toolbar .viewButton,
+  .toolbar > .icon {
+    order: 2;
+  }
+  .toolbar .viewButton[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
+  .toolbar .filterMenu .menu.end {
+    position: fixed;
+    inset: 12dvh 10px auto;
+    padding: 12px;
+    max-height: 74dvh;
+  }
+  .toolbar .filterMenu .search input {
+    font-size: 16px;
+  }
+  .toolbar .filterMenu .dismiss {
+    background: #17264e2e;
+  }
+  .sheet .toolbar .viewOptions,
+  .sheet .toolbar .today,
+  .sheet .toolbar .compactButton {
+    display: none;
+  }
+  .sheet
+    .toolbar[data-options]
+    :is(.viewOptions, .today, .compactButton, .undoButton) {
+    display: flex;
+    order: 4;
+  }
+  .sheet .toolbar[data-options] .viewOptions {
+    flex-direction: row;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .toolbar .viewOptions label {
+    height: 36px;
+  }
+  .sheet .toolbar .compactButton {
+    gap: 3px;
+    width: auto;
+    font-size: 12px;
+  }
+  .sheet .toolbar .today {
+    min-width: 0;
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+  .sheet .toolbar .outsideHint {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .sheet footer {
+    min-height: 38px;
+    padding: 1px 7px;
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .sheet footer button {
+    min-height: 34px;
+  }
+  .sheet .matrix .row.child {
+    height: 54px;
+  }
+  .matrix .row.parent .side button.more {
+    width: 28px;
+    height: 36px;
+  }
+  .sheet .side .plain {
+    white-space: normal;
+  }
+  .sheet .matrixHead .side {
+    gap: 2px;
+  }
+  .sheet .childName,
+  .sheet .featureName strong {
+    font-size: 13px;
+  }
+
+  /* A feature has one title, a date range and directly reachable actions. */
+  .tree .matrix {
+    width: 100%;
+  }
+  .tree .datesRow {
+    height: 40px;
+  }
+  .tree .datesRow .side {
+    flex: 1;
+    padding: 0 12px;
+  }
+  .tree .datesRow .treeDetail {
+    display: none;
+  }
+  .tree .row .side {
+    position: static;
+    border: 0;
+  }
+  .tree .matrix .row.parent .side {
+    flex: 1;
+    min-width: 0;
+    padding: 0 9px;
+  }
+  .tree .matrix .row.parent .side > .tiny {
+    display: flex;
+    width: 34px;
+    height: 40px;
+  }
+  .tree .treeSummary span {
+    display: none;
+  }
+  .tree .treeSummary {
+    flex: none;
+    padding: 0 10px 0 0;
+    font-size: 12px;
+    max-width: 40%;
+    text-align: right;
+  }
+  .sheet .tree .matrix .row.child {
+    display: grid;
+    height: auto;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 3px 12px;
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+  .tree .matrix .row.child .side {
+    grid-column: 1/3;
+    width: 100%;
+    padding: 0;
+    height: auto;
+    min-height: 44px;
+  }
+  .tree .childName .planName {
+    font-size: 15px;
+    font-weight: 560;
+  }
+  .tree .childName .planMeta {
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  .tree .child .treeDetail {
+    display: contents;
+  }
+  .treeDetail button {
+    min-width: 0;
+    min-height: 36px;
+  }
+  .treeDetail button:last-child {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .treeDetail > span:nth-child(3):before {
+    content: "日投入 ";
+    color: #687891;
+  }
+  .treeDetail .startDate {
+    grid-row: 3;
+    grid-column: 1/-1;
+    color: #64748b;
+    font-size: 12px;
+  }
+  .treeDetail .startDate:before {
+    content: "开始日期 ";
+  }
+  .treeDetail .endDate {
+    display: none;
+  }
+  /* Project workload and the member pool use the same table data on small screens. */
+  .report .tableWrap table,
+  .report .tableWrap tbody {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .report .tableWrap thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .report .tableWrap tr {
+    border-top: 1px solid var(--line);
+    display: grid;
+    padding: 12px 14px;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .report .tableWrap tr td {
+    position: static;
+    border: 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .report td[data-label]:before {
+    content: attr(data-label);
+    color: #63738c;
+    font-size: 12px;
+    display: block;
+    margin-bottom: 2px;
+  }
+  .projectDemand td:first-child,
+  .projectDemand td:last-child {
+    grid-column: 1/-1;
+  }
+  .projectDemand td:first-child {
+    font-weight: 600;
+    font-size: 16px;
+  }
+  .projectDemand .chips {
+    gap: 5px;
+    margin-top: 5px;
+  }
+  .projectDemand .chip {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+    min-height: 36px;
+  }
+  .projectDemand progress {
+    width: 45%;
+    margin-right: 4px;
+  }
+  .projectDemand td .effort {
+    flex-direction: row;
+    gap: 6px;
+    align-items: baseline;
+    flex-wrap: wrap;
+  }
+  .projectDemand .demandMetrics {
+    padding: 12px 0;
+    gap: 10px 0;
+  }
+  .projectDemand .demandMetrics > div {
+    padding-inline: 13px;
+  }
+  .projectDemand .demandMetrics small {
+    margin-bottom: 2px;
+  }
+  .peopleReport .tableWrap tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 5px 10px;
+  }
+  .peopleReport .tableWrap td:last-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .peopleReport .tableWrap td:last-child button {
+    height: 38px;
+  }
+  .peopleReport .tableWrap td:nth-child(4) {
+    grid-column: 2/-1;
+  }
+  .report .summary {
+    padding: 12px 0;
+    gap: 7px 0;
+  }
+  .report .summary h2 {
+    margin: 0;
+  }
+  .report .loadHeader {
+    gap: 6px;
+    padding: 8px;
+  }
+  .report .loadHeader .flex {
+    justify-content: space-between;
+  }
+  .report .loadHeader .zoomButtons {
+    margin: 0;
+  }
+  .report .loadHeader .dates .icon.tiny {
+    width: 26px;
+  }
+  .report .loadHeader .zoomButtons .icon.tiny {
+    width: 27px;
+    height: 32px;
+  }
+  .report .loadLegend {
+    padding: 0 10px 9px;
+    gap: 5px 8px;
+  }
+  .report .loadLegend strong {
+    width: auto;
+    margin-right: auto;
+  }
+  .report .loadLegend .push {
+    display: block;
+    flex-basis: 100%;
+  }
+  .report .loadLegend .restSwitch {
+    min-height: 32px;
+  }
+  .report .loadScroll {
+    max-height: none;
+    overflow: visible;
+  }
+  .report .loadDates {
+    top: 0;
+  }
+  .peopleReport:has(.loadHeader) {
+    overflow: clip;
+  }
+  .calendarPanel .monthPicker {
+    width: 76px;
+    padding-inline: 5px;
+    font-size: 16px;
+  }
+  .calendarPanel header .flex {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .calendarPanel header .flex:empty {
+    display: none;
+  }
+  .calendarPanel .month button {
+    height: 39px;
+  }
+  .calendarPanel .otherMonth {
+    display: none;
+  }
+  .calendarPanel .hint {
+    padding: 12px;
+    font-size: 13px;
+  }
+  .months > div {
+    padding: 10px;
+  }
+  dialog,
+  dialog.wide,
+  dialog.planner {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 96dvh;
+    margin: auto auto 0;
+    border-radius: 18px 18px 0 0;
+    overscroll-behavior: contain;
+    scroll-padding-block: 60px 76px;
+  }
+  dialog header {
+    padding: 9px 14px;
+  }
+  dialog footer {
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    flex-wrap: wrap;
+  }
+  dialog footer button {
+    min-height: 39px;
+  }
+  dialog .body input:not([hidden], [type="checkbox"]),
+  dialog .body select,
+  dialog .body textarea {
+    font-size: 16px;
+  }
+  .planner .taskLayout > fieldset > label:first-child {
+    grid-column: 1/-1;
+  }
+  .planner .taskLayout > fieldset > label:nth-child(2) {
+    grid-column: 1/-1;
+  }
+  .planner .taskLayout .two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .sheet .toolbar {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .toolbar .dates .tiny,
+  .sheet .toolbar .zoomButtons .icon.tiny {
+    width: 26px;
+  }
+  .sheet .toolbar .segments button {
+    min-width: 28px;
+    padding-inline: 5px;
+  }
+  .toolbar > .plain,
+  .toolbar > .warning,
+  .filterMenu > button {
+    font-size: 12px;
+    gap: 2px;
+    padding-inline: 3px;
+  }
+  .toolbar .baselineButton svg,
+  .filterMenu > button svg {
+    display: none;
+  }
+  .sheet footer {
+    font-size: 11px;
+    gap: 2px;
+  }
+  .sheet .tree .matrix .row.child {
+    gap: 2px 6px;
+  }
+  .report .loadHeader .dates .icon.tiny,
+  .report .loadHeader .zoomButtons .icon.tiny {
+    width: 22px;
+  }
+  .report .loadHeader .flex {
+    gap: 2px;
+  }
+  .report .loadHeader .short:not([hidden]) {
+    width: 107px;
+  }
+  .report .loadHeader .segments svg {
+    display: none;
+  }
+  .peopleReport .loadHeader {
+    gap: 5px 3px;
+  }
+  .peopleReport .loadHeader .flex {
+    display: contents;
+  }
+  .peopleReport .loadHeader .btn,
+  .peopleReport .loadHeader .flex:nth-child(2) > * {
+    order: 1;
+  }
+  .peopleReport .loadHeader .warning {
+    padding-inline: 3px;
+    gap: 2px;
+  }
+  .peopleReport .loadHeader .plain {
+    gap: 1px;
+    padding: 0;
+    font-size: 12px;
+  }
+  .planner .taskLayout .two:has(input[type="date"]) {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 680px) and (max-height: 720px) {
+  .sheet .scroll {
+    scroll-padding-top: 60px;
+  }
+  .sheet .matrixHead {
+    display: contents;
+  }
+  .sheet .datesRow {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: white;
+  }
+  .schedulePage .sheet {
+    min-height: 370px;
+  }
+}
+@media (max-width: 680px) {
+  .filterMenu .menu .primary {
+    justify-content: center;
+  }
+  .filterMenu .menu .primary:hover {
+    background: var(--blue);
+  }
+  .filterMenu .menu .search {
+    height: 42px;
+  }
+  dialog .conflict .listRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 18px;
+    gap: 4px 8px;
+  }
+  dialog .conflict .listRow .chip {
+    grid-column: 1/-1;
+    justify-self: start;
+  }
+}

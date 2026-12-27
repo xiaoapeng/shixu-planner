@@ -1,0 +1,558 @@
+dialog.planner {
+  width: min(986px, 96vw);
+  --planner-top: max(3dvh, (100dvh - 710px) / 2);
+  margin-top: var(--planner-top);
+  max-height: calc(97dvh - var(--planner-top));
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+}
+.planner header,
+.planner footer {
+  z-index: 5;
+}
+.planner .taskLayout {
+  display: grid;
+  grid-template-columns: 288px minmax(0, 1fr);
+  gap: 24px;
+}
+.taskLayout > :not(fieldset, .taskPanels) {
+  grid-column: 1 / -1;
+}
+.taskLayout fieldset {
+  gap: 14px;
+}
+.taskLayout .two {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr);
+}
+.taskLayout .two select,
+.taskLayout .two input:not([hidden]) {
+  padding-inline: 6px;
+}
+.taskPanels {
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  padding-left: 24px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.allocationStats,
+.waveTitle,
+.waveInput,
+.waveActions,
+.otherLoad,
+.allocationNotes,
+.allocationEmpty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.allocationStats {
+  gap: 8px 24px;
+  color: #63728a;
+}
+.allocationStats strong {
+  display: block;
+  font-size: 17px;
+  line-height: 27px;
+  color: var(--ink);
+}
+.allocationStats > div:first-child strong {
+  color: #2057d8;
+  font-size: 21px;
+}
+.loadStatus {
+  color: #087960;
+  background: #e6f7f1;
+  padding: 4px 10px;
+  border-radius: 20px;
+  margin-left: auto;
+  font-weight: 550;
+}
+.loadStatus.hot {
+  background: #ffebe6;
+  color: #bf3d2d;
+}
+.allocationNotes {
+  margin-top: 5px;
+  color: #536582;
+}
+.allocationEmpty {
+  height: 75%;
+  min-height: 180px;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  color: #61728e;
+}
+.waveTitle {
+  margin-top: 15px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  gap: 6px;
+  color: #63728a;
+  font-size: 12px;
+}
+.waveTitle strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.freeKey,
+.overKey {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+}
+.freeKey::before,
+.overKey::before {
+  content: "";
+  width: 15px;
+  border-top: 2px dashed #148372;
+}
+.overKey::before {
+  border: 0;
+  width: 10px;
+  height: 10px;
+  background: #f69983;
+}
+.waveChart {
+  --plot: 104px;
+  display: flex;
+  margin: 39px 3px 37px 0;
+  font-size: 12px;
+  user-select: none;
+}
+.waveAxis {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-block: -9px;
+  width: 26px;
+  padding-right: 8px;
+  color: #687a94;
+}
+.wavePlot {
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  height: var(--plot);
+  background: linear-gradient(#e5ebf5 1px, transparent 1px) 0 0 / 100% 50%;
+  box-shadow: 0 1px #dce4f0;
+}
+.wavePlot svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: #3369df;
+  stroke-width: 2;
+}
+.wavePlot path {
+  vector-effect: non-scaling-stroke;
+}
+.waveDay {
+  position: relative;
+  box-shadow: inset 1px 0 #e5ebf5;
+}
+.waveDay.gap {
+  border-left: 2px solid #cbd5e6;
+}
+.waveDay.selected::before,
+.waveDay:hover::before {
+  content: "";
+  position: absolute;
+  inset: -31px 0 -30px;
+  border-radius: 7px;
+  background: #f1f6ff;
+  pointer-events: none;
+}
+.waveDay.selected::before {
+  background: #e8f0ff;
+  box-shadow: inset 0 0 0 1px #bad0ff;
+}
+.waveControl {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: ns-resize;
+  touch-action: pan-y;
+}
+.waveControl[aria-readonly="true"] {
+  cursor: pointer;
+}
+.waveControl > span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.waveFill {
+  bottom: 0;
+  background: linear-gradient(#83adff9c, #c3d9ff80);
+}
+.waveExcess {
+  background: repeating-linear-gradient(
+    135deg,
+    #ffc0ad,
+    #ffc0ad 4px,
+    #ffab95 4px,
+    #ffab95 7px
+  );
+}
+.waveLimit {
+  border-bottom: 2px dashed #087f71;
+  z-index: 1;
+  margin-inline: 2px;
+}
+.waveControl .wavePoint {
+  width: 10px;
+  height: 10px;
+  z-index: 2;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  background: white;
+  border: 2px solid #3369df;
+  border-radius: 50%;
+}
+.selected .wavePoint,
+.waveControl:hover .wavePoint {
+  background: #2563eb;
+  box-shadow: 0 0 0 4px #2864f12e;
+}
+.waveValue {
+  top: -26px;
+  color: #254a8b;
+  font-weight: 600;
+  text-align: center;
+}
+.waveDates {
+  display: grid;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 3px);
+}
+.waveDate {
+  position: relative;
+  cursor: grab;
+  touch-action: pan-y;
+  height: 26px;
+  color: #536681;
+}
+.waveDay.hot .waveValue,
+.waveDate.hot {
+  color: #bd3826;
+}
+.waveDetail {
+  padding: 10px 13px;
+  background: #f5f8fc;
+  border-radius: 9px;
+  color: #536581;
+}
+.waveInput {
+  color: var(--ink);
+  margin-bottom: 6px;
+  gap: 5px 9px;
+}
+.waveInput input[type="number"]:not([hidden]) {
+  width: 78px;
+  height: 32px;
+  font-size: 14px;
+}
+.waveInput .plain,
+.waveActions .plain,
+.allocation > button.plain {
+  font-size: 13px;
+}
+.otherLoad {
+  gap: 7px;
+  margin-top: 4px;
+  flex-wrap: nowrap;
+  overflow-wrap: anywhere;
+}
+.otherLoad i {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  background: var(--accent);
+  border-radius: 50%;
+}
+.otherLoad b {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.waveActions {
+  margin: 14px 0 6px;
+  gap: 6px;
+}
+.allocation .fitBtn {
+  color: #194fc7;
+  border-color: #b6ceff;
+  background: #edf4ff;
+  font-size: 13px;
+  padding: 0 10px;
+  height: 34px;
+}
+.waveHint {
+  font-size: 13px;
+  color: #62728b;
+  line-height: 1.6;
+}
+.otherRisks {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #9c4815;
+}
+.otherRisks summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.otherRisks p {
+  margin-top: 4px;
+}
+.bar.variable {
+  padding-bottom: 7px;
+}
+.bar .miniWave {
+  position: absolute;
+  width: 100%;
+  height: 8px;
+  left: 0;
+  bottom: 0;
+  fill: var(--dark);
+  opacity: 0.75;
+  pointer-events: none;
+}
+@media (max-width: 830px) {
+  dialog.planner {
+    --planner-top: 2dvh;
+  }
+  .planner .taskLayout {
+    grid-template-columns: 100%;
+    gap: 14px;
+  }
+  .taskLayout fieldset {
+    gap: 10px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .taskLayout fieldset .two,
+  .taskLayout fieldset p {
+    grid-column: 1 / -1;
+  }
+  .taskPanels {
+    padding: 14px 0 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .allocationStats {
+    gap: 4px 10px;
+  }
+  .allocationStats .loadStatus {
+    margin-left: 0;
+  }
+  .allocationStats strong {
+    font-size: 15px;
+  }
+  .waveTitle .push {
+    flex-basis: 100%;
+  }
+  .waveChart {
+    --plot: 94px;
+  }
+}
+.coordResult {
+  padding: 12px 15px;
+  color: #23488a;
+  background: #eff5ff;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.coordResult p {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.coordRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.coordRow .check {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.coordRow .check input,
+.coordRow .flex {
+  flex-shrink: 0;
+}
+.coordRow small {
+  display: block;
+  margin: 2px 0;
+}
+.coordRow .check span span {
+  color: #53617a;
+  font-size: 13px;
+}
+.coordRow:has(:checked) strong {
+  color: var(--blue);
+}
+.planner .body {
+  padding-block: 16px;
+}
+.allocation .allocationNotes {
+  min-height: 20px;
+}
+.allocation .waveTitle {
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.allocation .loadStatus.hot:hover {
+  background: #ffdfd8;
+}
+.allocation .waveControl .wavePoint {
+  pointer-events: auto;
+  cursor: inherit;
+}
+.futureDay > span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  width: auto;
+  text-align: center;
+  opacity: 0.6;
+}
+.waveDate.future {
+  opacity: 0.6;
+}
+.waveDay .waveControl[aria-readonly="true"] .wavePoint {
+  cursor: pointer;
+}
+
+.waveDate.occupied {
+  color: #a24a18;
+  font-weight: 600;
+}
+.waveDate.occupied::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: #df722d;
+  border-radius: 50%;
+  position: absolute;
+  bottom: 0;
+}
+.planner .allocation .waveInput input:invalid {
+  border-color: #db503b;
+}
+
+.taskLayout fieldset fieldset,
+.deliverySummary,
+.deliveryActions {
+  grid-column: 1/-1;
+}
+.deliveryActions {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.deliveryActions .plain {
+  font-size: 13px;
+  padding: 0;
+}
+.deliverySummary {
+  font-size: 13px;
+}
+.taskPanels > .segments {
+  width: fit-content;
+  margin-bottom: 14px;
+}
+.mdEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+}
+.mdPreview {
+  min-height: 110px;
+  max-height: 44dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  line-height: 1.65;
+  color: var(--ink);
+}
+.mdPreview :is(p, ul, ol, h1, h2, h3, h4, h5, h6, pre, blockquote) {
+  margin: 6px 0;
+}
+.mdPreview :is(h1, h2, h3) {
+  font-size: 1.13em;
+}
+.mdPreview :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.mdPreview pre,
+.mdPreview code {
+  background: #f3f6fc;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.mdPreview pre {
+  overflow: auto;
+  padding: 8px;
+}
+.mdPreview blockquote {
+  border-left: 3px solid #95b6ee;
+  padding-left: 10px;
+  color: #576e88;
+}
+.mdPreview table {
+  min-width: 0;
+  width: auto;
+}
+.mdPreview :is(th, td) {
+  height: auto;
+  border: 1px solid var(--edge);
+  padding: 5px 10px;
+}
+.mdPreview a {
+  color: #205acb;
+  text-decoration: underline;
+}
+.baselineList {
+  display: flex;
+  flex-direction: column;
+}
+.baselineList button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  padding: 10px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.baselineList button:hover {
+  background: #f6f9ff;
+}
+.baselineList small {
+  grid-column: 1/-1;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+.baselineList b {
+  color: #62718b;
+  font-size: 12px;
+  font-weight: 500;
+}
