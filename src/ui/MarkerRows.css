@@ -1,0 +1,148 @@
+.markerSection {
+  min-width: 0;
+  container-type: inline-size;
+}
+.markerHeading,
+.markerFields {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.markerHeading {
+  min-height: 38px;
+  color: #2c4063;
+}
+.markerHeading > span {
+  font-size: 12px;
+  color: #2159b4;
+}
+.markerHeading > svg {
+  color: #7186a4;
+}
+.markerSection .listRow {
+  gap: 9px;
+  padding: 9px 6px;
+}
+.markerSection .listRow small {
+  white-space: nowrap;
+}
+.markerDot,
+.markerColor i,
+.markerGem {
+  display: block;
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.markerGem {
+  transform: rotate(45deg);
+  background: #f6a335;
+  margin: 0 2px;
+  border-radius: 2px;
+}
+.markerSection .newMarkers {
+  background: #f6f9ff;
+  border: 1px solid #d7e4f7;
+  border-radius: 11px;
+  padding: 10px;
+  gap: 9px;
+  margin: 4px 0 10px;
+  min-width: 0;
+}
+.newMarker {
+  scroll-margin-block: 12px;
+  min-width: 0;
+}
+.newMarker + .newMarker {
+  border-top: 1px solid #dae5f4;
+  padding-top: 9px;
+}
+.markerFields {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) minmax(144px, 39%) 30px;
+  gap: 5px;
+}
+.markerFields .markerGem {
+  justify-self: center;
+}
+.markerColor {
+  width: 26px;
+  height: 36px;
+}
+.markerColor i {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.newMarker .colors {
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.newMarker small:not(:empty) {
+  display: block;
+  margin: 4px 0 0 32px;
+  font-size: 12px;
+}
+.newMarker .markerError {
+  color: #b43528;
+}
+.newMarkers .moreMarkers {
+  background: #fff;
+  border: 1px dashed #b0c9f6;
+  min-height: 36px;
+}
+.newMarkers .markerFields input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding-inline: 7px;
+}
+.markerFields input[aria-invalid="true"] {
+  border-color: #d84b3a;
+}
+@container (max-width:370px) {
+  .markerFields {
+    grid-template-columns: 28px minmax(0, 1fr) 33px;
+  }
+  .markerFields input[type="date"] {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .markerFields .icon {
+    grid-area: 1/3;
+  }
+  .markerHeading {
+    gap: 5px;
+    font-size: 14px;
+  }
+  .markerHeading > svg {
+    display: none;
+  }
+  .newMarker small:not(:empty) {
+    margin-left: 33px;
+  }
+  .newMarkers .moreMarkers,
+  .markerHeading .plain {
+    min-height: 40px;
+  }
+}
+.markerSection .newMarkers .moreMarkers {
+  width: 100%;
+  border-radius: 8px;
+}
+.markerSection .markerFields input[type="date"] {
+  min-height: 38px;
+}
+.newMarkers small {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.markerCount {
+  white-space: nowrap;
+  color: #536985;
+  margin-right: 5px;
+}

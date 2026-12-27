@@ -37,3 +37,9 @@ test("说明页的内部链接和章节锚点均有效，不提供仓库文件�
     }
   }
 });
+
+test("使用指南保留原有依赖章节的书签", () => {
+  const guide = renderDocs().get("guide.html");
+  assert.ok(guide.includes('id="调了接口交期联调要跟着动吗"'));
+  assert.ok(guide.includes('id="依赖关系与联动顺延"'));
+});

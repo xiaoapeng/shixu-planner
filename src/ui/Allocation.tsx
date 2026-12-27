@@ -1,3 +1,6 @@
+import { historyKeys } from "./shortcuts";
+import { ExactLoad } from "./ExactLoad";
+import { repairBalance } from "./deliveryDraft";
 import { baselineComparison } from "./Impact";
 import React, { useState, useRef, useMemo, useEffect } from "react";
 import {
@@ -11,12 +14,13 @@ import { useAxisGestures, ZoomButtons } from "./Timeline";
 import { zoomCells, varianceLabel } from "../domain/timeline";
 import { reserved } from "../domain/delivery";
 import { draftRisk } from "../domain/dependencies";
-import { usePlan, useUndo } from "./common";
-import { draftChanges } from "./draft";
+import { usePlan } from "./common";
+
 import {
   availability,
   compareDue,
   fitCapacity,
+  protectedStartConflict,
   overloads,
   nextAvailable,
   duration,
@@ -34,59 +38,29 @@ import { today } from "../runtime";
 
 type Props = {
   parent?: string;
+  undoProfile?: () => void;
+  onRepair?: (day: string) => void;
   task: Task;
   plan: ReturnType<typeof schedule>;
   update: (task: Task) => void;
   can: boolean;
 };
 
-function ExactLoad({
-  day,
-  value,
-  change,
-}: {
-  day: string;
-  value: number;
-  change: (amount: number, remember: boolean) => void;
-}) {
-  const [text, setText] = useState<string | null>(null);
-  const changed = useRef(false);
-  return (
-    <input
-      type="number"
-      required
-      min="0"
-      max="1"
-      step="0.01"
-      aria-label={day + " 精确投入"}
-      value={text ?? value}
-      onChange={(e) => {
-        const input = e.currentTarget;
-        setText(input.value);
-        if (input.validity.valid) {
-          change(+input.value, !changed.current);
-          changed.current = true;
-        }
-      }}
-      onBlur={(e) => {
-        changed.current = false;
-        if (e.currentTarget.validity.valid) setText(null);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          if (e.currentTarget.reportValidity()) e.currentTarget.blur();
-        }
-      }}
-    />
-  );
-}
-
-export function Allocation({ task, plan, update, can, parent }: Props) {
+export function Allocation({
+  task,
+  plan,
+  update,
+  can,
+  parent,
+  onRepair,
+  undoProfile,
+}: Props) {
   const { m, s, p } = usePlan();
   const cal = s.data.calendar;
   const who = m.people.get(task.owner);
   const { timeline, slots, start, end } = plan;
+  const unbalanced =
+    task.delivery?.strategy === "custom" && repairBalance(task.delivery) !== 0;
   const afterRelease = (day: string) =>
     !!task.delivery && !!plan.release && day > plan.release;
   const booked = (day: string) => reserved(task, plan.release, day);
@@ -108,20 +82,6 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
     ),
   );
   const index = Math.min(selected, Math.max(0, timeline.length - 1));
-  const [previous, remember] = useState<{
-    profile: Task["profile"];
-    after: Task;
-    revision: number;
-  } | null>(null);
-  // Undo belongs to the allocation we produced. A merge, conflict resolution
-  // or a replacement schedule must not revive a superseded profile.
-  if (
-    previous &&
-    (previous.revision !== s.revision ||
-      (previous.after !== task &&
-        draftChanges(previous.after, task).includes("schedule")))
-  )
-    remember(null);
   const [limit, setLimit] = useState(10);
   const [size, setSize] = useState(10);
   const pageSize = Math.min(size, limit);
@@ -150,12 +110,18 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
     [s.data, p, task, parent],
   );
   const first = risk?.earliest ?? null;
+  const earlyBooking = protectedStartConflict(
+    m.items.get(task.id),
+    protect,
+    risk?.minStart ?? "",
+  );
   const fit = useMemo(() => {
     if (!can || !who || !start || first === null) return null;
     const proposed = fitCapacity(task, m, cal, {
-      first: risk?.minStart ?? first,
+      minStart: risk?.minStart,
       protect,
       finish: risk?.minFinish,
+      deadline: risk?.deadlines[0]?.date ?? "",
     });
     return proposed && proposed.end >= (risk?.minFinish ?? "")
       ? proposed
@@ -168,7 +134,12 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
     !task.profile &&
     start > protect &&
     !m.items.get(task.id)?.slots.some((x) => x.day <= protect)
-      ? nextAvailable({ ...task, start: first > start ? first : start }, m, cal)
+      ? nextAvailable(
+          { ...task, start: first > start ? first : start },
+          m,
+          cal,
+          risk?.deadlines[0]?.date ?? "",
+        )
       : "";
   const base = task.profile
     ? schedule({ ...task, profile: undefined }, cal)
@@ -212,12 +183,6 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
     zoom,
     dragging,
   );
-  function undoProfile() {
-    if (!can || !previous) return;
-    update({ ...task, profile: previous.profile });
-    remember(null);
-  }
-  useUndo(can && previous && !dragging && !touchLoad ? undoProfile : undefined);
   const visible = timeline
     .slice(offset, offset + pageSize)
     .map(({ day, load }) => ({
@@ -238,17 +203,15 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
   const nextRisk = risks.find((v) => v.day > current?.day) ?? risks[0];
   const workdays = duration(task);
 
-  function setProfile(profile: Task["profile"], savePrevious = true) {
-    if (!can) return;
-    const after = { ...task, profile };
-    remember({
-      profile: savePrevious || !previous ? task.profile : previous.profile,
-      after,
-      revision: s.revision,
-    });
-    update(after);
+  function setProfile(profile: Task["profile"]) {
+    if (
+      !can ||
+      JSON.stringify(task.profile ?? []) === JSON.stringify(profile ?? [])
+    )
+      return;
+    update({ ...task, profile });
   }
-  function adjust(i: number, value: number, savePrevious = true) {
+  function adjust(i: number, value: number) {
     if (
       !can ||
       !timeline[i] ||
@@ -260,7 +223,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
     while (profile.length <= i) profile.push(null);
     const amount = fmt(Math.max(0, Math.min(1, value)));
     profile[i] = amount === task.rate ? null : amount;
-    setProfile(trimProfile(profile), savePrevious);
+    setProfile(trimProfile(profile));
   }
   const gesture = useRef<{
     id: number;
@@ -268,7 +231,6 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
     y: number;
     top: number;
     height: number;
-    before: Task["profile"];
     changed: boolean;
   } | null>(null);
   // A long press keeps the pointer-down callbacks until release.
@@ -276,7 +238,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
   React.useLayoutEffect(() => {
     liveRevision.current = s.revision;
   }, [s.revision]);
-  function move(e: React.PointerEvent, i: number) {
+  function move(e: React.PointerEvent, i: number, drop = false) {
     const g = gesture.current;
     if (
       !g ||
@@ -286,7 +248,8 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
     )
       return;
     const value = Math.round((1 - (e.clientY - g.top) / g.height) * 20) / 20;
-    adjust(i, value, !g.changed);
+    if (drop) adjust(i, value);
+    else setTouchLoad({ index: i, value: Math.max(0, Math.min(1, value)) });
     g.changed = true;
   }
   function selectDay(i: number) {
@@ -301,14 +264,20 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
   const badge = task.actual
     ? "已完成"
     : !end
-      ? "待排期"
+      ? unbalanced
+        ? "修复投入待调平"
+        : "待排期"
       : !who
         ? "待分配"
         : risks.length
           ? "本项超载 " + risks.length + " 天"
           : "本项无冲突";
   return (
-    <div className="allocation" ref={panel}>
+    <div
+      className="allocation"
+      data-gesture-active={dragging || !!touchLoad}
+      ref={panel}
+    >
       <div className="allocationStats" aria-live="polite">
         <div>
           <span>
@@ -318,7 +287,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
         </div>
         <div>
           <span>
-            {task.delivery ? "研发有投入 / 全程工作日" : "投入天数 / 工期"}
+            {task.delivery ? "研发投入天数 / 总工作日" : "投入天数 / 工期"}
           </span>
           <strong>
             {end
@@ -358,8 +327,8 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
           <p>
             {!who
               ? s.resources
-                ? "选择开始日期后即可编辑每日投入。指派负责人后核对余量和冲突。"
-                : "选择负责人和开始日期后，可查看每天的余量。"
+                ? "选择开始日期后可编辑逐日投入，指定负责人后可查看可用人力和冲突。"
+                : "指定负责人并选择开始日期后，可查看每日可用人力。"
               : !task.start
                 ? "选择开始日期后，可拖动调整投入或自动避让冲突。"
                 : "请检查日期、工作量和默认投入。"}
@@ -372,17 +341,17 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
             {!who && (
               <span className="pendingOwner">
                 尚未指派 ·
-                以下为拟投入，不占用成员人力。请在「人选与倒排」核对技能和可用人力。
+                以下为拟投入，不占用成员人力。请在「自动排期」核对技能和可用人力。
               </span>
             )}
             {who && start < today() && (
-              <span>包含过去日期，自动避让保留已投入工作</span>
+              <span>自动避让将保留今天以前的计划投入</span>
             )}
             {p.freezeUntil && <span>项目冻结至 {p.freezeUntil}</span>}
             {first === null ? (
-              <span>前置未排齐，交期需核对</span>
+              <span>前置排期不完整，请核对交期</span>
             ) : (
-              first && <span>前置允许开工 {first}</span>
+              first && <span>最早可于 {first} 开工</span>
             )}
             {oldEnd && oldEnd !== end && end && (
               <span>
@@ -391,11 +360,17 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
               </span>
             )}
             {(task.delivery?.freeDevelopment || task.delivery?.freeRepair) && (
-              <span>斜纹淡色为已释放的原计划投入，不再占用人力</span>
+              <span>浅色斜纹表示已释放的计划投入，不再占用人力</span>
             )}
             {task.start !== start && <span>休息日顺延至 {start}</span>}
             {slots[0] && slots[0].day !== start && (
               <span>首次投入 {slots[0].day}</span>
+            )}
+            {risk?.deadlines[0] && (
+              <span className={end > risk.deadlines[0].date ? "red" : ""}>
+                阶段截止「{risk.deadlines[0].name}」{risk.deadlines[0].date}
+                {end > risk.deadlines[0].date && " · 预计超期"}
+              </span>
             )}
             {end > p.to && (
               <span className="red">
@@ -405,9 +380,9 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
             {start < p.from && (
               <span className="red">早于项目开始日 {p.from}</span>
             )}
-            {!end && (
+            {!end && !unbalanced && (
               <span className="red">
-                无法在 {MAX_WORKDAYS} 个工作日或 2099 年底前排完
+                排期超过 {MAX_WORKDAYS} 个工作日或超出 2099 年底
               </span>
             )}
           </div>
@@ -416,7 +391,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
             {task.delivery && (
               <span className="dualKey">蓝色开发 · 橙色修复</span>
             )}
-            <span>人天</span>
+            <span>人日</span>
             {who && (
               <>
                 <span className="freeKey">剩余可用</span>
@@ -492,8 +467,8 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
                       aria-valuenow={load}
                       aria-valuetext={
                         who
-                          ? load + " 人天，剩余可用 " + free + " 人天"
-                          : "拟投入 " + load + " 人天"
+                          ? load + " 人日，剩余可用 " + free + " 人日"
+                          : "拟投入 " + load + " 人日"
                       }
                       aria-readonly={!editable}
                       aria-orientation="vertical"
@@ -543,25 +518,18 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
                           y: e.clientY,
                           top,
                           height,
-                          before: task.profile,
                           changed: false,
                         };
                       }}
                       onPointerMove={(e) => move(e, i)}
                       onPointerUp={(e) => {
-                        move(e, i);
+                        move(e, i, true);
+                        setTouchLoad(null);
                         setDragging(false);
                         gesture.current = null;
                       }}
                       onLostPointerCapture={() => {
-                        if (
-                          can &&
-                          gesture.current?.changed &&
-                          gesture.current.revision === s.revision
-                        ) {
-                          update({ ...task, profile: gesture.current.before });
-                          remember(null);
-                        }
+                        setTouchLoad(null);
                         setDragging(false);
                         gesture.current = null;
                       }}
@@ -612,7 +580,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
                     className="waveDay futureDay"
                     key={day}
                     title={
-                      who ? day + " · 完工后余量 " + info.free + " 人天" : day
+                      who ? day + " · 完成后余量 " + info.free + " 人日" : day
                     }
                   >
                     {who && (
@@ -667,7 +635,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
                             day +
                             (who ? " 占用" : " 拟投入") +
                             (!task.actual && v.excess ? "，其他特性已超载" : "")
-                          : day + " 已完工"
+                          : day + " 已完成"
                       }
                     >
                       {md(day)}
@@ -699,11 +667,11 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
                 <>
                   <ExactLoad
                     key={current.day}
-                    day={current.day}
+                    label={current.day + " 精确投入"}
                     value={current.load}
-                    change={(v, previous) => adjust(index, v, previous)}
+                    change={(v) => adjust(index, v)}
                   />
-                  <span>人天</span>
+                  <span>人日</span>
                   {who && (
                     <button
                       type="button"
@@ -728,25 +696,35 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
                       ? "修复预留 "
                       : "等待验收 "
                     : ""}
-                  {current.load} 人天 ·{" "}
-                  {afterRelease(current.day) && can
-                    ? "请在上方调整修复安排"
-                    : "只读"}
+                  {current.load} 人日 ·{" "}
+                  {afterRelease(current.day) && onRepair ? (
+                    <button
+                      type="button"
+                      className="plain blue"
+                      onClick={() => onRepair(current.day)}
+                    >
+                      {task.delivery?.strategy === "custom"
+                        ? "调整当天修复"
+                        : "转为自定义修复"}
+                    </button>
+                  ) : (
+                    "只读"
+                  )}
                 </span>
               )}
             </div>
             {who && (
               <p>
                 {who.name} 可用 {current.limit} · 其他特性占用 {current.used} ·
-                剩余 {current.free} 人天
+                剩余 {current.free} 人日
                 {!task.actual && current.excess > 0 && (
-                  <b className="red">　其他特性已超出 {current.excess} 人天</b>
+                  <b className="red">　其他特性已超出 {current.excess} 人日</b>
                 )}
                 {!task.actual &&
                   booked(current.day) &&
                   current.load > current.free && (
                     <b className="red">
-                      　本项超出 {fmt(current.load - current.free)} 人天
+                      　本项超出 {fmt(current.load - current.free)} 人日
                     </b>
                   )}
               </p>
@@ -755,7 +733,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
               <div className="otherLoad" key={item.task.id}>
                 <i className={"c" + item.feature.color} />
                 {item.project.name} · {item.task.name}
-                <b>{load} 人天</b>
+                <b>{load} 人日</b>
               </div>
             ))}
           </div>
@@ -798,18 +776,18 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
                   select(0);
                 }}
               >
-                {task.delivery ? "恢复开发均匀投入" : "恢复均匀"}
+                {task.delivery ? "恢复开发均匀投入" : "恢复均匀投入"}
                 {task.profile && base.end && " · " + md(base.end)}
               </button>
-              {previous && (
+              {undoProfile && (
                 <button
                   type="button"
                   className="plain"
                   onClick={undoProfile}
-                  aria-keyshortcuts="Control+Z Meta+Z"
+                  aria-keyshortcuts={historyKeys.undo}
                 >
                   <Undo2 />
-                  撤回调整
+                  撤销调整
                 </button>
               )}
             </div>
@@ -817,19 +795,27 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
           {can && (
             <p className="waveHint">
               {task.delivery &&
-                "图中仅蓝色开发投入可以调整。要调整橙色部分，请选择自定义修复波形。"}
+                "拖动蓝色柱可调整开发投入。选择橙色日期后，可使用下方按钮调整修复投入。"}
               {touchLoad && (
                 <strong role="status">
-                  已选中投入点 · 上下拖动，松手更新草稿。
+                  已选中投入点 · 上下拖动，松开后更新草稿。
                 </strong>
               )}
               {task.actual
                 ? "已完成，仅展示原计划投入。"
                 : !who
-                  ? "上下拖动调节，触屏请先长按。换人或改期保留投入顺序，保存后生效。"
+                  ? "上下拖动可调整投入，触屏操作请先长按。变更负责人或调整排期时保留投入顺序，保存后生效。"
                   : fit
-                    ? "上下拖动调节，触屏请先长按。点日期可精确输入。横滑平移，双指或滚轮缩放。自动避让只重排本项，按默认投入封顶，保存后生效。"
-                    : "按当前可用人力无法在排期范围内排完。可更换负责人、协调其他任务或调整默认投入。"}
+                    ? "上下拖动可调整投入，触屏操作请先长按。点击日期可精确输入。横向滑动平移，双指或滚轮缩放。自动避让仅调整本项，日投入不超过默认值，保存后生效。"
+                    : earlyBooking
+                      ? "受保护的投入早于前置允许的开工日 " +
+                        risk?.minStart +
+                        "，请先核对依赖。"
+                      : risk?.deadlines[0]
+                        ? "无法在阶段截止日 " +
+                          risk.deadlines[0].date +
+                          " 前完成本项。请调整人选或核对阶段约束。"
+                        : "当前可用人力不足以在排期范围内完成本项。请更换负责人、协调其他任务或调整默认投入。"}
             </p>
           )}
           {can &&
@@ -847,14 +833,14 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
           {!task.actual && who && !!existing.length && (
             <details className="otherRisks">
               <summary>
-                即使移走本项，{who.name} 在全组仍有 {existing.length} 天超载
+                排除本项后，{who.name} 在工作组内仍有 {existing.length} 天超载
               </summary>
               <p>其他项目不会随本项调整。可在「人力管理 → 全组冲突」中协调。</p>
               {existing.map((c) => {
                 const info = availability(task, m, c.day);
                 return (
                   <p key={c.day}>
-                    {c.day} · 超出 {info.excess} 人天
+                    {c.day} · 超出 {info.excess} 人日
                     <br />
                     {info.others
                       .map(

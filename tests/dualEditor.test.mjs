@@ -73,3 +73,36 @@ test("双阶段 · 无日期的修复波形平摊到分，手调超出预留会�
   profile[0] += 0.12;
   assert.match(deliveryWarning(custom), /超出 0.12 人日/);
 });
+
+import { balanceRepairs, evenRepairs } from "../src/ui/deliveryDraft.ts";
+test("调平只调整其他有投入的工作日，保留选中值和暂停，按分精确补足或扣回", () => {
+  const edited = [0.4, 0.2, 0, 0.2, 0.2, 0.2];
+  assert.deepEqual(
+    balanceRepairs(edited, 1, 0),
+    [0.4, 0.15, 0, 0.15, 0.15, 0.15],
+  );
+  assert.deepEqual(edited, [0.4, 0.2, 0, 0.2, 0.2, 0.2]);
+  assert.deepEqual(balanceRepairs([0, 0.99, 0.21, 0], 1.5, 0), [0, 1, 0.5, 0]);
+  assert.deepEqual(balanceRepairs([0.65, 0.3, 0.05], 0.5, 1), [0.2, 0.3, 0]);
+  assert.equal(balanceRepairs([0.6, 0.2], 0.5, 0), null);
+  assert.deepEqual(balanceRepairs([0, 1], 1.25, 0), [0, 1, 0.25]);
+  assert.equal(balanceRepairs(Array(3600).fill(0), 0.5, 0), null);
+});
+test("均摊与已有的修复算法一致，按需要补天，保留零预留和百分之一人日精度", () => {
+  assert.deepEqual(evenRepairs(1, 3), [0.33, 0.34, 0.33]);
+  assert.deepEqual(evenRepairs(0, 2), [0, 0]);
+  assert.deepEqual(evenRepairs(2.01, 1), [0.67, 0.67, 0.67]);
+  for (const n of [1, 7, 23, 3600]) {
+    const profile = evenRepairs(1.13, n);
+    for (const amount of [0, 0.45, 1]) {
+      profile[0] = amount;
+      const next = balanceRepairs(profile, 1.13, 0);
+      assert.equal(next[0], amount);
+      assert.ok(next.every((v) => v >= 0 && v <= 1));
+      assert.equal(
+        next.reduce((sum, v) => sum + Math.round(v * 100), 0),
+        113,
+      );
+    }
+  }
+});

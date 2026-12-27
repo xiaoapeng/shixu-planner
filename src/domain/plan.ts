@@ -7,7 +7,7 @@ import {
   type Delivery,
 } from "./delivery.ts";
 export type { Delivery } from "./delivery.ts";
-import { overheadItem, type Overhead } from "./overhead.ts";
+import { overheadItem, phaseRanges, type Overhead } from "./overhead.ts";
 
 import {
   add,
@@ -16,6 +16,7 @@ import {
   validDate,
   work,
   natural,
+  phaseDeadlineDate,
   type Calendar,
 } from "./calendar.ts";
 export * from "./calendar.ts";
@@ -38,6 +39,7 @@ export type Predecessor = {
   gate?: "release";
   type?: DependencyType;
 };
+export type PhaseDeadline = { id: string; advance: number };
 export type Task = {
   /** Current work identity first, followed by its predecessors. */
   lineage?: string[];
@@ -52,6 +54,7 @@ export type Task = {
   locked?: boolean;
   predecessors?: Predecessor[];
   milestoneId?: string;
+  phaseDeadline?: PhaseDeadline;
   skills?: Skill[];
   kind?: string;
   order?: number;
@@ -73,6 +76,7 @@ export type Feature = {
   splitFrom?: string;
   predecessors?: Predecessor[];
   milestoneId?: string;
+  phaseDeadline?: PhaseDeadline;
   parentId?: string;
   kind?: string;
   order?: number;
@@ -137,6 +141,8 @@ export type State = {
   resources?: boolean;
   planning?: boolean;
   dependencyTree?: boolean;
+  phaseDependencies?: boolean;
+  phaseDeadlines?: boolean;
   featureTree?: boolean;
   id: string;
   name: string;
@@ -395,7 +401,7 @@ export function analyze(data: Data) {
       if (!errors.has(id)) errors.set(id, []);
       errors.get(id)!.push(c);
     }
-  return { items, people, cells, errors, conflicts };
+  return { items, people, cells, errors, conflicts, projects: data.projects };
 }
 export type Model = ReturnType<typeof analyze>;
 export function projectConflicts(
@@ -453,12 +459,89 @@ export function frozenProposal(item: Item | undefined) {
   );
 }
 
+export type PhaseLimit = {
+  name: string;
+  date: string;
+  source?: { project: Project };
+};
+
+// Low-level capacity functions also accept a saved model without a dependency
+// graph. Include empty projects, whose phases can be referenced by other teams.
+export function savedPhaseLimit(t: Task, m: Model, calendar: Calendar) {
+  const item = m.items.get(t.id);
+  let feature: Feature | undefined = item?.feature;
+  if (!t.phaseDeadline && !feature?.phaseDeadline && !feature?.parentId) return;
+  const gates = t.phaseDeadline ? [t.phaseDeadline] : [];
+  const seen = new Set<string>();
+  while (feature && !seen.has(feature.id)) {
+    seen.add(feature.id);
+    if (feature.phaseDeadline) gates.push(feature.phaseDeadline);
+    const parent = feature.parentId;
+    feature = parent
+      ? item?.project.features.find((f) => f.id === parent)
+      : undefined;
+  }
+  if (!gates.length) return;
+  const projects = m.projects ?? [
+    ...new Set([...m.items.values()].map((i) => i.project)),
+  ];
+  const phases = new Map(
+    projects.flatMap((project) =>
+      phaseRanges(project).map(
+        (phase) => [phase.id, { phase, project }] as const,
+      ),
+    ),
+  );
+  let earliest: PhaseLimit | undefined;
+  for (const { id, advance } of gates) {
+    const source = phases.get(id);
+    if (!source) return { name: id, date: "" };
+    const date = phaseDeadlineDate(source.phase.to, advance, calendar);
+    if (!earliest || earliest.date > date)
+      earliest = { name: source.phase.name, date, source };
+  }
+  return earliest;
+}
+
+export function phaseLimitLabel(limit: PhaseLimit) {
+  const project = limit.source ? limit.source.project.name + " / " : "";
+  return "阶段截止「" + project + limit.name + "」" + limit.date;
+}
+
+export function phaseLimitError(limit: PhaseLimit, end: string) {
+  if (!limit.date)
+    return "无法计算阶段截止「" + limit.name + "」，请核对阶段设置。";
+  return (
+    phaseLimitLabel(limit) +
+    "，预计超期至 " +
+    end +
+    "。请调整排期或核对阶段设置。"
+  );
+}
+
+export function protectedStartConflict(
+  item: Item | undefined,
+  protect: string,
+  minStart: string,
+) {
+  const first = item?.task.owner && item.slots[0]?.day;
+  return !!first && first <= protect && first < minStart;
+}
+
 // Earliest finish with other commitments fixed. Never return a partial plan.
 export function fitCapacity(
   t: Task,
   m: Model,
   calendar: Calendar,
-  policy?: { first: string; protect: string; finish?: string },
+  policy?: {
+    // A planning window only restricts mutable effort. A dependency also
+    // constrains the first positive booking, even when it is protected.
+    first?: string;
+    minStart?: string;
+    protect: string;
+    finish?: string;
+    deadline?: string;
+  },
 ) {
   if (
     t.actual ||
@@ -478,6 +561,9 @@ export function fitCapacity(
     existing?.project.freezeUntil ?? "",
     policy?.protect ?? "",
   ].sort()[1];
+  const minStart = policy?.minStart ?? "";
+  if (protectedStartConflict(existing, protect, minStart)) return null;
+  const first = [policy?.first ?? "", minStart].sort()[1];
   if (existing?.release && existing.task.owner && existing.release <= protect)
     return null;
   const fixed = existing?.task.owner
@@ -493,19 +579,24 @@ export function fitCapacity(
       fixed.reduce((n, s) => n + cents(s.load), 0) >= cents(t.days))
   )
     return null;
-  return allocate(
+  const deadline =
+    policy?.deadline !== undefined
+      ? policy.deadline || undefined
+      : savedPhaseLimit(t, m, calendar)?.date;
+  const fit = allocate(
     t,
     calendar,
-    (day) => (day < (policy?.first ?? "") ? 0 : availability(t, m, day).free),
+    (day) => (day < first ? 0 : availability(t, m, day).free),
     (day, index) =>
       day <= protect
         ? cents(fixed.length ? (existing?.timeline[index]?.load ?? 0) : 0)
         : undefined,
     policy?.finish,
   );
+  return fit && deadline !== undefined && fit.end > deadline ? null : fit;
 }
 
-function allocate(
+export function allocate(
   t: Task,
   calendar: Calendar,
   free: (day: string) => number,
@@ -570,6 +661,8 @@ export function coordinate(
   calendar: Calendar,
   protection?: {
     today: string;
+    deadline?: (id: string) => PhaseLimit | undefined;
+    onLate?: (id: string, message: string) => void;
     limits: (
       id: string,
       placed: ReadonlyMap<
@@ -625,6 +718,13 @@ export function coordinate(
       limits?.finish,
     );
     if (!fit) return null;
+    const limit = protection?.deadline
+      ? protection.deadline(id)
+      : savedPhaseLimit(task, m, calendar);
+    if (limit && fit.end > limit.date) {
+      protection?.onLate?.(id, phaseLimitError(limit, fit.end));
+      return null;
+    }
     changes.set(id, fit);
     const { slots, release, end } = schedule(
       { ...task, profile: fit.profile },
@@ -819,7 +919,12 @@ export function bounds(p: Project, m: Model) {
 }
 
 // Look for a contiguous set of working days, charging only the remainder on the last one.
-export function nextAvailable(task: Task, model: Model, calendar: Calendar) {
+export function nextAvailable(
+  task: Task,
+  model: Model,
+  calendar: Calendar,
+  draftDeadline?: string,
+) {
   const p = model.people.get(task.owner);
   if (
     !p ||
@@ -834,11 +939,16 @@ export function nextAvailable(task: Task, model: Model, calendar: Calendar) {
     task.days < 0.01
   )
     return "";
+  const deadline =
+    draftDeadline !== undefined
+      ? draftDeadline || undefined
+      : savedPhaseLimit(task, model, calendar)?.date;
   if (task.delivery) {
     const limit = add(task.start, 365);
     for (const start of workingDays(task.start, calendar)) {
       if (start > limit) break;
       const shifted = schedule({ ...task, start }, calendar);
+      if (deadline !== undefined && shifted.end > deadline) break;
       if (shifted.end && !overloads(task, model, shifted.slots).length)
         return start;
     }
@@ -850,7 +960,8 @@ export function nextAvailable(task: Task, model: Model, calendar: Calendar) {
     from = "";
   for (let i = 0; i <= 365 + Math.ceil(amount / step) * 2 && i < 10000; i++) {
     const day = add(task.start, i);
-    if (day > "2099-12-31") return "";
+    if (day > "2099-12-31" || (deadline !== undefined && day > deadline))
+      return "";
     if (!work(day, calendar)) continue;
     const need = Math.min(step, remaining);
     if (need > cents(availability(task, model, day).free)) {

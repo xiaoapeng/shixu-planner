@@ -38,7 +38,7 @@ try {
     await p.clock.setFixedTime(new Date("2026-12-27T03:00:00Z"));
     await signIn(p, server);
     await p.goto(url);
-    await btn(p, "排期决策").waitFor();
+    await btn(p, "排期工具").waitFor();
     await p.evaluate(() => document.fonts.ready);
     return p;
   }
@@ -64,7 +64,7 @@ try {
       selector + " 溢出",
     );
   const begin = async (p) => {
-    await btn(p, "排期决策").click();
+    await btn(p, "排期工具").click();
     await p.getByLabel("试排成员").selectOption("p2");
     await btn(p, "开始试排").click();
   };
@@ -87,7 +87,7 @@ try {
       (await m.locator(".projectHeading").boundingBox()).height < 60,
       "项目工具栏单行",
     );
-    await btn(m, "排期决策").tap();
+    await btn(m, "排期工具").tap();
     await shot(m, "planHub" + w);
     await fit(m);
     await close(m);
@@ -97,8 +97,8 @@ try {
     await shot(m, "planCompare" + w);
     await fit(m);
     await close(m);
-    for (const label of ["比较人选", "查看交付风险", "版本对比与快照"]) {
-      await btn(m, "排期决策").tap();
+    for (const label of ["打开排期", "查看风险", "查看历史版本"]) {
+      await btn(m, "排期工具").tap();
       await btn(m, label).tap();
       await m.locator(".staffing,.riskDialog,.versionDiff").first().waitFor();
       await shot(m, "plan" + label + w);
@@ -111,11 +111,11 @@ try {
   const other = await page(1280);
   await begin(p);
   await toggle(p, "登录与鉴权");
-  await btn(other, "排期决策").click();
-  await btn(other, "版本对比与快照").click();
+  await btn(other, "排期工具").click();
+  await btn(other, "查看历史版本").click();
   await other.getByLabel("评审结论").fill("另一位成员确认");
   await btn(other, "保存评审快照").click();
-  await btn(p, "重新预演").click();
+  await btn(p, "重新计算").click();
   assert.ok(
     await p
       .getByRole("checkbox", { name: "登录与鉴权", exact: true })
@@ -131,8 +131,8 @@ try {
   await begin(p);
   await toggle(p, "登录与鉴权");
   await toggle(p, "车控接口定义");
-  await p.getByLabel("优先保护的任务").selectOption("at1");
-  assert.match(await p.locator(".trial").innerText(), /尚差 1 人日/);
+  await p.getByLabel("优先保障的任务").selectOption("at1");
+  assert.match(await p.locator(".trial").innerText(), /仍缺 1 人日/);
   await shot(p, "planA");
   await btn(p, "复制方案").click();
   for (const label of [
@@ -153,8 +153,8 @@ try {
   const saved = await publish;
   if (!saved.ok()) throw Error((await saved.json()).error);
   assert.equal((await read(p)).revision, original.revision + 1);
-  await btn(p, "排期决策").click();
-  await btn(p, "版本对比与快照").click();
+  await btn(p, "排期工具").click();
+  await btn(p, "查看历史版本").click();
   await p.locator(".versionDiff article").first().waitFor();
   assert.equal(await p.locator(".versionDiff article").count(), 2);
   await shot(p, "planVersions");
@@ -189,8 +189,8 @@ try {
       .evaluate((el) => el.disabled),
   );
   await close(p);
-  await btn(p, "排期决策").click();
-  await btn(p, "查看交付风险").click();
+  await btn(p, "排期工具").click();
+  await btn(p, "查看风险").click();
   await p.getByLabel("联动范围").selectOption("at1");
   await p.getByLabel("顺延（工作日）").fill("3");
   await shot(p, "planRisk");
@@ -198,10 +198,10 @@ try {
   await p.locator("dialog footer button.primary").click();
   await p.locator("dialog").waitFor({ state: "hidden" });
   console.log("dependency cycle and cascade OK");
-  await btn(p, "排期决策").click();
-  await btn(p, "比较人选").click();
+  await btn(p, "排期工具").click();
+  await btn(p, "打开排期").click();
   await p
-    .getByRole("button", { name: /预览倒排/ })
+    .getByRole("button", { name: /预览最晚开工/ })
     .first()
     .click();
   await shot(p, "planStaff");
@@ -259,12 +259,12 @@ try {
     await begin(client);
     await toggle(client, "登录与鉴权");
     await toggle(client, "车控接口定义");
-    assert.ok(await btn(client, "保交期").isEnabled());
-    await btn(client, "保交期").click();
+    assert.ok(await btn(client, "优先保障交期").isEnabled());
+    await btn(client, "优先保障交期").click();
     const content = await client.locator(".trialRows").innerText();
     assert.ok(content.includes("批准 V" + approved + " · 准出基线 " + release));
     assert.ok(content.includes("批准 V" + approved + " · 交付基线 " + due));
-    await client.getByLabel("优先保护的任务").selectOption("at1");
+    await client.getByLabel("优先保障的任务").selectOption("at1");
     const field = client.getByLabel("优先交期");
     assert.equal(await field.inputValue(), due);
     await field.fill("2027-01-27");
@@ -273,9 +273,9 @@ try {
     assert.equal(await field.inputValue(), due);
     await fit(client);
     await close(client);
-    await btn(client, "排期决策").click();
+    await btn(client, "排期工具").click();
     await client.getByLabel("待安排任务").selectOption("at1");
-    await btn(client, "比较人选").click();
+    await btn(client, "打开排期").click();
     assert.equal(await client.getByLabel("目标交期").inputValue(), due);
     const guard = client.getByLabel(/兼顾开发准出/);
     assert.ok(await guard.isChecked());
@@ -283,8 +283,8 @@ try {
     assert.equal(await guard.isChecked(), false);
     await fit(client);
     await close(client);
-    await btn(client, "排期决策").click();
-    await btn(client, "查看交付风险").click();
+    await btn(client, "排期工具").click();
+    await btn(client, "查看风险").click();
     await client.locator(".riskDialog").waitFor();
     assert.ok(
       (await client.locator(".riskDialog").innerText()).includes(

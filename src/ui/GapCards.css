@@ -1,0 +1,100 @@
+.gapCards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.gapCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(130px, auto);
+  align-items: start;
+  column-gap: 12px;
+  padding: 10px 12px 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.gapCardInfo {
+  display: grid;
+  min-width: 0;
+  justify-items: start;
+}
+.gapCardContext {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  font-size: 13px;
+  color: #465978;
+}
+.gapCard .gapCardLink {
+  min-height: 32px;
+  min-width: 0;
+  text-align: left;
+  font-weight: 600;
+  color: #154da8;
+  padding: 0;
+  white-space: normal;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.gapCardLink:hover {
+  text-decoration: underline;
+}
+.gapCardLink svg {
+  flex: none;
+}
+.gapCardValue {
+  text-align: right;
+  align-self: center;
+}
+.gapCardValue[data-kind="conflict"] b {
+  color: #a52f2d;
+}
+.gapCardValue[data-kind="pending"] b {
+  color: #935007;
+}
+.gapCardValue small {
+  max-width: 240px;
+}
+.gapDaily {
+  grid-column: 1/-1;
+  font-size: 13px;
+}
+.gapCard .gapDaily > summary {
+  color: #2157ad;
+  cursor: pointer;
+  width: fit-content;
+  padding: 7px 0;
+}
+.gapDayRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 10px;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+}
+.gapDayRow small {
+  flex-basis: 100%;
+}
+.gapCards button.plain {
+  min-height: 40px;
+  justify-self: start;
+}
+@container (max-width:540px) {
+  .gapCard {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+  .gapCardValue {
+    text-align: left;
+    max-width: 100%;
+  }
+  .gapCardValue small {
+    max-width: none;
+  }
+  .gapCard .gapDaily > summary {
+    min-height: 38px;
+  }
+}

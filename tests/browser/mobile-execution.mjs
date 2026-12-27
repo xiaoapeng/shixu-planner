@@ -165,7 +165,7 @@ try {
   const state = await api(a, "read");
   assert.equal(state.work.progress.length, 0);
   await api(a, "bind", { revision: state.revision, person: "p2", account: "" });
-  await m.getByText("尚未绑定排期成员").waitFor();
+  await m.getByText("账号尚未关联成员").waitFor();
   assert.equal(await m.locator(".executionUpdates").count(), 0);
   await m.goto(phone.mobile + "/?group=demo&project=alpha&view=tree");
   await btn(m, "特性树").waitFor();

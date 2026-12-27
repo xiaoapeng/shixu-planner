@@ -159,7 +159,7 @@ test("a leading pause keeps the effective start legal; unresolved and locked wor
   b.start = "";
   assert.match(
     previewCascade(data(p), p, options).rows.get("d").blocked,
-    /未排/,
+    /前置排期不完整/,
   );
 });
 
@@ -227,6 +227,6 @@ test("scoping to a single leaf cannot bypass unresolved upstream work", () => {
   const p = sample();
   p.rootTasks[0].start = "";
   const result = previewCascade(data(p), p, { ...options, root: "d" });
-  assert.match(result.rows.get("d").blocked, /未排/);
+  assert.match(result.rows.get("d").blocked, /前置排期不完整/);
   assert.equal(result.changes.size, 0);
 });

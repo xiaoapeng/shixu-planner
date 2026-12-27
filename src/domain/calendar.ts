@@ -15,3 +15,27 @@ export const validDate = (d: string) =>
   add(d, 0) === d;
 export const natural = (d: string) => week(d) !== 0 && week(d) !== 6;
 export const work = (d: string, c: Calendar) => c[d] ?? natural(d);
+
+export function shiftWorkingDays(date: string, n: number, cal: Calendar) {
+  if (!date || !Number.isSafeInteger(n)) return "";
+  let day = date;
+  for (let left = Math.abs(n); left > 0; ) {
+    day = add(day, Math.sign(n));
+    if (!validDate(day)) return "";
+    if (work(day, cal)) left--;
+  }
+  return day;
+}
+
+export function phaseDeadlineDate(
+  end: string,
+  advance: number,
+  calendar: Calendar,
+) {
+  return validDate(end) &&
+    Number.isSafeInteger(advance) &&
+    advance >= 0 &&
+    advance <= 365
+    ? shiftWorkingDays(end, -advance, calendar)
+    : "";
+}

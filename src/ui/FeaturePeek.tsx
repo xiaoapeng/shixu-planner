@@ -20,7 +20,12 @@ import {
   LockKeyhole,
 } from "lucide-react";
 import { groupSchedule } from "../domain/dependencies";
-import { relationLabels, type Node, type Rule } from "../domain/relations";
+import {
+  relationLabels,
+  type Node,
+  type Rule,
+  type Source,
+} from "../domain/relations";
 import { fmt, diff, releaseDates, type Item } from "../domain/plan";
 import { today } from "../runtime";
 import { delivery, varianceLabel, dateWindow } from "../domain/timeline";
@@ -78,11 +83,12 @@ export function FeatureLink({
   node,
   children,
 }: {
-  node: Node;
+  node: Source;
   children?: ReactNode;
 }) {
   const follow = useContext(Navigation);
   const text = children ?? node.name;
+  if (node.phase) return <b>{children ?? "项目阶段 · " + node.name}</b>;
   if (!follow) return <b>{text}</b>;
   return (
     <button
@@ -189,7 +195,7 @@ function FeaturePeek({ origin, close }: { origin: Target; close: () => void }) {
             <SavedFeature node={node} plan={plan} />
           ) : (
             <p className="hint" role="alert">
-              该特性已删除或移出原项目，当前详情不可用。可以返回原位置继续编辑。
+              该特性已删除或已移出原项目，无法查看详情。请返回原位置继续编辑。
             </p>
           )}
         </div>
@@ -250,10 +256,13 @@ function SavedFeature({
     entry?.due ?? "",
   );
   const partial = !!node.feature && !!items.length && !range.due;
-  const rules = graph.rules(node.id);
+  const incoming = graph.rules(node.id);
+  const rules = incoming.filter((r) => !r.source.phase);
+  const phaseRules = incoming.filter((r) => r.source.phase);
   const lineage = graph.lineage(node.id);
   const downstream = lineage.flatMap((n) => graph.outgoing.get(n.id) ?? []);
   const marks = graph.milestones(node.id);
+  const deadlines = graph.deadlines(node.id, s.data.calendar);
   const path = lineage
     .slice(1)
     .reverse()
@@ -300,7 +309,7 @@ function SavedFeature({
         </div>
         <div className="peekSigns">
           {(partial || !conflicts || info.actual) && (
-            <b>{partial ? "未排齐" : info.label}</b>
+            <b>{partial ? "排期不完整" : info.label}</b>
           )}
           {node.task?.locked && (
             <span>
@@ -359,6 +368,25 @@ function SavedFeature({
         ))}
         {!items.length && <p>暂无可排期的执行项</p>}
       </section>
+      {(!!deadlines.length || !!phaseRules.length) && (
+        <section>
+          <h4>项目阶段</h4>
+          {phaseRules.map((r) => (
+            <Edge
+              key={JSON.stringify([r.target.id, r.id])}
+              rule={r}
+              id={node.id}
+            />
+          ))}
+          {deadlines.map((d) => (
+            <p key={d.target.id}>
+              阶段截止 · {d.source.project.name} / {d.name} · {d.date}
+              {d.advance > 0 && " · 提前 " + d.advance + " 工作日"}
+              {d.target.id !== node.id && " · 继承自「" + d.target.name + "」"}
+            </p>
+          ))}
+        </section>
+      )}
       <section>
         <h4>
           <GitBranch size={16} />
@@ -369,7 +397,9 @@ function SavedFeature({
             里程碑 · {mark.name}　{mark.date}
           </p>
         ))}
-        {!rules.length && !downstream.length && <p>没有前置或后续依赖</p>}
+        {!rules.length && !downstream.length && !marks.length && (
+          <p>暂无前置或后续依赖</p>
+        )}
         {rules.map((r) => (
           <Edge
             key={JSON.stringify(["in", r.target.id, r.id])}
@@ -481,10 +511,12 @@ function Edge({
   const via = downstream ? rule.source : rule.target;
   return (
     <div className="peekRule">
-      <span>{downstream ? "后续" : "前置"}</span>
+      <span>{related.phase ? "阶段" : downstream ? "后续" : "前置"}</span>
       <div>
         <FeatureLink node={related}>{related.path}</FeatureLink>
         <p>
+          {related.phase &&
+            related.phase.from + " 至 " + related.phase.to + " · "}
           {rule.gate && "开发准出 · "}
           {relationLabels[rule.type]}（{rule.type}） ·{" "}
           {rule.lag ? "间隔 " + rule.lag + " 工作日" : "无额外间隔"}

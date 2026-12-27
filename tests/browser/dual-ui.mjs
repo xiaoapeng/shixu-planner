@@ -63,7 +63,7 @@ try {
   };
   await fill("双阶段交付样例", "2027-01-04");
   assert.equal(await dialog.getByLabel("交付模式").inputValue(), "single");
-  await dialog.getByLabel("工作量（人天）").fill("5");
+  await dialog.getByLabel("工作量（人日）").fill("5");
   await dialog.getByLabel("交付模式").selectOption("dual");
   assert.equal(await dialog.getByLabel("修复预留（人日）").inputValue(), "1");
   assert.match(
@@ -75,7 +75,7 @@ try {
   assert.equal(await development.inputValue(), "4");
   await development.fill("4.75");
   await dialog.getByLabel("修复预留（人日）").fill("1.25");
-  assert.equal(await dialog.getByLabel("总工作量（人天）").inputValue(), "6");
+  assert.equal(await dialog.getByLabel("总工作量（人日）").inputValue(), "6");
   assert.equal(await development.inputValue(), "4.75");
   await development.fill("4");
   await dialog.getByLabel("修复预留（人日）").fill("1");
@@ -83,11 +83,96 @@ try {
   await dialog.getByLabel("修复安排").selectOption("after");
   assert.match(await dialog.locator(".dualGates").innerText(), /2027-01-15/);
   await dialog.getByLabel("修复安排").selectOption("parallel");
+  await dialog.getByRole("slider", { name: "2027-01-12 修复预留" }).click();
+  await btn("转为自定义修复", dialog).click();
+  assert.equal(await dialog.getByLabel("修复安排").inputValue(), "custom");
+  assert.match(
+    await dialog.locator(".repairControls").innerText(),
+    /2027-01-12/,
+  );
+  await dialog.getByRole("slider", { name: "2027-01-14 修复预留" }).click();
+  await btn("调整当天修复", dialog).click();
+  assert.match(
+    await dialog.locator(".repairControls").innerText(),
+    /2027-01-14/,
+  );
+  await dialog.getByLabel("修复安排").selectOption("parallel");
   await dialog.getByLabel("修复安排").selectOption("custom");
-  await dialog.getByLabel("当日修复投入").fill("0.4");
+  const repair = dialog.locator(".repairCurve");
+  const bar = repair.getByRole("slider", { name: /2027-01-08 修复/ });
+  const amount = dialog.getByLabel("当日修复投入");
+  await bar.scrollIntoViewIfNeeded();
+  assert.equal(
+    await repair
+      .locator(".repairDayBox")
+      .first()
+      .evaluate((el) => getComputedStyle(el, "::after").content),
+    "none",
+    "选中柱不可套用全页导航下划线",
+  );
+  const r = await bar.boundingBox();
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height * 0.8);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height * 0.6, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(await amount.inputValue(), "0.4");
+  assert.equal(await dialog.getByText(/无法在 3600 个工作日/).count(), 0);
+  await btn("保存", dialog).click();
+  await repair.locator(".repairFix").waitFor();
+  assert.equal(
+    await dialog.locator(".dualGates").getByText("待调平").count(),
+    1,
+  );
+  await btn("分摊差额", repair).click();
+  assert.equal(await amount.inputValue(), "0.4");
+  assert.match(await repair.innerText(), /0.15/);
+  assert.match(await dialog.locator(".dualGates").innerText(), /2027-01-14/);
+  await btn("撤销修复调整", repair).click();
+  assert.match(await repair.innerText(), /超出预留 0.2/);
+  await page.keyboard.press("Control+z");
+  assert.equal(await amount.inputValue(), "0.2");
+  const redoKey = await page.evaluate(() =>
+    /Mac/i.test(navigator.platform)
+      ? "Meta+Shift+z"
+      : /^Win/.test(navigator.platform)
+        ? "Control+y"
+        : "Control+Shift+z",
+  );
+  await page.keyboard.press(redoKey);
+  assert.equal(await amount.inputValue(), "0.4");
+  await page.keyboard.press("Control+z");
+  await bar.press("ArrowUp");
+  assert.equal(await amount.inputValue(), "0.25");
+  await page.keyboard.press(redoKey);
+  assert.equal(await amount.inputValue(), "0.25", "新的修改应清除旧重做");
+  await bar.press("Control+z");
+  assert.equal(await amount.inputValue(), "0.2");
+  // A rejected number must not hide a later valid preset or undo.
+  await amount.fill("1.25");
+  await btn("0.5", repair).click();
+  assert.equal(await amount.inputValue(), "0.5");
+  await btn("撤销草稿修改", dialog).click();
+  assert.equal(await amount.inputValue(), "0.2");
+  await btn("重做草稿修改", dialog).click();
+  assert.equal(await amount.inputValue(), "0.5");
+  await btn("撤销草稿修改", dialog).click();
+  await btn("增加一天", repair).click();
+  assert.equal(await amount.inputValue(), "0");
+  await amount.fill("0.2");
+  await btn("分摊差额", repair).click();
+  assert.match(await dialog.locator(".dualGates").innerText(), /2027-01-15/);
+  await btn("移除选中日", repair).click();
+  await btn("均摊预留", repair).click();
+  await bar.click();
+  for (let n = 0; n < 4; n++) await btn("增加一天", repair).click();
+  await btn("上一段修复工作日", repair).click();
+  await btn("下一段修复工作日", repair).click();
+  for (let n = 0; n < 4; n++) await btn("撤销修复调整", repair).click();
+  await bar.click();
+  await amount.fill("0.4");
   assert.match(
     await dialog.locator(".dualOptions").innerText(),
-    /超出 0.2 人日/,
+    /超出预留 0.2 人日/,
   );
   await dialog.getByLabel("当日修复投入").fill("0.2");
   assert.equal(await dialog.getByLabel("开发准出基线").count(), 0);
@@ -96,6 +181,13 @@ try {
     await dialog.getByRole("button", { name: /作基线|清除.*基线/ }).count(),
     0,
   );
+  const unit = dialog.getByLabel("测试周期单位");
+  await unit.selectOption("calendar");
+  await unit.press("Control+z");
+  assert.equal(await unit.inputValue(), "work");
+  await unit.press(redoKey);
+  assert.equal(await unit.inputValue(), "calendar");
+  await unit.press("Control+z");
   await fit(dialog);
   await capture("editor");
   const task = (await save()).find((t) => t.name === "双阶段交付样例");
@@ -147,11 +239,92 @@ try {
   await fit(mobile);
   await fit(mobile.locator(".dualOptions"));
   await fit(mobile.locator(".repairCurve"));
+  const plot = mobile.locator(".repairDays");
+  await plot.evaluate((e) => e.scrollIntoView({ block: "center" }));
+  const firstDay = plot.getByRole("slider").first();
+  const point = await firstDay.boundingBox();
+  const session = await phone.context().newCDPSession(phone);
+  const touch = (type, y) =>
+    session.send("Input.dispatchTouchEvent", {
+      type: "touch" + type,
+      touchPoints:
+        y === undefined
+          ? []
+          : [
+              {
+                x: point.x + point.width / 2,
+                y: point.y + point.height * y,
+                id: 1,
+              },
+            ],
+    });
+  const daily = mobile.getByLabel("当日修复投入");
+  for (const end of ["Cancel", "End"]) {
+    await touch("Start", 0.8);
+    await phone.waitForTimeout(560);
+    await touch("Move", 0.5);
+    await touch(end);
+    await phone.waitForTimeout(90);
+    assert.equal(await daily.inputValue(), end === "Cancel" ? "0.2" : "0.5");
+  }
+  await fit(mobile.locator(".repairCurve"));
+  await mobile
+    .locator(".repairCurve")
+    .evaluate((e) => e.scrollIntoView({ block: "center" }));
   if (process.env.DUAL_UI_SCREEN)
     await phone.screenshot({ path: "work/dualui-phone.png" });
+  const visible = await mobile.evaluate((el) => {
+    const top = el.querySelector("header").getBoundingClientRect().bottom;
+    const bottom = el.querySelector("footer").getBoundingClientRect().top;
+    const title = el.querySelector(".repairHead").getBoundingClientRect().top;
+    const fix = el.querySelector(".repairFix").getBoundingClientRect().bottom;
+    return { title, top, fix, bottom };
+  });
+  assert.ok(
+    visible.title >= visible.top && visible.fix <= visible.bottom,
+    JSON.stringify(visible),
+  );
+  await btn("分摊差额", mobile).tap();
+  await btn("均摊预留", mobile).tap();
+  assert.equal(await daily.inputValue(), "0.2");
   await mobile.getByLabel("交付模式").selectOption("single");
   await mobile.getByLabel("交付模式").selectOption("dual");
   assert.equal(await mobile.getByLabel("修复安排").inputValue(), "custom");
+  assert.equal(await mobile.locator("form[data-draft]").count(), 0);
+  // Saving a changed, non-uniform profile must round trip exactly. Visiting
+  // a test-only day after the final repair must not create a dirty draft.
+  await btn("移除选中日", mobile).tap();
+  await btn("分摊差额", mobile).tap();
+  const response = phone.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/plan") &&
+      r.request().postDataJSON()?.op === "save",
+  );
+  await btn("保存", mobile).tap();
+  const result = await (await response).json();
+  const changed = result.data.projects[0].rootTasks.find(
+    (t) => t.id === task.id,
+  );
+  assert.deepEqual(changed.delivery.profile, [0.2, 0.27, 0.26, 0.27]);
+  assert.equal(changed.days, 5);
+  await mobile.waitFor({ state: "hidden" });
+  await phone.reload();
+  await phone.locator('[data-rel-row="' + task.id + '"] .childName').tap();
+  // Wait for ResizeObserver to paginate the nine days at phone width.
+  await mobile.locator('button[aria-label="下一段投入"]:enabled').waitFor();
+  for (
+    let i = 0;
+    i < 10 &&
+    !(await mobile
+      .getByRole("slider", { name: "2027-01-14 修复预留" })
+      .count()) &&
+    (await btn("下一段投入", mobile).isEnabled());
+    i++
+  )
+    await btn("下一段投入", mobile).tap();
+  await mobile.getByRole("slider", { name: "2027-01-14 修复预留" }).tap();
+  await btn("调整当天修复", mobile).tap();
+  assert.equal(await daily.inputValue(), "0");
   assert.equal(await mobile.locator("form[data-draft]").count(), 0);
   await mobile.getByRole("button", { name: /交付与实际投入/ }).tap();
   await phone.locator("dialog[open]:not(.planner)").waitFor();

@@ -113,7 +113,7 @@ try {
     await pick("人力冲突");
     await pick("完成筛选");
     assert.equal(await p.locator(".row.child").count(), 0);
-    assert.match(await p.locator(".noRows").innerText(), /没有匹配的特性/);
+    assert.match(await p.locator(".noRows").innerText(), /暂无匹配的特性/);
     assert.match(
       await p.locator(".filterSummary strong").innerText(),
       /^0 \/ 15 项/,

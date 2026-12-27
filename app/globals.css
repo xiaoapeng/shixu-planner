@@ -84,6 +84,9 @@ button {
     color 0.14s,
     box-shadow 0.14s;
 }
+button[hidden] {
+  display: none;
+}
 button:disabled {
   opacity: 0.44;
   cursor: default;
@@ -269,7 +272,7 @@ button.active {
 .synced {
   font-size: 0.81rem;
   gap: 6px;
-  color: #708098;
+  color: #596b83;
 }
 .synced svg {
   color: #38a477;
@@ -1346,7 +1349,7 @@ progress {
   border: 1px solid var(--line);
   padding: 14px;
 }
-.month {
+.calendarPanel .month {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   text-align: center;
@@ -1365,12 +1368,12 @@ progress {
   outline: 1px solid var(--blue);
 }
 .restDay {
-  color: #ce615b;
+  color: #aa3833;
   background: #fff0ed;
 }
 .extraDay {
   background: #dfebff;
-  color: var(--blue);
+  color: #194fc4;
 }
 @media (max-width: 1150px) {
   :root {

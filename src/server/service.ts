@@ -1,3 +1,9 @@
+import {
+  adminDirectory,
+  prepareDirectoryChange,
+  commitDirectoryChange,
+  projectGrants,
+} from "./adminDirectory.ts";
 import { readSnapshots } from "./snapshots.ts";
 import { resolveBaselines, protectBaselines } from "./baselines.ts";
 import {
@@ -28,9 +34,11 @@ import {
 } from "./execution.ts";
 import { batch, report, conflictReport } from "./automation.ts";
 import { sample } from "../domain/sample.ts";
+import { phaseChangeProblem } from "../domain/phaseBand.ts";
 import { assertPublishedChange } from "../domain/scenarios.ts";
 import {
   validate,
+  validatePlan,
   authorize,
   check,
   checkStoredPlan,
@@ -38,6 +46,8 @@ import {
   taskDetailsUpgrade,
   hasPlanningData,
   hasDependencyTree,
+  hasPhaseDependencies,
+  hasPhaseDeadlines,
   hasDualDelivery,
   protectSchedule,
 } from "./validate.ts";
@@ -211,8 +221,9 @@ export async function handle(
     check(user, "请先登录", 401);
     const { op, group = "demo" } = b;
     check(typeof group === "string", "组编号无效");
-    // A browser's cached account only determines whether it needs a new snapshot.
+    // The cached account is a precondition, never the source of identity.
     const sameViewer = b.viewer === undefined || b.viewer === user.id;
+    if (op === "save") check(sameViewer, "登录账号已切换，请刷新后再操作", 409);
     if (op === "poll" && sameViewer && !pat && !token && !b.admin) {
       const info = await db.one<{
         revision: number;
@@ -235,6 +246,32 @@ export async function handle(
           resources: true,
         });
     }
+    const sid = "session-" + token;
+    const sessionQuery =
+      "SELECT id FROM security WHERE id=? AND value=? AND expiry>?";
+    const admin = pat
+      ? pat.scope === "admin"
+      : !!(token && (await db.one(sessionQuery, sid, user.id, now)));
+    const directoryEdit = op === "addMember" || op === "renameGroup";
+    if (directoryEdit || op === "adminDirectory") {
+      check(
+        localAccounts && user.id === "standalone-owner" && admin && !pat,
+        "仅独立版站点管理员可管理用户与工作组",
+        403,
+      );
+      if (op === "adminDirectory") {
+        const directory = await adminDirectory(db, user, b);
+        // A reset or logout on the other local server can revoke this session
+        // while the directory is reading accounts and group memberships.
+        check(
+          await db.one(sessionQuery, sid, user.id, Date.now()),
+          "管理员会话已失效，请重新登录",
+          403,
+        );
+        return send(directory);
+      }
+      check(typeof b.group === "string" && b.group, "请选择工作组");
+    }
     let founder = await db.one<{ value: string }>(
       "SELECT value FROM security WHERE id='founder'",
     );
@@ -253,18 +290,6 @@ export async function handle(
       "SELECT value FROM security WHERE id='password'",
     );
     const setup = !secret && user.id === first.id;
-    const sid = "session-" + token;
-    const admin = pat
-      ? pat.scope === "admin"
-      : !!(
-          token &&
-          (await db.one(
-            "SELECT id FROM security WHERE id=? AND value=? AND expiry>?",
-            sid,
-            user.id,
-            now,
-          ))
-        );
     if (["tokens", "mint", "revoke"].includes(op))
       return send(await tokens(db, user, b, admin));
     if (op === "logout") {
@@ -434,7 +459,7 @@ export async function handle(
           await readSnapshots(db, group, row, [b.revision], 404)
         ).get(b.revision)!;
         const project = frozen.data.projects.find((p) => p.id === b.project);
-        check(project, "所选版本没有这个项目，请换一个版本。", 404);
+        check(project, "所选版本不包含当前项目，请选择其他版本。", 404);
         return send({
           data: {
             projects: [project],
@@ -524,6 +549,14 @@ export async function handle(
       );
       return send({ code, expiry, inviteVersion: await fingerprint(value) });
     }
+    const change = directoryEdit
+      ? await prepareDirectoryChange(db, b, row, data, members)
+      : undefined;
+    if (change) {
+      action = change.action;
+      if ("added" in change) members.push(change.added);
+      else row.name = change.name;
+    }
     if (op === "grant") {
       check(admin, "管理员会话已过期，请重新进入", 403);
       const target = members.find((m) => m.id === b.id);
@@ -557,22 +590,8 @@ export async function handle(
           check(typeof manager === "boolean", "组管理权限应为布尔值");
           target.manager = manager;
         }
-        if (projects !== undefined) {
-          const available = new Set(
-            data.projects.map((p: { id: string }) => p.id),
-          );
-          check(
-            Array.isArray(projects) &&
-              projects.every(
-                (id: unknown) => typeof id === "string" && available.has(id),
-              ) &&
-              new Set(projects).size === projects.length,
-            "项目授权应为本组有效且不重复的项目编号数组",
-          );
-          target.projects = [...available].filter((id) =>
-            projects.includes(id),
-          );
-        }
+        if (projects !== undefined)
+          target.projects = projectGrants(data, projects);
       }
       check(
         members.some((m) => m.manager),
@@ -584,6 +603,8 @@ export async function handle(
     check(
       [
         "grant",
+        "addMember",
+        "renameGroup",
         "join",
         "read",
         "poll",
@@ -603,6 +624,24 @@ export async function handle(
       ].includes(op),
       "未知操作",
     );
+    // Older open browser tabs cannot build a dependency graph with phase IDs.
+    if (
+      ["read", "poll", "join"].includes(op) &&
+      !pat &&
+      b.workSummary === true &&
+      b.dependencyTree === true
+    ) {
+      check(
+        b.phaseDependencies === true || !hasPhaseDependencies(data),
+        "计划已使用阶段前置，请刷新页面后继续",
+        409,
+      );
+      check(
+        b.phaseDeadlines === true || !hasPhaseDeadlines(data),
+        "计划已使用阶段截止，请刷新页面后继续",
+        409,
+      );
+    }
     let baselines: State["baselines"];
     if (op === "report")
       return send({
@@ -710,6 +749,16 @@ export async function handle(
         "当前计划使用层级或跨项目依赖，请刷新或升级客户端再保存",
         409,
       );
+      check(
+        b.phaseDependencies === true || !hasPhaseDependencies(data),
+        "当前计划使用阶段前置，请刷新或升级客户端再保存",
+        409,
+      );
+      check(
+        b.phaseDeadlines === true || !hasPhaseDeadlines(data),
+        "当前计划使用阶段截止，请刷新或升级客户端再保存",
+        409,
+      );
       const full = op === "save" || scenario;
       check(
         b.resources === true || !hasResources(data),
@@ -730,7 +779,10 @@ export async function handle(
           "本组包含多层特性，请升级客户端后重新读取计划再保存",
           409,
         );
-      next = validate(full ? b.data : batch(data, b.ops, protectDetails));
+      const checked = validatePlan(
+        full ? b.data : batch(data, b.ops, protectDetails),
+      );
+      next = checked.data;
       check(
         b.resources === true || !hasResources(next),
         "使用公共投入、新工作量模式或未分配排期需声明 resources: true",
@@ -745,6 +797,14 @@ export async function handle(
         b.dependencyTree === true || !hasDependencyTree(next),
         "使用层级、跨项目或类型依赖需声明 dependencyTree: true",
       );
+      check(
+        b.phaseDependencies === true || !hasPhaseDependencies(next),
+        "使用阶段前置需声明 phaseDependencies: true",
+      );
+      check(
+        b.phaseDeadlines === true || !hasPhaseDeadlines(next),
+        "使用阶段截止需声明 phaseDeadlines: true",
+      );
       if (scenario) {
         check(b.ops === undefined, "发布方案请传入完整计划");
         if (op === "publish") action = reason(b.reason);
@@ -754,6 +814,8 @@ export async function handle(
           check(false, e instanceof Error ? e.message : "方案不能发布");
         }
       } else {
+        const issue = phaseChangeProblem(data, next, checked.graph);
+        if (issue) check(false, issue);
         protectSchedule(data, next);
         action =
           String(b.action || "更新计划")
@@ -811,7 +873,18 @@ export async function handle(
       });
       history.splice(100);
     }
-    if (action || workOnly) {
+    if (change) {
+      await commitDirectoryChange(
+        db,
+        change,
+        sid,
+        user,
+        group,
+        row.revision,
+        history,
+      );
+      row.revision++;
+    } else if (action || workOnly) {
       // Updating data fires the snapshot trigger. Keep private work outside
       // both public history and snapshots, under the same revision check.
       const updates = ["revision=revision+1"];
@@ -895,6 +968,8 @@ export async function handle(
       featureTree: true,
       planning: true,
       dependencyTree: true,
+      phaseDependencies: true,
+      phaseDeadlines: true,
       resources: true,
       ...(localAccounts && admin ? { localAccounts: true } : {}),
       baselines,

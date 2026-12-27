@@ -92,6 +92,8 @@ test("时序助手通过 HTTP 查询、预演、批量提交并核对版本", as
   assert.equal(final.projects[0].features[0].tasks[0].start, "2027-01-06");
   const state = await query({ op: "read", group });
   assert.equal(state.resources, true);
+  assert.equal(state.phaseDependencies, true);
+  assert.equal(state.phaseDeadlines, true);
   const args = {
     group,
     revision: state.revision,
@@ -99,7 +101,27 @@ test("时序助手通过 HTTP 查询、预演、批量提交并核对版本", as
     planning: true,
     featureTree: true,
     dependencyTree: true,
+    phaseDependencies: true,
+    phaseDeadlines: true,
     ops: [
+      {
+        op: "set",
+        path: [
+          "projects",
+          "alpha",
+          "features",
+          "a",
+          "tasks",
+          "at0",
+          "predecessors",
+        ],
+        value: [{ id: "betas0", type: "SS", lag: 0 }],
+      },
+      {
+        op: "set",
+        path: ["projects", "alpha", "features", "a", "phaseDeadline"],
+        value: { id: "betas3", advance: 1 },
+      },
       {
         op: "set",
         path: ["projects", "alpha", "features", "a", "tasks", "at0", "owner"],
@@ -123,6 +145,10 @@ test("时序助手通过 HTTP 查询、预演、批量提交并核对版本", as
   };
   const plan = await query({ ...args, op: "preview" });
   assert.equal(plan.projects[0].features[0].tasks[0].end, "2027-01-11");
+  assert.deepEqual(plan.projects[0].features[0].phaseDeadline, {
+    id: "betas3",
+    advance: 1,
+  });
   assert.equal(plan.projects[0].overheads[0].days, 2);
   await query({ ...args, op: "batch" });
   assert.deepEqual(

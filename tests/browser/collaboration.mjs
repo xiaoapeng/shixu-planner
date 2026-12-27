@@ -199,7 +199,7 @@ try {
   await lag.fill("2");
   account.predecessors[0].lag = 1;
   const newer = await updateLinks(linkedData, linked.revision);
-  await linkedDialog.getByText(/同一项有不同修改/).waitFor();
+  await linkedDialog.getByText(/同一项存在不同修改/).waitFor();
   assert.ok(await btn(linkedDialog, "保存并返回").isDisabled());
   await btn(linkedDialog, "依赖与里程碑 · 采用最新值").tap();
   assert.equal(await lag.inputValue(), "1");
@@ -290,7 +290,7 @@ try {
   });
   await btn(dialog(b), "保存").click();
   await dialog(b)
-    .getByText(/未能保存，草稿仍在/)
+    .getByText(/保存失败，已保留当前草稿/)
     .waitFor();
   assert.equal(await name(b).inputValue(), "保留草稿");
   await save(b);
@@ -338,6 +338,7 @@ try {
   await b.getByText(/本组待使用的邀请码已撤销/).waitFor();
   console.log("replaced invitation protected");
   const grantUI = (p) => p.locator(".grant").filter({ hasText: "测试成员" });
+  for (const page of [a, b]) await grantUI(page).locator("summary").click();
   await grantUI(a).locator("input[type=checkbox]").last().check();
   await grantUI(b).locator("input[type=checkbox]").nth(2).check();
   await btn(grantUI(b), "应用权限").click();

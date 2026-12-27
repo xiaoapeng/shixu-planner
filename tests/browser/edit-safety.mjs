@@ -28,13 +28,13 @@ try {
     await p.clock.setFixedTime(start);
     await signIn(p, server);
     await p.goto(url);
-    await btn(p, "排期决策").waitFor();
+    await btn(p, "排期工具").waitFor();
     return p;
   }
   const a = await page();
   const b = await page();
   const dialog = a.locator("dialog[open]");
-  const undo = btn(dialog, "撤回调整");
+  const undo = btn(dialog, "撤销调整");
   const amount = dialog.locator(".waveInput input");
   for (const p of [a, b]) {
     await btn(p, "特性树").click();
@@ -81,7 +81,7 @@ try {
   await a.locator('[data-tree-id="at0"] .childName').click();
   await amount.fill("0.75");
   await amount.blur();
-  const days = dialog.getByLabel("工作量（人天）");
+  const days = dialog.getByLabel("工作量（人日）");
   const original = await days.inputValue();
   await days.fill(String(Number(original) + 1));
   if (await undo.count()) errors.push("工作量变动后仍保留旧撤回");
@@ -92,7 +92,7 @@ try {
     .click();
   await b.close();
 
-  await btn(a, "排期决策").click();
+  await btn(a, "排期工具").click();
   await a.getByLabel("试排成员").selectOption("p2");
   await btn(a, "开始试排").click();
   const task = (name) => a.getByRole("checkbox", { name, exact: true });
@@ -107,7 +107,7 @@ try {
   await review.click();
   assert.equal(await reason.inputValue(), "优先保证登录");
   await btn(dialog, "返回调整").click();
-  await dialog.getByLabel("优先保护的任务").selectOption("at1");
+  await dialog.getByLabel("优先保障的任务").selectOption("at1");
   await review.click();
   if (await reason.inputValue()) errors.push("保护目标变化后沿用了旧原因");
   await reason.fill("保护登录与鉴权的交期");
@@ -124,7 +124,7 @@ try {
   // The first task ends on Jan 18, the second on Jan 12.
   await a.clock.setFixedTime(new Date("2027-01-13T03:00:00Z"));
   await btn(dialog, "复制方案").click();
-  await btn(dialog, "重新预演").click();
+  await btn(dialog, "重新计算").click();
   if (!(await dialog.innerText()).includes("移除 1 项无法调整的任务"))
     errors.push("没有说明两个方案共同移除的一项任务");
   for (const letter of ["A", "B"]) {

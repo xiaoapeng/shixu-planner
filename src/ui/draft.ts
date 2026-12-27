@@ -20,6 +20,7 @@ const fields = {
   color: ["color"],
   baseline: ["baseline"],
   constraints: ["predecessors", "milestoneId"],
+  phaseDeadline: ["phaseDeadline"],
   skills: ["skills"],
   role: ["role"],
   locked: ["locked"],
@@ -46,8 +47,27 @@ export function nodeKind(draft: Draft) {
   return draft.kind ?? ("tasks" in draft ? "L2" : "L3");
 }
 
-export function draftChanges(before: Draft, after: Draft): Field[] {
+type PhaseIds = ReadonlySet<string>;
+function edges(item: Draft, ids: PhaseIds, phases: boolean) {
+  return (item.predecessors ?? []).filter((e) => ids.has(e.id) === phases);
+}
+
+// A graphical selection spans two persisted fields. Treat its start and
+// finish as one choice when another editor saves a different range.
+export function draftChanges(
+  before: Draft,
+  after: Draft,
+  phaseIds?: PhaseIds,
+): Field[] {
   return (Object.keys(fields) as Field[]).filter((field) => {
+    if (field === "phaseDeadline")
+      return (
+        (!!phaseIds &&
+          JSON.stringify(edges(before, phaseIds, true)) !==
+            JSON.stringify(edges(after, phaseIds, true))) ||
+        before.phaseDeadline?.id !== after.phaseDeadline?.id ||
+        before.phaseDeadline?.advance !== after.phaseDeadline?.advance
+      );
     if (field === "kind") return nodeKind(before) !== nodeKind(after);
     if (field === "owner")
       return "tasks" in before && (before.owner ?? "") !== (after.owner ?? "");
@@ -55,6 +75,11 @@ export function draftChanges(before: Draft, after: Draft): Field[] {
     return fields[field].some((k) => {
       const a = (before as Partial<Task & Feature>)[k];
       const b = (after as Partial<Task & Feature>)[k];
+      if (k === "predecessors" && phaseIds)
+        return (
+          JSON.stringify(edges(before, phaseIds, false)) !==
+          JSON.stringify(edges(after, phaseIds, false))
+        );
       if (k === "locked") return !!a !== !!b;
       if (k === "delivery") return JSON.stringify(a) !== JSON.stringify(b);
       if (k === "profile" || k === "skills" || k === "predecessors")
@@ -68,9 +93,19 @@ export function restoreField<T extends Draft>(
   draft: T,
   source: T,
   field: Field,
+  phaseIds?: PhaseIds,
 ): T {
   const result = { ...draft };
   copyField(result, source, field);
+  if (phaseIds && (field === "phaseDeadline" || field === "constraints")) {
+    const phases = field === "phaseDeadline";
+    const combined = [
+      ...edges(phases ? draft : source, phaseIds, false),
+      ...edges(phases ? source : draft, phaseIds, true),
+    ];
+    if (combined.length) result.predecessors = combined;
+    else delete result.predecessors;
+  }
   return result;
 }
 
@@ -87,17 +122,18 @@ export function mergeDraft<T extends Draft>(
   local: T,
   latest: T,
   pending: Field[] = [],
+  phaseIds?: PhaseIds,
 ) {
-  const changed = draftChanges(base, latest);
-  const different = draftChanges(local, latest);
+  const changed = draftChanges(base, latest, phaseIds);
+  const different = draftChanges(local, latest, phaseIds);
   const conflicts: Field[] = [];
   // The editor never owns child lists or sibling order. Start from the latest snapshot.
   let draft = latest;
-  for (const field of draftChanges(base, local)) {
+  for (const field of draftChanges(base, local, phaseIds)) {
     if (!different.includes(field)) continue;
     if (changed.includes(field) || pending.includes(field))
       conflicts.push(field);
-    draft = restoreField(draft, local, field);
+    draft = restoreField(draft, local, field, phaseIds);
   }
   return { draft, conflicts };
 }

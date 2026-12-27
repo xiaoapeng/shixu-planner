@@ -1,0 +1,232 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { analyze } from "../src/domain/plan.ts";
+import { gapReport } from "../src/domain/gapReport.ts";
+import { gapTrend } from "../src/domain/gapTrend.ts";
+
+const task = (id, start, days, owner = "") => ({
+  id,
+  name: id,
+  start,
+  days,
+  owner,
+  rate: 1,
+  role: "开发",
+});
+const project = (id, from, to, rootTasks = []) => ({
+  id,
+  name: id,
+  from,
+  to,
+  rootTasks,
+  features: [],
+  marks: [],
+  phases: [],
+});
+function report(projects, calendar = {}, people = []) {
+  const data = { projects, calendar, people };
+  return gapReport({ data }, analyze(data));
+}
+
+test("全组叠加当日超载和全部未指派投入，包含岗位未知，保留项目分摊与原始事项", () => {
+  const first = "2027-01-04",
+    next = "2027-01-05";
+  const result = report(
+    [
+      project("A", first, next, [
+        task("later", next, 0.7),
+        task("assigned", first, 0.6, "x"),
+        { ...task("unknownRole", first, 0.2), role: "" },
+        task("undated", "", 2),
+      ]),
+      project("B", first, next, [task("pending", first, 0.3)]),
+    ],
+    {},
+    [{ id: "x", name: "甲", rate: 0.2, role: "设计", windows: [], color: 0 }],
+  );
+  const { projects, total } = result;
+  const before = structuredClone(projects);
+  const [m] = gapTrend(projects, {}, "month");
+  assert.equal(m.conflict, 0.4);
+  assert.equal(m.shortage, 1);
+  assert.equal(m.gap, 1.6);
+  assert.equal(m.unassigned, 1.2);
+  assert.equal(m.gap, total.gap);
+  assert.equal(m.peak, 0.9);
+  assert.equal(m.peakDay, first);
+  assert.deepEqual(
+    m.days.map((d) => [d.day, d.gap, d.conflict, d.unassigned, d.shortage]),
+    [
+      [first, 0.9, 0.4, 0.5, 0.3],
+      [next, 0.7, 0, 0.7, 0.7],
+    ],
+  );
+  assert.deepEqual(m.days[0].lines.map((l) => l.item.task.id).sort(), [
+    "assigned",
+    "pending",
+    "unknownRole",
+  ]);
+  assert.ok(
+    m.days[0].lines.every((l) =>
+      projects.some((p) => p.phases.some((h) => h.lines.includes(l))),
+    ),
+  );
+  const [a, b] = projects.map((p) => gapTrend([p], {}, "month")[0]);
+  assert.equal(a.peakDay, next);
+  assert.equal(b.peakDay, first);
+  assert.ok(m.peak < a.peak + b.peak);
+  assert.equal(a.gap, 1.3);
+  assert.equal(b.gap, 0.3);
+  assert.deepEqual(projects, before);
+});
+
+test("跨年保留空月份和项目周期外缺口，按完整自然月和自然季度计算工作日与平均人数", () => {
+  const calendar = {
+    "2027-01-02": true,
+    "2027-01-04": false,
+    "2027-01-05": false,
+  };
+  const { projects, total } = report(
+    [
+      project("A", "2027-01-02", "2027-01-10", [
+        task("late", "2027-04-01", 0.07),
+        task("early", "2026-12-31", 0.11),
+        task("weekend", "2027-01-02", 0.01),
+        task("close", "2027-03-31", 0.33),
+      ]),
+    ],
+    calendar,
+  );
+  const months = gapTrend(projects, calendar, "month");
+  assert.deepEqual(
+    months.map((m) => [m.key, m.gap]),
+    [
+      ["2026-12", 0.11],
+      ["2027-01", 0.01],
+      ["2027-02", 0],
+      ["2027-03", 0.33],
+      ["2027-04", 0.07],
+    ],
+  );
+  assert.equal(months[1].workdays, 20);
+  assert.equal(months[1].average, 0.01 / 20);
+  assert.equal(months[1].peakDay, "2027-01-02");
+  assert.equal(months[2].average, 0);
+  assert.deepEqual(months[2].days, []);
+  assert.equal(months[2].peak, 0);
+  assert.equal(months[2].peakDay, "");
+  const quarters = gapTrend(projects, calendar, "quarter");
+  assert.deepEqual(
+    quarters.map((q) => [q.key, q.from, q.to, q.gap]),
+    [
+      ["2026-Q4", "2026-10-01", "2026-12-31", 0.11],
+      ["2027-Q1", "2027-01-01", "2027-03-31", 0.34],
+      ["2027-Q2", "2027-04-01", "2027-06-30", 0.07],
+    ],
+  );
+  assert.equal(quarters[1].workdays, 63);
+  assert.equal(quarters[1].average, 0.34 / 63);
+  assert.equal(quarters[1].peakDay, "2027-03-31");
+  for (const periods of [months, quarters]) {
+    assert.equal(
+      periods.reduce((n, p) => n + Math.round(p.gap * 100), 0),
+      Math.round(total.gap * 100),
+    );
+  }
+});
+
+test("跨季未指派投入全额计入，岗位余量不足的分摊仅作为子集", () => {
+  const from = "2027-03-31",
+    to = "2027-04-01";
+  const { projects } = report(
+    ["A", "B"].map((id) => project(id, from, to, [task(id + "1", from, 1.5)])),
+    {},
+    [{ id: "x", name: "甲", role: "开发", rate: 0.99, windows: [], color: 0 }],
+  );
+  const all = gapTrend(projects, {}, "quarter");
+  const individual = projects.map((p) => gapTrend([p], {}, "quarter"));
+  assert.deepEqual(
+    all.map((q) => q.shortage),
+    [1.01, 0.01],
+  );
+  assert.deepEqual(
+    individual.map((qs) => qs.map((q) => q.shortage)),
+    [
+      [0.51, 0.01],
+      [0.5, 0],
+    ],
+  );
+  for (const qs of individual) {
+    assert.deepEqual(
+      qs.map((q) => q.gap),
+      [1, 0.5],
+    );
+    assert.deepEqual(
+      qs.map((q) => q.unassigned),
+      [1, 0.5],
+    );
+  }
+  assert.equal(individual[1][1].days.length, 1);
+  assert.deepEqual(
+    all.map((q) => q.gap),
+    [2, 1],
+  );
+  assert.equal(all[1].days[0].lines.length, 3);
+  assert.equal(
+    all[1].days[0].lines.find((l) => l.kind === "shortage").item.project.id,
+    "A",
+  );
+});
+
+test("无项目返回空数组，零工作日不折算人数，完整覆盖闰月与日期上限", () => {
+  assert.deepEqual(gapTrend([], {}, "quarter"), []);
+  const calendar = Object.fromEntries(
+    Array.from({ length: 29 }, (_, i) => [
+      "2028-02-" + String(i + 1).padStart(2, "0"),
+      false,
+    ]),
+  );
+  const { projects } = report(
+    [project("B", "2028-02-13", "2028-03-01")],
+    calendar,
+  );
+  const months = gapTrend(projects, calendar, "month");
+  assert.equal(months.length, 2);
+  assert.equal(months[0].to, "2028-02-29");
+  assert.equal(months[0].workdays, 0);
+  assert.equal(months[0].average, null);
+  assert.equal(months[1].average, 0);
+  const last = report([project("C", "2099-12-31", "2099-12-31")]);
+  assert.deepEqual(
+    gapTrend(last.projects, {}, "quarter").map((q) => q.to),
+    ["2099-12-31"],
+  );
+});
+
+test("即使同岗位余量充足也要提示未指派缺口，跨月暂停不计投入，并列峰值定位最早一天", () => {
+  const from = "2027-03-31",
+    to = "2027-04-05";
+  const { projects } = report(
+    [
+      project("A", from, to, [
+        { ...task("测试", from, 1.5), rate: 0.5, profile: [0.5, 0, 0.5, 0.5] },
+        { ...task("完成", from, 1), actual: from },
+      ]),
+    ],
+    {},
+    [{ id: "x", name: "甲", rate: 1, role: "开发", windows: [], color: 0 }],
+  );
+  for (const unit of ["month", "quarter"]) {
+    const [a, b] = gapTrend(projects, {}, unit);
+    assert.deepEqual([a.gap, b.gap], [0.5, 1]);
+    assert.equal(b.shortage, 0);
+    assert.equal(b.unassigned, 1);
+    assert.equal(b.peak, 0.5);
+    assert.equal(b.peakDay, "2027-04-02");
+    assert.deepEqual(
+      b.days.map((d) => d.day),
+      ["2027-04-02", to],
+    );
+    assert.equal(b.average, 1 / b.workdays);
+  }
+});

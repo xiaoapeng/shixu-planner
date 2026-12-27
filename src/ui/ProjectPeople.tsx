@@ -9,14 +9,15 @@ import {
   type ResourceReport,
 } from "../domain/resourceReport";
 import { overheadRange } from "../domain/overhead";
-import { usePlan, Avatar } from "./common";
+import { monthValue, usePlan, Avatar } from "./common";
+import { GapReport } from "./GapReport";
 import { MonthlyWave } from "./MonthlyWave";
 import "./Resources.css";
 
 function Effort({ days }: { days: number }) {
   return (
     <span className="effort">
-      <strong>{fmt(days, true)} 人月</strong>
+      <strong>{monthValue(days)} 人月</strong>
       <span>{days} 人日</span>
     </span>
   );
@@ -24,10 +25,10 @@ function Effort({ days }: { days: number }) {
 
 const tabs = [
   "人力总览",
+  "人力缺口",
   "特性投入",
   "公共投入",
   "待分配",
-  "角色缺口",
   "月度波形",
 ] as const;
 type Tab = (typeof tabs)[number];
@@ -160,9 +161,9 @@ function Members({ report }: { report: ResourceReport }) {
             <tr>
               {[
                 "成员",
-                "已排工作量",
+                "已排期工作量",
                 "待落实",
-                "已排占比",
+                "已排期占比",
                 "峰值（人日）",
                 "负责内容 · 每日投入",
               ].map((t) => (
@@ -179,7 +180,7 @@ function Members({ report }: { report: ResourceReport }) {
                     {r.person?.name ?? "待分配"}
                   </span>
                 </td>
-                <td data-label="已排工作量">
+                <td data-label="已排期工作量">
                   <Effort days={r.effort.scheduled.days} />
                 </td>
                 <td data-label="待落实">
@@ -189,7 +190,7 @@ function Members({ report }: { report: ResourceReport }) {
                     "—"
                   )}
                 </td>
-                <td data-label="已排占比">
+                <td data-label="已排期占比">
                   <progress
                     max={scheduled || 1}
                     value={r.effort.scheduled.days}
@@ -242,84 +243,8 @@ function Members({ report }: { report: ResourceReport }) {
         <p className="empty">添加特性或公共投入后可查看人力投入</p>
       )}
       <p className="hint">
-        总需求只计执行项与所选范围的公共投入。已排期投入须同时有成员和日期，占比以已排工作量为基数。峰值只统计当前范围，冲突按全组核对。已完成项保留原计划投入，不再标记人力冲突。
+        总需求仅统计所选范围内的执行项和公共投入。已指定负责人和日期的工作量计入已排期投入，成员占比据此计算。峰值仅统计当前范围，冲突按整个工作组核对。已完成项保留原计划投入，不再标记人力冲突。
       </p>
-    </>
-  );
-}
-
-function RoleGaps({ report }: { report: ResourceReport }) {
-  return (
-    <>
-      <p className="hint">
-        {report.from} 至 {report.to} ·
-        同岗位成员每日可用量扣除全组各项目已排投入后，逐日核对待分配需求。未排期需求单列，技能与依赖需另行核对。
-      </p>
-      {!report.roles.length ? (
-        <p className="empty">没有待分配的工作</p>
-      ) : (
-        <div className="tableWrap">
-          <table>
-            <thead>
-              <tr>
-                {[
-                  "需求角色",
-                  "已排期需求",
-                  "未排期需求",
-                  "区间剩余可用",
-                  "逐日缺口",
-                  "缺口日期",
-                ].map((h) => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {report.roles.map((r) => (
-                <tr key={r.role}>
-                  <td>
-                    {r.role || "岗位待定"}
-                    <small>
-                      {r.role
-                        ? r.people.map((p) => p.name).join("、") ||
-                          "暂无同岗成员"
-                        : "填写角色后核对"}
-                    </small>
-                  </td>
-                  <td data-label="已排期需求">
-                    <Effort days={r.dated} />
-                  </td>
-                  <td data-label="未排期需求">
-                    <Effort days={r.undated} />
-                  </td>
-                  <td data-label="区间剩余可用">
-                    {r.free === null ? "—" : <Effort days={r.free} />}
-                  </td>
-                  <td data-label="逐日缺口" className={r.gap ? "red" : ""}>
-                    {r.gap === null ? "—" : <Effort days={r.gap} />}
-                  </td>
-                  <td>
-                    {r.shortages.length ? (
-                      <details>
-                        <summary>{r.shortages.length} 天有缺口</summary>
-                        {r.shortages.map(([date, days]) => (
-                          <div key={date}>
-                            {date} · 缺 {days} 人日
-                          </div>
-                        ))}
-                      </details>
-                    ) : r.dated && r.role ? (
-                      "暂无缺口"
-                    ) : (
-                      "待核对"
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
     </>
   );
 }
@@ -409,134 +334,148 @@ export function ProjectPeople() {
           </button>
         ))}
       </div>
-      <div className="demandMetrics" data-compact={tab !== "人力总览"}>
-        <div>
-          <small>{title}</small>
-          <Effort days={effort.total.days} />
-        </div>
-        <div>
-          <small>已排期投入</small>
-          <Effort days={effort.scheduled.days} />
-        </div>
-        <div>
-          <small>待落实工作量</small>
-          <Effort days={effort.pending.days} />
-        </div>
-        <div>
-          <small>已排期成员</small>
-          <strong>
-            {owners.filter((r) => r.effort.scheduled.days > 0).length} 人
-          </strong>
-        </div>
-        <div>
-          <small>冲突{publicItems.length ? "事项" : "特性"}</small>
-          <strong className={conflicts.length ? "red" : ""}>
-            {conflicts.length} 项
-          </strong>
-        </div>
-      </div>
-      {items.some((i) => i.task.delivery) && (
-        <div className="resourceIntro">
-          <span>
-            开发与联调 {fmt(featureDays - repairDays)} 人日 · 修复预留{" "}
-            {repairDays} 人日 · 测试等待不占用研发人力
-          </span>
-          <button className="plain blue" onClick={() => setView("项目复盘")}>
-            查看项目实际投入
-          </button>
-        </div>
-      )}
-      {tab === "人力总览" && (
+      {tab === "人力缺口" ? (
+        <GapReport
+          key={JSON.stringify([p.id, branch?.id])}
+          projectId={p.id}
+          branch={branch}
+          branchPath={branch && pathOf(tree, branch.id)}
+        />
+      ) : (
         <>
-          <div className="resourceIntro">
-            <span>
-              特性 {featureDays} 人日 ·{" "}
-              {branch
-                ? "分支不含公共投入"
-                : "公共 " + fmt(effort.total.days - featureDays) + " 人日"}
-            </span>
-            <span>点击状态查看明细</span>
+          <div className="demandMetrics" data-compact={tab !== "人力总览"}>
+            <div>
+              <small>{title}</small>
+              <Effort days={effort.total.days} />
+            </div>
+            <div>
+              <small>已排期投入</small>
+              <Effort days={effort.scheduled.days} />
+            </div>
+            <div>
+              <small>待落实工作量</small>
+              <Effort days={effort.pending.days} />
+            </div>
+            <div>
+              <small>已排期成员</small>
+              <strong>
+                {owners.filter((r) => r.effort.scheduled.days > 0).length} 人
+              </strong>
+            </div>
+            <div>
+              <small>冲突{publicItems.length ? "事项" : "特性"}</small>
+              <strong className={conflicts.length ? "red" : ""}>
+                {conflicts.length} 项
+              </strong>
+            </div>
           </div>
-          <div className="resourceStates">
-            {states.map((row, index) => (
+          {items.some((i) => i.task.delivery) && (
+            <div className="resourceIntro">
+              <span>
+                开发与联调 {fmt(featureDays - repairDays)} 人日 · 修复预留{" "}
+                {repairDays} 人日 · 测试等待不占用研发人力
+              </span>
               <button
-                key={row.label}
-                onClick={() => focus(state === index ? null : index)}
-                aria-pressed={index === state}
+                className="plain blue"
+                onClick={() => setView("项目复盘")}
               >
-                <span>{row.label}</span>
-                <strong>{row.days} 人日</strong>
-                <small>
-                  {row.items.length} 项 <ChevronRight size={14} />
-                </small>
+                查看项目实际投入
               </button>
-            ))}
-          </div>
-          {state === null ? (
-            <Members report={report} />
-          ) : (
+            </div>
+          )}
+          {tab === "人力总览" && (
             <>
               <div className="resourceIntro">
-                <strong>{states[state].label}</strong>
-                <button className="plain blue" onClick={() => focus(null)}>
-                  返回成员汇总
-                </button>
+                <span>
+                  特性 {featureDays} 人日 ·{" "}
+                  {branch
+                    ? "分支不含公共投入"
+                    : "公共 " + fmt(effort.total.days - featureDays) + " 人日"}
+                </span>
+                <span>选择状态查看明细</span>
               </div>
-              <Items items={states[state].items} />
+              <div className="resourceStates">
+                {states.map((row, index) => (
+                  <button
+                    key={row.label}
+                    onClick={() => focus(state === index ? null : index)}
+                    aria-pressed={index === state}
+                  >
+                    <span>{row.label}</span>
+                    <strong>{row.days} 人日</strong>
+                    <small>
+                      {row.items.length} 项 <ChevronRight size={14} />
+                    </small>
+                  </button>
+                ))}
+              </div>
+              {state === null ? (
+                <Members report={report} />
+              ) : (
+                <>
+                  <div className="resourceIntro">
+                    <strong>{states[state].label}</strong>
+                    <button className="plain blue" onClick={() => focus(null)}>
+                      返回成员汇总
+                    </button>
+                  </div>
+                  <Items items={states[state].items} />
+                </>
+              )}
             </>
           )}
+          {onlyPublic && (
+            <>
+              <div className="resourceIntro">
+                <span>
+                  整个项目 ·
+                  包含例会、管理、支持等日常工作。按项目或阶段设置的投入随对应日期调整。
+                </span>
+                {edit && s.resources && (
+                  <button
+                    className="primary"
+                    onClick={() => open("overhead", "", p.id)}
+                  >
+                    <Plus />
+                    添加公共投入
+                  </button>
+                )}
+              </div>
+              {!s.resources && <p className="hint">服务升级后可编辑公共投入</p>}
+              <Items items={items} />
+            </>
+          )}
+          {onlyFeatures && <Items items={items} />}
+          {(onlyFeatures || tab === "人力总览") && special.length > 0 && (
+            <>
+              <div className="resourceIntro">
+                <strong>特殊项 · {special.length} 项</strong>
+                <span>事件、等待和待估算单列，不计人日。</span>
+              </div>
+              <Items items={special} special />
+            </>
+          )}
+          {tab === "待分配" && (
+            <>
+              <div className="resourceIntro">
+                <span>
+                  {pending.length} 项未指定负责人 · 已排期 {states[2].days} 人日
+                  · 未排期 {states[3].days} 人日
+                </span>
+                <button
+                  className="plain blue"
+                  onClick={() => selectTab("人力缺口")}
+                >
+                  查看人力缺口
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+              <Items items={pending} />
+            </>
+          )}
+          {tab === "月度波形" && <MonthlyWave report={report} />}
         </>
       )}
-      {onlyPublic && (
-        <>
-          <div className="resourceIntro">
-            <span>
-              整个项目 · 例会、管理、支持等日常工作，随项目或阶段调整。
-            </span>
-            {edit && s.resources && (
-              <button
-                className="primary"
-                onClick={() => open("overhead", "", p.id)}
-              >
-                <Plus />
-                添加公共投入
-              </button>
-            )}
-          </div>
-          {!s.resources && <p className="hint">服务升级后可编辑公共投入</p>}
-          <Items items={items} />
-        </>
-      )}
-      {onlyFeatures && <Items items={items} />}
-      {(onlyFeatures || tab === "人力总览") && special.length > 0 && (
-        <>
-          <div className="resourceIntro">
-            <strong>特殊项 · {special.length} 项</strong>
-            <span>事件、等待和待估算单列，不计人日。</span>
-          </div>
-          <Items items={special} special />
-        </>
-      )}
-      {tab === "待分配" && (
-        <>
-          <div className="resourceIntro">
-            <span>
-              {pending.length} 项未指定成员 · 有日期 {states[2].days} 人日 ·
-              无日期 {states[3].days} 人日
-            </span>
-            <button
-              className="plain blue"
-              onClick={() => selectTab("角色缺口")}
-            >
-              核对全组余量
-              <ChevronRight size={15} />
-            </button>
-          </div>
-          <Items items={pending} />
-        </>
-      )}
-      {tab === "角色缺口" && <RoleGaps report={report} />}
-      {tab === "月度波形" && <MonthlyWave report={report} />}
     </section>
   );
 }

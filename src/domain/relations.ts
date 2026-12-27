@@ -1,3 +1,4 @@
+import { phaseDeadlineDate, type Calendar } from "./calendar.ts";
 import type {
   Feature,
   Task,
@@ -5,6 +6,7 @@ import type {
   Predecessor,
   DependencyType,
 } from "./plan.ts";
+import { phaseRanges } from "./overhead.ts";
 import { indexTree, type TreeNode } from "./tree.ts";
 export const relationLabels = {
   FS: "完成后开始",
@@ -15,15 +17,33 @@ export const relationLabels = {
 export type Node = TreeNode & {
   project: Project;
   value: Task | Feature;
+  phase?: never;
   path: string;
 };
+export type PhaseSource = Omit<Node, "value" | "phase"> & {
+  phase: { from: string; to: string };
+};
+export type Source = Node | PhaseSource;
 export type Rule = Predecessor & {
   type: DependencyType;
-  source: Node;
+  source: Source;
   target: Node;
 };
-export function dependencyGraph(projects: Project[]) {
+export function dependencyGraph(
+  projects: Project[],
+  priority?: readonly string[],
+) {
   const nodes = new Map<string, Node>();
+  const cutoffs = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      source: PhaseSource;
+      target: Node;
+      advance: number;
+    }
+  >();
   const outgoing = new Map<string, Rule[]>();
   const incoming = new Map<string, Rule[]>();
   // Every branch has an entry and exit. Inheritance flows down at entry,
@@ -41,20 +61,41 @@ export function dependencyGraph(projects: Project[]) {
   const marks = new Map(
     projects.map((p) => [p, new Set(p.marks.map((x) => x.id))]),
   );
-  for (const project of projects)
+  // A phase supplies fixed dates. It has no exit, scheduled work or incoming rules.
+  const sources = new Map<string, Source>();
+  for (const project of projects) {
+    for (const { id, name, from, to } of phaseRanges(project)) {
+      if (sources.has(id))
+        throw Error("项目阶段编号重复，请检查「" + name + "」");
+      sources.set(id, {
+        id,
+        name,
+        project,
+        phase: { from, to },
+        kind: "项目阶段",
+        path: project.name + " / 项目阶段 / " + name,
+        parentId: "",
+        depth: 0,
+        leaves: [],
+        children: [],
+      });
+    }
     for (const n of indexTree(project).rows) {
-      if (nodes.has(n.id))
+      if (sources.has(n.id))
         throw Error("特性编号重复，请检查「" + n.name + "」");
       const value = n.task ?? n.feature!;
       const path =
         (nodes.get(n.parentId)?.path ?? project.name) + " / " + n.name;
-      nodes.set(n.id, { ...n, project, value, path });
+      const node = { ...n, project, value, path };
+      nodes.set(n.id, node);
+      sources.set(n.id, node);
       connect(entry(n.id), exit(n.id));
       if (n.parentId) {
         connect(entry(n.parentId), entry(n.id));
         connect(exit(n.id), exit(n.parentId));
       }
     }
+  }
   function lineage(id: string) {
     const chain: Node[] = [];
     for (let n = nodes.get(id); n; n = nodes.get(n.parentId)) chain.push(n);
@@ -67,6 +108,27 @@ export function dependencyGraph(projects: Project[]) {
   }
   for (const target of nodes.values()) {
     const v = target.value;
+    if (v.phaseDeadline !== undefined) {
+      const cutoff = v.phaseDeadline;
+      const source = sources.get(cutoff?.id);
+      if (!source?.phase)
+        throw Error(
+          "「" + target.path + "」的阶段截止引用无效，请先解除关联再删除阶段",
+        );
+      if (
+        !Number.isSafeInteger(cutoff.advance) ||
+        cutoff.advance < 0 ||
+        cutoff.advance > 365
+      )
+        throw Error("阶段截止须提前 0–365 个工作日");
+      cutoffs.set(target.id, {
+        id: source.id,
+        name: source.name,
+        source,
+        target,
+        advance: cutoff.advance,
+      });
+    }
     if (
       v.milestoneId !== undefined &&
       !marks.get(target.project)!.has(v.milestoneId)
@@ -76,7 +138,7 @@ export function dependencyGraph(projects: Project[]) {
       throw Error("前置依赖格式无效");
     const seen = new Set<string>();
     for (const e of v.predecessors ?? []) {
-      const source = nodes.get(e?.id);
+      const source = sources.get(e?.id);
       if (!source)
         throw Error(
           "「" + target.path + "」引用的前置项不存在，请先解除依赖再删除",
@@ -97,6 +159,8 @@ export function dependencyGraph(projects: Project[]) {
         );
       if (e.type !== undefined && !Object.hasOwn(relationLabels, e.type))
         throw Error("依赖类型须为 FS、SS、FF 或 SF");
+      if (source.phase && e.gate !== undefined)
+        throw Error("项目阶段没有开发准出，请选择阶段开始或结束");
       if (
         e.gate !== undefined &&
         (e.gate !== "release" || (e.type ?? "FS")[0] !== "F")
@@ -112,17 +176,36 @@ export function dependencyGraph(projects: Project[]) {
       const prev = incoming.get(v.id) ?? [];
       prev.push(rule);
       incoming.set(v.id, prev);
-      connect(exit(source.id), entry(target.id));
+      connect(
+        source.phase ? entry(source.id) : exit(source.id),
+        entry(target.id),
+      );
     }
   }
-  const queue = [...nodes.keys()].map(entry).filter((id) => !degree.has(id));
+  const queue = [...sources.keys()].map(entry).filter((id) => !degree.has(id));
   const order: Node[] = [];
-  for (const id of queue) {
+  // Always propagate fixed dates and summary nodes first. After each chosen
+  // leaf, newly unblocked leaves compete by the user's original priority.
+  const ranked = priority && new Map(priority.map((id, i) => [exit(id), i]));
+  const ready = new Uint8Array(priority?.length ?? 0);
+  let cursor = 0;
+  while (true) {
+    let id: string;
+    if (cursor < queue.length) id = queue[cursor++];
+    else {
+      const next = ready.indexOf(1);
+      if (next < 0) break;
+      ready[next] = 0;
+      id = exit(priority![next]);
+    }
     if (id.startsWith("-")) order.push(nodes.get(id.slice(1))!);
     for (const to of graph.get(id) ?? []) {
       const n = degree.get(to)! - 1;
       degree.set(to, n);
-      if (n === 0) queue.push(to);
+      if (n !== 0) continue;
+      const rank = ranked?.get(to);
+      if (rank === undefined) queue.push(to);
+      else ready[rank] = 1;
     }
   }
   if (order.length !== nodes.size) {
@@ -172,8 +255,35 @@ export function dependencyGraph(projects: Project[]) {
         : [],
     );
   }
+  // An upper bound must not become a predecessor: it cannot delay a
+  // successor, and the same stage may also supply a start constraint.
+  // A single report can check thousands of descendants of the same
+  // summary. Share its calendar calculation only inside this graph.
+  const calculated = new WeakMap<Calendar, Map<string, string>>();
+  function deadlines(id: string, calendar: Calendar) {
+    if (!cutoffs.size) return [];
+    return lineage(id)
+      .flatMap((n) => {
+        const cutoff = cutoffs.get(n.id);
+        if (!cutoff) return [];
+        let dates = calculated.get(calendar);
+        if (!dates) calculated.set(calendar, (dates = new Map()));
+        const date =
+          dates.get(n.id) ??
+          phaseDeadlineDate(cutoff.source.phase.to, cutoff.advance, calendar);
+        dates.set(n.id, date);
+        if (!date)
+          throw Error(
+            "「" + n.path + "」的阶段截止超出日期范围，请减少提前工作日",
+          );
+        return [{ ...cutoff, date }];
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
   return {
+    deadlines,
     nodes,
+    sources,
     order,
     lineage,
     relatives,

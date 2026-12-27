@@ -48,13 +48,69 @@ try {
       if (mobile) await page.touchscreen.tap(x, y);
       else await page.mouse.click(x, y);
     };
-    await click(btn("排期决策"));
+    await click(btn("排期工具"));
     await page.getByLabel("试排成员").selectOption("p2");
     await click(btn("开始试排"));
     const checked = (name) => page.getByRole("checkbox", { name, exact: true });
     for (const name of ["登录与鉴权", "车控接口定义"])
       await click(checked(name));
     const dialog = page.locator("dialog[open]");
+    const undo = btn("撤销试排调整");
+    const order = () =>
+      dialog
+        .locator('.trialRow[data-selected="true"] input[type=checkbox]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+    const original = await order();
+    assert.deepEqual(original, ["登录与鉴权", "车控接口定义"]);
+    await click(btn("上移车控接口定义"));
+    assert.deepEqual(await order(), [...original].reverse());
+    await click(btn("复制方案"));
+    await click(btn("清空"));
+    assert.deepEqual(await order(), []);
+    await page.keyboard.press("Control+z");
+    assert.deepEqual(await order(), [...original].reverse());
+    await click(btn("重做试排调整"));
+    assert.deepEqual(await order(), []);
+    await click(undo);
+    await click(undo);
+    assert.equal(await dialog.locator(".trialChoices button").count(), 1);
+    await page.keyboard.press("Meta+z");
+    assert.deepEqual(await order(), original);
+    const platform = await page.evaluate(() => navigator.platform);
+    const redoKey = /Mac|iP(ad|hone|od)/i.test(platform)
+      ? "Meta+Shift+z"
+      : /^Win/i.test(platform)
+        ? "Control+y"
+        : "Control+Shift+z";
+    await page.keyboard.press(redoKey);
+    assert.deepEqual(await order(), [...original].reverse());
+    await click(undo);
+    const priority = dialog.getByLabel("优先保障的任务");
+    await priority.selectOption("at1");
+    assert.ok(await btn("重做试排调整").isDisabled());
+    const due = dialog.getByLabel("优先交期", { exact: true });
+    const defaultDue = await due.inputValue();
+    await due.fill("2027-03-15");
+    await click(btn("恢复默认日期"));
+    assert.equal(await due.inputValue(), defaultDue);
+    const afterReset = await page.evaluate(
+      () => document.activeElement.tagName,
+    );
+    await page.keyboard.press("Control+z");
+    assert.equal(
+      await due.inputValue(),
+      "2027-03-15",
+      "焦点位于 " + afterReset,
+    );
+    await page.keyboard.press("Control+z");
+    assert.equal(await due.inputValue(), defaultDue);
+    await page.keyboard.press("Control+z");
+    assert.equal(await priority.inputValue(), "");
+    assert.equal(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      true,
+    );
+
     const scroll = () => dialog.evaluate((el) => el.scrollTop);
     const start = page.getByRole("button", { name: /^核对变更/ });
     assert.equal(await start.isEnabled(), true);
@@ -64,6 +120,9 @@ try {
     await hit(start);
     const reason = page.getByLabel("发布原因");
     await reason.waitFor();
+    await page.keyboard.press("Control+z");
+    assert.equal(await reason.isVisible(), true);
+    assert.equal(await dialog.locator(".trialRow").count(), 2);
     const summary = page.locator(".trialGood[role=status]");
     const top = await dialog.locator("header").boundingBox();
     const bottom = await dialog.locator("footer").boundingBox();
@@ -99,6 +158,8 @@ try {
     const prompt = page.getByRole("alertdialog");
     await page.keyboard.press("Escape");
     await prompt.waitFor();
+    await page.keyboard.press("Control+z");
+    assert.deepEqual(await order(), original);
     assert.ok(
       await btn("继续编辑").evaluate((b) => b === document.activeElement),
     );

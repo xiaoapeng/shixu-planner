@@ -214,13 +214,15 @@ export function splitNode(p: Project, id: string, newId: string): Feature {
   siblings(tree, parentId).forEach((entry, order) => {
     record(entry).order = order;
   });
-  const { predecessors, milestoneId, splitFrom, ...workItem } = task;
+  const { predecessors, milestoneId, phaseDeadline, splitFrom, ...workItem } =
+    task;
   const lineage = workLineage(tree, node);
   const feature: Feature = {
     lineage,
     ...(splitFrom ? { splitFrom } : {}),
     ...(predecessors ? { predecessors } : {}),
     ...(milestoneId ? { milestoneId } : {}),
+    ...(phaseDeadline ? { phaseDeadline } : {}),
     id,
     name: task.name,
     kind: node.kind,

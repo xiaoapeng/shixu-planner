@@ -66,9 +66,9 @@ function ProjectBaselines() {
         </div>
         {!last ? (
           <div className="rvNote">
-            <b>还没有项目基线</b>
+            <b>尚未设置项目基线</b>
             <span>
-              选择一份立项时的计划快照，自动取得开发准出和完整交付日期。未设置前不计算延期。
+              选择立项时的计划快照，系统将读取开发准出和完整交付日期。未设置前不计算延期。
             </span>
           </div>
         ) : null}
@@ -125,7 +125,7 @@ function ProjectBaselines() {
               <>
                 <small>
                   按 V{selected.revision}{" "}
-                  的工作日历对比，已完成的节点优先看实际日期。切换对比只影响本窗口。
+                  的工作日历对比，已完成的节点优先采用实际日期。切换对比版本仅影响当前窗口。
                 </small>
                 <div className="rvHead">
                   <span>
@@ -175,7 +175,7 @@ function ProjectBaselines() {
         )}
         {!!historic.length && (
           <details className="blArchive">
-            <summary>旧版手填承诺 · {historic.length} 项</summary>
+            <summary>旧版手动填写的承诺日期 · {historic.length} 项</summary>
             <small>只读留档。时间轴、试排和复盘以项目快照为准。</small>
             {historic.map((h) => (
               <div key={h.id}>

@@ -1,15 +1,12 @@
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import { useState } from "react";
-import { ArrowRight, Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 import {
-  add,
   fmt,
   forecastDue,
-  MAX_WORKDAYS,
   md,
   schedule,
   compareDue,
-  workingDays,
   type Task,
 } from "../domain/plan";
 import { varianceLabel } from "../domain/timeline";
@@ -17,10 +14,11 @@ import { Select, usePlan } from "./common";
 import {
   defaultDelivery,
   initialRepairs,
-  deliveryWarning,
   repairBalance,
+  deliveryWarning,
   type Delivery,
 } from "./deliveryDraft";
+import { RepairCurve } from "./RepairCurve";
 import "./DualDelivery.css";
 
 type Props = {
@@ -103,7 +101,9 @@ export function GateSummary({
         ] as const
       ).map(([name, gate, date], i) => {
         const { actual = "", baseline = "" } = gate;
-        const due = actual || date;
+        const unbalanced =
+          i === 1 && d.strategy === "custom" && repairBalance(d) !== 0;
+        const due = actual || (unbalanced ? "" : date);
         const comparison = compareDue(
           baseline,
           due,
@@ -117,7 +117,8 @@ export function GateSummary({
               {name} · {actual ? "实际" : "预计"}
             </span>
             <strong>
-              {actual && <Check size={14} />} {due || "待排期"}
+              {actual && <Check size={14} />}{" "}
+              {due || (unbalanced ? "待调平" : "待排期")}
             </strong>
             {source && entry && !baseline && (
               <small>
@@ -151,7 +152,14 @@ export function DeliveryOptions({
   can,
   independent,
   setIndependent,
-}: Props & { independent: boolean; setIndependent: (v: boolean) => void }) {
+  request,
+  undoRepair,
+}: Props & {
+  request?: { index: number; profile?: number[] };
+  undoRepair?: () => void;
+  independent: boolean;
+  setIndependent: (v: boolean) => void;
+}) {
   const { s } = usePlan();
   const d = task.delivery!;
   const [custom, setCustom] = useState<{
@@ -167,7 +175,7 @@ export function DeliveryOptions({
         : {}),
       delivery: { ...d, ...change },
     });
-  const warning = deliveryWarning(task);
+  const warning = deliveryWarning(task, false);
   const development = fmt(task.days - d.repair);
   const percent = task.days ? fmt((100 * d.repair) / task.days) : 0;
   return (
@@ -306,173 +314,37 @@ export function DeliveryOptions({
                 });
               }}
             >
-              <option value="parallel">伴随测试修复</option>
+              <option value="parallel">测试期间修复</option>
               <option value="after">测试后集中修复</option>
               <option value="custom">自定义修复波形</option>
             </Select>
           </label>
         </div>
         <p>
-          从计划准出的次日起计算测试周期，测试本身不占研发人力。
+          测试周期从计划准出次日起算，测试工作不计入研发人力。
           {d.strategy === "custom"
-            ? "修复波形仅含工作日，0 表示当天不预留。"
+            ? "仅在工作日安排修复，0 表示暂停。"
             : d.strategy === "after"
               ? "测试结束后按默认日投入安排修复。"
-              : "修复预留在测试期的工作日均摊，每天最多 1 人日，排不下的部分顺延。"}
+              : "预留的修复工作量按测试期内的工作日均摊，每天最多 1 人日，剩余工作量顺延。"}
         </p>
-        {d.strategy === "custom" && (
-          <RepairCurve
-            d={d}
-            release={plan.release}
-            patch={patch}
-            split={split}
-            total={task.days}
-          />
-        )}
       </fieldset>
+      {d.strategy === "custom" && (
+        <RepairCurve
+          request={request}
+          undo={undoRepair}
+          task={task}
+          release={plan.release}
+          update={update}
+          split={split}
+          can={can}
+        />
+      )}
       {warning && (
         <p className="modeWarning" role="alert">
           {warning}
         </p>
       )}
     </section>
-  );
-}
-
-function RepairCurve({
-  d,
-  release,
-  patch,
-  total,
-  split,
-}: {
-  d: Delivery;
-  release: string;
-  patch: (v: Partial<Delivery>) => void;
-  total: number;
-  split: boolean;
-}) {
-  const { s } = usePlan();
-  const profile = d.profile ?? [];
-  const [selected, select] = useState(0);
-  const index = Math.max(0, Math.min(selected, profile.length - 1));
-  const offset = Math.floor(index / 7) * 7;
-  const days: string[] = [];
-  if (release)
-    for (const day of workingDays(add(release, 1), s.data.calendar)) {
-      days.push(day);
-      if (days.length >= offset + 7) break;
-    }
-  const dayLabel = (i: number) =>
-    days[i] ? md(days[i]) : "第" + (i + 1) + "天";
-  const balance = repairBalance(d);
-  const sum = fmt(d.repair - balance);
-  function change(i: number, v: number) {
-    const next = profile.slice();
-    next[i] = fmt(Math.min(1, Math.max(0, v)));
-    patch({ profile: next });
-  }
-  return (
-    <div className="repairCurve">
-      <div className="flex">
-        <strong>
-          修复波形 · {sum} / {d.repair} 人日
-        </strong>
-        <button
-          type="button"
-          className="icon tiny push"
-          aria-label="前七个修复工作日"
-          disabled={!offset}
-          onClick={() => select(offset - 7)}
-        >
-          <ChevronLeft />
-        </button>
-        <button
-          type="button"
-          className="icon tiny"
-          aria-label="后七个修复工作日"
-          disabled={offset + 7 >= profile.length}
-          onClick={() => select(offset + 7)}
-        >
-          <ChevronRight />
-        </button>
-      </div>
-      <div className="repairDays">
-        {profile.slice(offset, offset + 7).map((v, n) => {
-          const i = offset + n;
-          return (
-            <button
-              key={i}
-              type="button"
-              aria-label={dayLabel(i) + " 修复 " + v + " 人日"}
-              aria-pressed={i === index}
-              onClick={() => select(i)}
-            >
-              <span>{v}</span>
-              <i>
-                <b style={{ height: v * 100 + "%" }} />
-              </i>
-              {dayLabel(i)}
-            </button>
-          );
-        })}
-      </div>
-      <div className="repairControls">
-        <label>
-          {dayLabel(index)} 修复
-          <input
-            aria-label="当日修复投入"
-            value={profile[index] ?? 0}
-            type="number"
-            step=".01"
-            min="0"
-            max="1"
-            onChange={(e) => change(index, +e.target.value)}
-          />
-        </label>
-        <input
-          type="range"
-          aria-label="调整当日修复比例"
-          min="0"
-          max="1"
-          step=".01"
-          value={profile[index] ?? 0}
-          onChange={(e) => change(index, +e.target.value)}
-        />
-        <button
-          type="button"
-          className="plain blue"
-          disabled={profile.length >= MAX_WORKDAYS}
-          onClick={() => {
-            select(profile.length);
-            patch({ profile: [...profile, 0] });
-          }}
-        >
-          加一天
-        </button>
-        <button
-          type="button"
-          className="plain"
-          disabled={profile.length <= 1}
-          onClick={() => {
-            const values = profile.slice();
-            values.splice(index, 1);
-            patch({ profile: values });
-          }}
-        >
-          移除当天
-        </button>
-      </div>
-      {!!balance && (split ? sum + total - d.repair <= 3000 : sum < total) && (
-        <button
-          type="button"
-          className="plain blue"
-          onClick={() => patch({ repair: sum })}
-        >
-          将预留改为 {sum} 人日
-          {split ? "，同步调整总量" : "，保持总量不变"}
-        </button>
-      )}
-    </div>
   );
 }

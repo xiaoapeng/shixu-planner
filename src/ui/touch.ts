@@ -17,6 +17,7 @@ type View = {
 const holdMs = 480;
 const slop = 8;
 const cancelDistance = 52;
+type Point = Pick<PointerEvent, "clientX" | "clientY">;
 
 // One owner per touch sequence. A second finger irrevocably ends editing.
 // Use a stable capture target: panning can remove the bar under the finger.
@@ -28,7 +29,7 @@ export function startTouch(
 ) {
   const { pointerId, clientX: x, clientY: y } = down;
   const target = down.target as Element;
-  const axis = root.querySelector(".timeRuler,.wavePlot");
+  const axis = root.querySelector(".timeRuler,.wavePlot,[data-touch-axis]");
   if (!axis) return () => {};
   const { left, width } = axis.getBoundingClientRect();
   if (!width) return () => {};
@@ -44,7 +45,9 @@ export function startTouch(
     anchor = 0,
     offset = 0;
   let editing = false;
-  const movement = (e: PointerEvent) => {
+  let contact: number | undefined;
+  let lastMove: Point | undefined;
+  const movement = (e: Point) => {
     const dx = Math.abs(e.clientX - x),
       dy = Math.abs(e.clientY - y);
     return edit?.vertical
@@ -119,17 +122,24 @@ export function startTouch(
       const delta = Math.round((-dx * initial.columns) / width);
       if (delta !== offset) initial.pan(delta);
       offset = delta;
-    } else if (mode === "held" || mode === "edit") {
-      const { along, across } = movement(e);
-      if (across > cancelDistance) return cancel();
-      if (mode === "held" && along < slop) return;
-      mode = "edit";
-      edit?.move(e.clientX, e.clientY);
-    }
+    } else if (editing) moveEdit(e);
+  }
+  function moveEdit(e: Point) {
+    const { along, across } = movement(e);
+    if (across > cancelDistance) return cancel();
+    if (mode === "held" && along < slop) return;
+    if (lastMove?.clientX === e.clientX && lastMove.clientY === e.clientY)
+      return;
+    mode = "edit";
+    lastMove = e;
+    edit?.move(e.clientX, e.clientY);
   }
   function end(e: PointerEvent) {
     if (e.pointerId !== pointerId && e.pointerId !== second?.pointerId) return;
     if (e.type !== "pointerup") return cancel();
+    release(e);
+  }
+  function release(e: Point) {
     if (mode === "pending" && Math.hypot(e.clientX - x, e.clientY - y) >= slop)
       return cancel();
     const { along, across } = movement(e);
@@ -141,6 +151,33 @@ export function startTouch(
     finish();
     if (commit) edit?.drop(e.clientX, e.clientY);
   }
+  // Some mobile browsers keep delivering TouchEvents after pointer moves
+  // stop. Both streams belong to one gesture and finish() removes both.
+  // Touch.identifier and PointerEvent.pointerId are different namespaces.
+  function nativeTouch(e: TouchEvent) {
+    if (mode === "pinch") {
+      if (e.type === "touchmove" && e.cancelable) e.preventDefault();
+      return;
+    }
+    if (!edit) return;
+    if (e.touches.length > 1) return cancel();
+    if (e.type === "touchstart") {
+      contact = e.touches[0].identifier;
+      return;
+    }
+    const point = e.changedTouches[0];
+    if (!point || (contact !== undefined && point.identifier !== contact))
+      return;
+    if (e.type === "touchcancel") return cancel();
+    if (e.type === "touchend") return release(point);
+    if (!editing) {
+      if (Math.hypot(point.clientX - x, point.clientY - y) >= slop)
+        clearTimeout(timer);
+      return;
+    }
+    if (e.cancelable) e.preventDefault();
+    moveEdit(point);
+  }
   window.addEventListener("pointerdown", join, options);
   window.addEventListener("pointermove", move, options);
   window.addEventListener("pointerup", end, options);
@@ -148,19 +185,32 @@ export function startTouch(
   root.addEventListener(
     "lostpointercapture",
     (e) => {
-      if (e.target === root) end(e);
+      if (
+        e.target !== root ||
+        (e.pointerId !== pointerId && e.pointerId !== second?.pointerId)
+      )
+        return;
+      // Chrome releases pointer capture just before delivering touchend.
+      // Allow that same input turn to finish, never commit on capture loss.
+      if (editing && contact !== undefined) {
+        window.setTimeout(() => {
+          if (!controller.signal.aborted) cancel();
+        }, 0);
+      } else cancel();
     },
     options,
   );
-  window.addEventListener("blur", cancel, options);
+  // Replacing or hiding a focused placement button also emits blur.
+  // Only losing the window itself should cancel the gesture.
+  window.addEventListener("blur", cancel, { signal: controller.signal });
   document.addEventListener("visibilitychange", cancel, options);
   root.addEventListener("contextmenu", (e) => e.preventDefault(), options);
-  root.addEventListener(
-    "touchmove",
-    (e) => {
-      if (e.cancelable && (editing || mode === "pinch")) e.preventDefault();
-    },
-    { ...options, passive: false },
-  );
+  root.addEventListener("touchstart", nativeTouch, options);
+  root.addEventListener("touchmove", nativeTouch, {
+    ...options,
+    passive: false,
+  });
+  root.addEventListener("touchend", nativeTouch, options);
+  root.addEventListener("touchcancel", nativeTouch, options);
   return cancel;
 }

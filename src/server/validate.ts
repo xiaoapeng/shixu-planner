@@ -2,7 +2,7 @@ import { protectionError } from "../domain/protection.ts";
 import { overheadItem } from "../domain/overhead.ts";
 import { z } from "zod";
 import { indexTree } from "../domain/tree.ts";
-import { assertDependencies } from "../domain/dependencies.ts";
+import { dependencyGraph } from "../domain/relations.ts";
 import {
   validDate,
   diff,
@@ -33,6 +33,10 @@ const kind = z.string().trim().min(1).max(20).optional();
 const order = z.number().int().safe().nonnegative().optional();
 const owner = z.union([id, z.literal("")]);
 const mark = z.object({ id, name, date, color }).strict();
+const phaseDeadline = z
+  .object({ id, advance: z.number().int().min(0).max(365) })
+  .strict()
+  .optional();
 const skills = z
   .array(
     z
@@ -141,6 +145,7 @@ const task = z
     profile: z.array(rate.nullable()).min(1).max(MAX_WORKDAYS).optional(),
     locked: z.boolean().optional(),
     predecessors: z.array(predecessor).optional(),
+    phaseDeadline,
     milestoneId: id.optional(),
     skills,
     kind,
@@ -194,6 +199,7 @@ const schema = z
                   lineage,
                   splitFrom: id.optional(),
                   predecessors: z.array(predecessor).optional(),
+                  phaseDeadline,
                   milestoneId: id.optional(),
                   parentId: z.union([id, z.literal("")]).optional(),
                   kind,
@@ -231,6 +237,10 @@ export function checkStoredPlan(data: Data) {
   );
 }
 export function validate(body: unknown) {
+  return validatePlan(body).data;
+}
+
+export function validatePlan(body: unknown) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     const path = parsed.error.issues[0]?.path ?? [];
@@ -241,6 +251,10 @@ export function validate(body: unknown) {
     check(
       !path.includes("predecessors"),
       "前置项需指定编号、FS / SS / FF / SF 类型和 0–365 个工作日的整数间隔",
+    );
+    check(
+      !path.includes("phaseDeadline"),
+      "阶段截止需指定阶段编号，提前工作日须为 0–365 的整数",
     );
     check(
       !path.includes("overheads"),
@@ -258,7 +272,7 @@ export function validate(body: unknown) {
   }
   check(
     parsed.success,
-    "数据有误，请检查名称、日期、投入与人天（普通投入至少 0.01 人天，零人天须选择事件、等待或待估算，最多两位小数，工期上限 3600 工作日）",
+    "数据有误，请检查名称、日期、投入与工作量。普通工作量至少为 0.01 人日，最多保留两位小数。零投入请选择事件、等待或待估算。工期上限为 3600 个工作日。",
   );
   const data = parsed.data;
   check(
@@ -393,11 +407,14 @@ export function validate(body: unknown) {
     }
   }
   try {
-    assertDependencies(data.projects);
+    const graph = dependencyGraph(data.projects);
+    for (const node of graph.nodes.values()) {
+      if (node.value.phaseDeadline) graph.deadlines(node.id, data.calendar);
+    }
+    return { data, graph };
   } catch (e) {
     check(false, e instanceof Error ? e.message : "依赖关系无效");
   }
-  return data;
 }
 export function authorize(old: Data, next: Data, me: Member) {
   if (me.manager) return;
@@ -414,6 +431,25 @@ export function authorize(old: Data, next: Data, me: Member) {
   );
 }
 
+export function hasPhaseDeadlines(data: Data) {
+  return data.projects.some((p) =>
+    containers(p).some(
+      (f) =>
+        f.phaseDeadline !== undefined ||
+        f.tasks.some((t) => t.phaseDeadline !== undefined),
+    ),
+  );
+}
+export function hasPhaseDependencies(data: Data) {
+  const ids = new Set(
+    data.projects.flatMap((p) => p.phases.map((phase) => phase.id)),
+  );
+  return data.projects.some((p) =>
+    [...p.features, ...containers(p).flatMap((f) => f.tasks)].some((n) =>
+      n.predecessors?.some((e) => ids.has(e.id)),
+    ),
+  );
+}
 export function hasDependencyTree(data: Data) {
   return data.projects.some((p) => {
     if (
@@ -456,13 +492,17 @@ export function hasPlanningData(data: Data) {
       (p) =>
         p.freezeUntil !== undefined ||
         p.features.some(
-          (f) => f.predecessors !== undefined || f.milestoneId !== undefined,
+          (f) =>
+            f.predecessors !== undefined ||
+            f.phaseDeadline !== undefined ||
+            f.milestoneId !== undefined,
         ) ||
         containers(p).some((f) =>
           f.tasks.some(
             (t) =>
               t.locked !== undefined ||
               t.predecessors !== undefined ||
+              t.phaseDeadline !== undefined ||
               t.milestoneId !== undefined ||
               t.skills !== undefined,
           ),

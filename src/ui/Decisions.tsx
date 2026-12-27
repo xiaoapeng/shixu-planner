@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
+  CalendarRange,
   GitCompareArrows,
   History,
   Waypoints,
@@ -14,27 +15,37 @@ import {
   type Data,
   type Model,
 } from "../domain/plan";
+import { actionableConflict } from "../domain/conflictGroups";
 import { varianceLabel } from "../domain/timeline";
 import { dependencyRisks } from "../domain/dependencies";
 import { api, Dialog, Select, usePlan } from "./common";
 import type { Revision } from "./api";
 import "./Planning.css";
+import { pendingTasks, scheduledUnassignedTasks } from "../domain/autoSchedule";
+import { AutoPlan } from "./AutoPlan";
 
 export function Decisions() {
   const { p, s, m, open } = usePlan();
   const count = new Map<string, number>();
   for (const c of m.conflicts)
-    count.set(c.person.id, (count.get(c.person.id) ?? 0) + 1);
+    if (actionableConflict(c))
+      count.set(c.person.id, (count.get(c.person.id) ?? 0) + 1);
   const assigned = new Set(
     [...m.items.values()]
-      .filter((i) => i.end && !i.overhead && !i.task.mode)
+      .filter((i) => i.end && !i.overhead && !i.task.mode && i.task.owner)
       .map((i) => i.task.owner),
   );
   const people = s.data.people
     .filter((x) => assigned.has(x.id))
     .sort((a, b) => (count.get(b.id) ?? 0) - (count.get(a.id) ?? 0));
-  const tasks = containers(p)
-    .flatMap((f) => f.tasks.map((t) => ({ t, sub: f.id })))
+  const entries = containers(p).flatMap((f) =>
+    f.tasks.map((t) => ({ t, sub: f.id })),
+  );
+  const pending = useMemo(() => pendingTasks(p).length, [p]);
+  const dated = useMemo(() => scheduledUnassignedTasks(p).length, [p]);
+  const canPlan = pending + dated > 0;
+  const [preview, showPreview] = useState(false);
+  const tasks = entries
     .filter((x) => !x.t.actual && !x.t.mode)
     .sort((a, b) => Number(!!a.t.owner) - Number(!!b.t.owner));
   const [who, setWho] = useState(""),
@@ -45,8 +56,16 @@ export function Decisions() {
     () => [...dependencyRisks(p, s.data.calendar, s.data.projects).values()],
     [p, s.data],
   );
+  const phaseLate = risks.filter(
+    (r) =>
+      !r.task.actual &&
+      r.due &&
+      r.deadlines.length &&
+      r.due > r.deadlines[0].date,
+  ).length;
+  if (preview) return <AutoPlan back={() => showPreview(false)} />;
   return (
-    <Dialog wide title="排期决策" close={() => open()}>
+    <Dialog wide title="排期工具" close={() => open()}>
       <div className="body decisions">
         <div className="decisionIntro">
           <strong>{p.name}</strong>
@@ -55,12 +74,33 @@ export function Decisions() {
             {p.freezeUntil && " · 已冻结至 " + p.freezeUntil}
           </small>
         </div>
+        {s.resources && (
+          <section className="autoPlanEntry">
+            <CalendarRange aria-hidden="true" />
+            <div>
+              <h3>自动排期</h3>
+              <small>
+                {canPlan
+                  ? `未排期 ${pending} 项 · 已排期未指派 ${dated} 项。可安排新日期，也可保留原排期，仅指派负责人。`
+                  : "暂无符合条件的执行项。可通过「单项排期」调整现有安排。"}
+              </small>
+            </div>
+            <button
+              className={canPlan ? "primary" : "btn"}
+              disabled={!canPlan}
+              onClick={() => showPreview(true)}
+            >
+              设置自动排期 <ArrowRight />
+            </button>
+          </section>
+        )}
         <div className="decisionGrid">
           <section>
             <GitCompareArrows />
-            <h3>多方案试排</h3>
+            <h3>解决人力冲突</h3>
             <small>
-              全组 {count.size} 人超载，比较同一成员跨项目改期的代价。
+              全组 {count.size}{" "}
+              人超载。选择成员，比较不同安排对各项目交期的影响。
             </small>
             {person && (
               <Select
@@ -76,38 +116,43 @@ export function Decisions() {
               </Select>
             )}
             <button
-              className="primary"
+              className="btn"
               disabled={!person}
               onClick={() => open("coordinate", person.id)}
             >
-              {person ? "开始试排" : "还没有已排期任务"}
+              {person ? "开始试排" : "暂无已排期成员"}
               <ArrowRight />
             </button>
           </section>
           <section>
             <Waypoints />
-            <h3>交付风险</h3>
+            <h3>检查交期风险</h3>
             <small>
               本项目有 {risks.filter((x) => x.status === "关键").length}{" "}
               项关键任务，{risks.filter((x) => x.status === "临近风险").length}{" "}
-              项接近交付边界。
+              项接近交期。
               {risks.some((r) => r.violations.length > 0) && (
                 <b className="red">
                   {risks.filter((r) => r.violations.length > 0).length}{" "}
-                  项前置冲突或待定。
+                  项任务存在依赖冲突或日期未定。
                 </b>
               )}
-              模拟顺延，检查下游和里程碑。
+              {phaseLate > 0 && (
+                <b className="red">{phaseLate} 项未完成任务超出阶段截止。</b>
+              )}
+              查看延期对后续任务和里程碑的影响。
             </small>
             <button className="btn" onClick={() => open("risk")}>
-              查看交付风险
+              查看风险
               <ArrowRight />
             </button>
           </section>
           <section>
             <UserRoundSearch />
-            <h3>人选与倒排</h3>
-            <small>按技能和可用量找人，反推最晚开工日。</small>
+            <h3>单项排期</h3>
+            <small>
+              调整单个执行项的排期，或根据技能、可用时间和目标交期选择负责人。
+            </small>
             {item && (
               <Select
                 aria-label="待安排任务"
@@ -127,18 +172,18 @@ export function Decisions() {
               disabled={!item}
               onClick={() => open("task", item.t.id, item.sub, "staffing")}
             >
-              {item ? "比较人选" : "没有待安排任务"}
+              {item ? "打开排期" : "暂无待安排任务"}
               <ArrowRight />
             </button>
           </section>
           <section>
             <History />
-            <h3>版本对比</h3>
+            <h3>对比历史计划</h3>
             <small>
-              回看历史手填承诺和评审结论，核对任意两版的范围、人力和交期变化。
+              对比两个版本的工作范围、人力和交期，也可保存本次评审结论。
             </small>
             <button className="btn" onClick={() => open("versions")}>
-              版本对比与快照
+              查看历史版本
               <ArrowRight />
             </button>
           </section>
@@ -185,15 +230,15 @@ function Diff({
       t.start || "未排期",
       t.actual ? "实际 " + t.actual : forecastDue(t, i.end) || "待定",
       ...(ref ? ["项目基线 V" + ref] : []),
-      ...(t.baseline ? ["历史手填交期 " + t.baseline] : []),
+      ...(t.baseline ? ["历史手动填写的交期 " + t.baseline] : []),
       ...(t.delivery
         ? [
             "开发准出 " +
               (t.delivery.actual
                 ? "实际 " + t.delivery.actual
-                : i.release || "待排"),
+                : i.release || "未排期"),
             ...(t.delivery.releaseBaseline
-              ? ["历史手填准出 " + t.delivery.releaseBaseline]
+              ? ["历史手动填写的准出 " + t.delivery.releaseBaseline]
               : []),
             "测试 " +
               t.delivery.testDays +
@@ -230,7 +275,7 @@ function Diff({
             (l.release !== r.release ||
               diff(l.task.delivery, r.task.delivery)) &&
               "双阶段交付",
-            l.task.baseline !== r.task.baseline && "历史手填交期",
+            l.task.baseline !== r.task.baseline && "历史手动填写的交期",
             (l.project.review?.baseline ?? l.project.review?.original) !==
               (r.project.review?.baseline ?? r.project.review?.original) &&
               "项目基线",
@@ -239,6 +284,7 @@ function Diff({
             l.task.description !== r.task.description && "描述",
             diff(l.task.skills, r.task.skills) && "技能",
             diff(l.task.predecessors, r.task.predecessors) && "前置",
+            diff(l.task.phaseDeadline, r.task.phaseDeadline) && "阶段截止",
             l.task.milestoneId !== r.task.milestoneId && "里程碑",
             l.task.locked !== r.task.locked && "锁定",
             l.task.rate !== r.task.rate && "日投入",
@@ -292,7 +338,7 @@ function Diff({
           <div>原　{describe(a, id)}</div>
           <div>新　{describe(b, id)}</div>
           <small>
-            {Object.hasOwn(first, id) && "历史首次手填交期 " + first[id]}
+            {Object.hasOwn(first, id) && "首次手动填写的交期 " + first[id]}
             {variance && " · " + variance + "（按右侧版本日历）"}
           </small>
         </article>
@@ -427,7 +473,7 @@ export function Versions() {
   return (
     <Dialog
       wide
-      title="版本对比与快照"
+      title="历史版本与快照"
       close={() => {
         if (!busy) open();
       }}
@@ -467,7 +513,7 @@ export function Versions() {
         ) : (
           !error && (
             <small>
-              {list && !versions.length ? "还没有版本记录" : "读取版本中…"}
+              {list && !versions.length ? "暂无版本记录" : "正在读取版本…"}
             </small>
           )
         )}

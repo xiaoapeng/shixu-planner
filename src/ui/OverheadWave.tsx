@@ -33,7 +33,7 @@ type Props = {
       | { scope: "phase"; phaseId: string }
       | ({ scope: "custom" } & Span),
   ) => void;
-  onRate: (id: string, value: string) => void;
+  onToggle: (id: string) => void;
 };
 
 function ordered(a: string, b: string) {
@@ -65,11 +65,10 @@ export function OverheadWave({
   selection,
   select,
   onRange,
-  onRate,
+  onToggle,
 }: Props) {
   const gesture = useRef<Gesture | null>(null);
   const [hover, point] = useState("");
-  const remembered = useRef(new Map<string, number>());
   const perPhase = input.mode === "phases";
   const visible =
     validDate(span.from) &&
@@ -92,21 +91,19 @@ export function OverheadWave({
   const cursorLoad =
     preview.slots.find((slot) => slot.day === cursor)?.load ?? 0;
   const focused = selection?.range
-    ? "手选日期"
+    ? "自定义日期"
     : perPhase
       ? "分阶段"
       : input.scope === "project"
         ? "全周期"
         : input.scope === "phase"
           ? byId?.name
-          : "手选日期";
+          : "自定义日期";
   const value = (id: string) => Math.round(100 * phaseRate(input, id));
   function choose(id: string) {
     if (disabled) return;
     if (!perPhase) return onRange({ scope: "phase", phaseId: id });
-    const rate = value(id);
-    if (rate) remembered.current.set(id, rate);
-    onRate(id, rate ? "0" : String(remembered.current.get(id) ?? 10));
+    onToggle(id);
   }
   function dateAt(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect();
@@ -333,18 +330,18 @@ export function OverheadWave({
           "蓝色为本项投入，虚线标出阶段边界。"
         ) : pending ? (
           <>
-            <span>已选 {selection.anchor}，再点另一端</span>
+            <span>已选 {selection.anchor}，请选择另一端的日期</span>
             <button type="button" onClick={() => select()}>
               取消选取
             </button>
           </>
         ) : perPhase ? (
-          "点阶段开关投入，拖动下方滑杆调整比例。未选阶段按 0% 计算。"
+          "点击阶段可启用或取消投入，拖动下方滑杆可调整投入率。未选阶段按 0% 计算。"
         ) : (
           <span>
-            点阶段跟随改期，横拖或点两次自选日期。
+            选择阶段后，投入日期随阶段调整。横向拖动或依次点击两个日期可自定义时段。
             {(selection?.range || input.scope === "custom") &&
-              "手选日期固定不变。"}
+              "自定义日期不随阶段调整。"}
           </span>
         )}
       </div>

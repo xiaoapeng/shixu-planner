@@ -27,6 +27,37 @@ const nested = {
   tasks: [task],
 };
 
+test("阶段截止独立合并，汇总和执行项均可保存、解决冲突和解除", () => {
+  for (const base of [task, nested]) {
+    const phaseDeadline = { id: "phase", advance: 2 };
+    const local = { ...base, phaseDeadline };
+    assert.deepEqual(draftChanges(base, local), ["phaseDeadline"]);
+    assert.deepEqual(draftChanges(local, structuredClone(local)), []);
+    const latest = { ...base, milestoneId: "release" };
+    const merged = mergeDraft(base, local, latest);
+    assert.deepEqual(merged.conflicts, []);
+    assert.deepEqual(merged.draft, { ...latest, phaseDeadline });
+    const remote = { ...latest, phaseDeadline: { id: "other", advance: 0 } };
+    const conflict = mergeDraft(base, local, remote);
+    assert.deepEqual(conflict.conflicts, ["phaseDeadline"]);
+    assert.deepEqual(
+      restoreField(conflict.draft, remote, "phaseDeadline"),
+      remote,
+    );
+    const p = structuredClone({ id: "p", features: [parent, nested] });
+    const options = {
+      original: base === task ? "n" : "f",
+      parent: base === task ? "n" : "f",
+      tree: true,
+    };
+    const saved = base === task ? p.features[1].tasks[0] : p.features[1];
+    applyNodeDraft(p, local, options);
+    assert.deepEqual(saved.phaseDeadline, phaseDeadline);
+    applyNodeDraft(p, base, options);
+    assert.equal(saved.phaseDeadline, undefined);
+  }
+});
+
 test("根任务与嵌套汇总只允许在原父节点、项目和节点形态均未变时写回", () => {
   const p = {
     id: "p",

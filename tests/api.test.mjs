@@ -45,6 +45,30 @@ test("新成员默认只读，未加入前不返回数据，非管理员不可�
   );
   assert.equal((await call("read", {}, null)).status, 401);
 });
+test("普通保存与撤销重做校验当前账号，兼容未发送账号的旧客户端", async (t) => {
+  const { call } = await fixture(t);
+  const { revision, data } = await call("join", {}, reader);
+  const next = structuredClone(data);
+  next.projects[0].name = "新名称";
+  const save = (viewer, user = owner, version = revision) =>
+    call(
+      "save",
+      { data: next, revision: version, viewer, action: "重做上次修改" },
+      user,
+    );
+  for (const viewer of [reader.id, null, { id: owner.id }])
+    assert.equal((await save(viewer)).status, 409);
+  assert.equal((await save(reader.id, reader)).status, 403);
+  assert.equal((await save(owner.id, owner, revision - 1)).status, 409);
+  const current = await call("read");
+  assert.equal(current.revision, revision);
+  assert.deepEqual(current.data, data);
+  assert.equal((await save(owner.id)).status, 200);
+  assert.equal(
+    (await call("save", { data, revision: revision + 1 })).status,
+    200,
+  );
+});
 test("版本冲突拒绝覆盖，变更可被其他客户端轮询发现", async (t) => {
   const { call, plan } = await fixture(t);
   const args = { revision: plan.revision, ops };
@@ -394,4 +418,236 @@ test("通知后检查同版本也要确认组成员身份，切换账号不能�
   );
   assert.equal(response.me.id, reader.id);
   assert.equal(response.me.manager, false);
+});
+
+test("项目阶段前置保存、旧端保护、非法节点、越权与版本检查", async (t) => {
+  const { call } = await fixture(t);
+  const { revision, data } = await call("join", {}, reader);
+  const next = structuredClone(data);
+  const project = next.projects[0],
+    task = project.features[0].tasks[0];
+  const opts = {
+    revision,
+    data: next,
+    planning: true,
+    dependencyTree: true,
+    phaseDependencies: true,
+  };
+  task.predecessors = [{ id: project.phases[0].id, type: "SS", lag: 0 }];
+  assert.equal((await call("save", opts, reader)).status, 403);
+  assert.equal(
+    (await call("save", { ...opts, phaseDependencies: false })).status,
+    400,
+  );
+  const saved = await call("save", opts);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.phaseDependencies, true);
+  const priorTab = { dependencyTree: true, workSummary: true };
+  assert.equal((await call("read", priorTab)).status, 409);
+  assert.equal(
+    (await call("read", { ...priorTab, phaseDependencies: true })).status,
+    200,
+  );
+  assert.equal((await call("save", opts)).status, 409);
+  opts.revision = saved.revision;
+  assert.equal(
+    (await call("save", { ...opts, data, phaseDependencies: false })).status,
+    409,
+  );
+  task.predecessors[0].type = "FS";
+  task.predecessors[0].gate = "release";
+  assert.match(
+    (await call("save", { ...opts, dualDelivery: true })).error,
+    /阶段.*准出/,
+  );
+  delete task.predecessors[0].gate;
+  project.phases.shift();
+  assert.match((await call("save", opts)).error, /解除依赖/);
+  assert.equal((await call("read")).revision, saved.revision);
+  assert.equal((await call("save", { ...opts, data })).status, 200);
+});
+test("阶段截止校验类型、阶段编号、跨项目权限与版本，允许同阶段 SS", async (t) => {
+  const { call } = await fixture(t);
+  const { session } = await call("unlock", { password: crypto.randomUUID() });
+  const joined = await call("join", {}, reader);
+  const { revision, data } = await call(
+    "grant",
+    {
+      revision: joined.revision,
+      id: reader.id,
+      projects: ["alpha"],
+    },
+    owner,
+    session,
+  );
+  const [alpha, beta] = data.projects;
+  const task = alpha.features[0].tasks[0];
+  const id = beta.phases[0].id;
+  const opts = {
+    data,
+    revision,
+    planning: true,
+    dependencyTree: true,
+    phaseDependencies: true,
+    phaseDeadlines: true,
+  };
+  for (const invalid of [
+    null,
+    "betas0",
+    {},
+    { id },
+    { id, advance: "1" },
+    { id, advance: 1.5 },
+    { id, advance: -1 },
+    { id, advance: 366 },
+    { id, advance: 1, lag: 2 },
+    { id: "", advance: 0 },
+  ]) {
+    task.phaseDeadline = invalid;
+    const rejected = await call("save", opts);
+    assert.equal(rejected.status, 400);
+    assert.match(rejected.error, /阶段截止/);
+  }
+  for (const source of ["missing", task.id, beta.id, beta.marks[0].id]) {
+    task.phaseDeadline = { id: source, advance: 0 };
+    assert.equal((await call("save", opts)).status, 400);
+  }
+  const early = structuredClone(data);
+  const source = early.projects[1];
+  source.from = source.to = "2000-01-03";
+  source.phases = [{ ...source.phases[0], date: source.from }];
+  early.projects[0].features[0].tasks[0].phaseDeadline = { id, advance: 2 };
+  const outOfRange = await call("save", { ...opts, data: early });
+  assert.equal(outOfRange.status, 400);
+  assert.match(outOfRange.error, /阶段截止.*日期范围/);
+  task.phaseDeadline = { id, advance: 0 };
+  task.predecessors = [{ id, type: "SS", lag: 0 }];
+  beta.features[0].phaseDeadline = { id, advance: 365 };
+  assert.equal((await call("save", opts, reader)).status, 403);
+  delete beta.features[0].phaseDeadline;
+  alpha.features[0].phaseDeadline = { id, advance: 365 };
+  assert.equal(
+    (await call("save", { ...opts, phaseDeadlines: false })).status,
+    400,
+  );
+  const conflict = await call("save", opts, reader);
+  assert.equal(conflict.status, 400);
+  assert.match(conflict.error, /账号体系设计.*最早开工.*最晚交付/);
+  alpha.features[0].phaseDeadline = { id, advance: 1 };
+  const saved = await call("save", opts, reader);
+  assert.equal(saved.status, 200, saved.error);
+  assert.equal(saved.phaseDeadlines, true);
+  assert.deepEqual(saved.data, data);
+  assert.equal((await call("save", opts)).status, 409);
+  delete task.predecessors;
+  beta.phases.shift();
+  assert.equal(
+    (await call("save", { ...opts, revision: saved.revision })).status,
+    400,
+  );
+  assert.deepEqual((await call("read")).data, saved.data);
+});
+
+test("阶段截止保护旧端与预演，根节点、汇总和叶子支持批量操作与历史恢复", async (t) => {
+  const { call, plan } = await fixture(t);
+  const caps = {
+    planning: true,
+    dependencyTree: true,
+    featureTree: true,
+    phaseDependencies: true,
+    phaseDeadlines: true,
+  };
+  const id = "alphas0";
+  const alpha = ["projects", "alpha"];
+  const feature = [...alpha, "features", "a"];
+  const paths = [
+    [...feature, "phaseDeadline"],
+    [...feature, "tasks", "at0", "phaseDeadline"],
+    [...alpha, "rootTasks", "root", "phaseDeadline"],
+  ];
+  const add = [
+    {
+      op: "append",
+      path: [...alpha, "rootTasks"],
+      value: {
+        id: "root",
+        name: "根执行项",
+        owner: "p1",
+        days: 1,
+        rate: 1,
+        start: "",
+      },
+    },
+    ...paths.map((path, advance) => ({
+      op: "set",
+      path,
+      value: { id, advance },
+    })),
+  ];
+  const args = { ...caps, revision: plan.revision, ops: add };
+  const original = structuredClone(add);
+  for (const op of ["preview", "batch"]) {
+    for (const type of ["FS", "FF"]) {
+      const blocked = await call(op, {
+        ...args,
+        ops: [
+          ...add,
+          {
+            op: "set",
+            path: [...alpha, "rootTasks", "root", "predecessors"],
+            value: [{ id, type, lag: 0 }],
+          },
+        ],
+      });
+      assert.equal(blocked.status, 400, blocked.error);
+      assert.deepEqual(add, original, "预演和批量操作不能改写调用方的输入");
+      assert.match(
+        blocked.error,
+        type === "FS" ? /根执行项.*最早开工/ : /根执行项.*最早完成/,
+      );
+    }
+  }
+  assert.equal((await call("preview", args)).status, 200);
+  assert.equal((await call("read")).revision, plan.revision);
+  const saved = await call("batch", args);
+  assert.equal(saved.status, 200, saved.error);
+  const { revision } = saved;
+  const latest = await call("read");
+  assert.deepEqual(latest.data.projects[0].rootTasks[0].phaseDeadline, {
+    id,
+    advance: 2,
+  });
+  const legacy = { ...caps, phaseDeadlines: undefined, workSummary: true };
+  assert.equal((await call("read", legacy)).status, 409);
+  assert.equal(
+    (await call("poll", { ...legacy, revision: plan.revision })).status,
+    409,
+  );
+  for (const op of ["save", "preview", "publish"]) {
+    const result = await call(op, { ...legacy, revision, data: plan.data });
+    assert.equal(result.status, 409);
+    assert.match(result.error, /阶段截止/);
+  }
+  const remove = paths.map((path) => ({ op: "remove", path }));
+  assert.equal(
+    (await call("batch", { ...legacy, revision, ops: remove })).status,
+    409,
+  );
+  const cleared = await call("batch", { ...caps, revision, ops: remove });
+  assert.equal(cleared.status, 200, cleared.error);
+  const snapshot = await call("version", { revision });
+  assert.deepEqual(snapshot.data, latest.data);
+  assert.deepEqual(
+    (await call("version", { revision, project: "alpha" })).data.projects[0],
+    latest.data.projects[0],
+  );
+  const restored = await call("save", {
+    ...caps,
+    revision: cleared.revision,
+    data: snapshot.data,
+    restorePlan: true,
+  });
+  assert.equal(restored.status, 200, restored.error);
+  assert.deepEqual(restored.data, latest.data);
+  assert.deepEqual((await call("version", { revision })).data, snapshot.data);
 });

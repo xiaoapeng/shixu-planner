@@ -185,7 +185,7 @@ export function Description({
               await navigator.clipboard.writeText(issueMarkdown(draft));
               feedback("已复制标题和描述");
             } catch {
-              feedback("浏览器未允许复制，请在源码中手动复制");
+              feedback("复制失败，请手动选中并复制所需内容");
             }
           }}
         >
@@ -205,7 +205,7 @@ export function Description({
       </div>
       {over > 0 && (
         <span role="alert" className="error">
-          超出 {over} 字符，请精简后保存。
+          已超出 {over} 个字符，请精简后保存。
         </span>
       )}
       {failed && (

@@ -1,0 +1,389 @@
+.gapReport {
+  --over: #d04b46;
+  --short: #dc8a20;
+  container-type: inline-size;
+  padding: clamp(14px, 2vw, 24px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-block: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.gapReport small {
+  display: block;
+  color: #586880;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+.gapHead,
+.gapAudit,
+.gapFilters,
+.gapRowAmount,
+.gapMetrics span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.gapHead span {
+  margin-right: auto;
+  color: #586880;
+}
+.gapHead button,
+.gapReport > button {
+  min-height: 40px;
+}
+.gapManual textarea {
+  display: block;
+  min-height: 140px;
+  padding: 8px;
+}
+.gapMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: #f5f8fd;
+  border-radius: 12px;
+  gap: 8px;
+  padding: 8px;
+}
+.gapMetrics strong {
+  display: block;
+  font-size: 1.3rem;
+  margin-block: 4px;
+}
+.gapMetrics > div:first-child strong {
+  color: #194a99;
+}
+.gapMetrics span {
+  gap: 6px;
+  color: #485c78;
+}
+.gapMetrics i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.gapMetrics button:nth-child(3) i,
+.gapTrack i:first-child {
+  background: var(--over);
+}
+.gapMetrics button:nth-child(2) i,
+.gapTrack i:last-child {
+  background: var(--short);
+}
+.gapPeak {
+  color: #943127;
+  line-height: 1.6;
+}
+.gapAudit {
+  font-size: 0.87rem;
+  color: #465877;
+}
+.gapAudit b {
+  color: var(--ink);
+}
+.gapMethod {
+  font-size: 0.85rem;
+  color: #536483;
+}
+.gapMethod summary {
+  cursor: pointer;
+  color: #235aca;
+  width: fit-content;
+}
+.gapMethod p {
+  margin-top: 6px;
+  line-height: 1.75;
+}
+.gapFilters {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.gapFilters strong {
+  margin-right: auto;
+}
+.gapHead .select,
+.gapFilters .select {
+  min-width: 0;
+  max-width: min(100%, 250px);
+}
+.gapHead select,
+.gapFilters select {
+  text-overflow: ellipsis;
+}
+.gapClear {
+  color: #4c6870;
+}
+.gapStageRow {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.gapStageButton {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 118px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: 9px;
+  white-space: normal;
+  text-align: left;
+}
+.gapStageButton:hover,
+.gapStageButton[aria-expanded="true"] {
+  background: #f5f8fc;
+}
+.gapRowAmount {
+  justify-content: flex-end;
+  gap: 6px;
+}
+.gapTrack {
+  display: flex;
+  height: 10px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #e9edf4;
+}
+.gapDetails {
+  border-left: 3px solid #bad3f7;
+  padding: 10px 16px;
+  line-height: 1.6;
+  font-size: 0.88rem;
+}
+.gapReport > .btn {
+  justify-self: center;
+}
+@container (max-width: 680px) {
+  .gapHead h2 {
+    margin-right: auto;
+  }
+  .gapHead span {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .gapMetrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+  }
+  .gapMetrics > div:first-child {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    border-bottom: 1px solid var(--edge);
+    padding-bottom: 8px;
+  }
+  .gapMetrics strong {
+    font-size: 1.08rem;
+  }
+  .gapMetrics span {
+    font-size: 0.83rem;
+  }
+  .gapFilters {
+    gap: 8px;
+  }
+  .gapFilters strong {
+    flex-basis: 100%;
+  }
+  .gapHead .select,
+  .gapFilters .select {
+    flex: 1 1 165px;
+    max-width: 100%;
+  }
+  .gapHead select,
+  .gapFilters select,
+  .gapManual textarea {
+    font-size: 16px;
+    min-height: 42px;
+  }
+  .gapStageButton {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 8px 0;
+  }
+  .gapRowAmount {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+  .gapBreakdown {
+    grid-column: 1/-1;
+  }
+  .gapDetails {
+    padding: 10px;
+  }
+}
+@container (max-width: 400px) {
+  .gapStageButton {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gapRowAmount {
+    grid-area: auto;
+    justify-self: stretch;
+    justify-content: space-between;
+  }
+  .gapHead button {
+    padding-inline: 8px;
+  }
+}
+.gapHead h2 {
+  scroll-margin-top: 100px;
+}
+.gapDistribution > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.gapDistribution > div button {
+  min-width: 0;
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  min-height: 42px;
+  padding: 8px 12px;
+  font-size: 0.88rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+.gapDistribution button:hover {
+  background: #f2f6ff;
+}
+.gapDistribution b {
+  flex: none;
+  color: #2256b6;
+}
+.gapAudit {
+  gap: 6px;
+}
+.gapAudit button {
+  border-radius: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  min-height: 38px;
+  white-space: normal;
+}
+.gapAudit button:hover,
+.gapAudit button[aria-pressed="true"] {
+  border-color: #749df5;
+  background: #edf4ff;
+  color: #164cbb;
+}
+.gapFilters {
+  scroll-margin-top: 100px;
+}
+.gapMetrics > * {
+  padding: 10px 12px;
+  min-width: 0;
+}
+.gapMetrics > button {
+  background: white;
+  border: 1px solid #dce5f0;
+  display: block;
+  border-radius: 9px;
+  text-align: left;
+  white-space: normal;
+}
+.gapMetrics > button:hover,
+.gapMetrics > button[aria-pressed="true"] {
+  border-color: #6a97ed;
+  box-shadow: 0 0 0 1px #a5c1f9;
+}
+.gapMetrics button small {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: #245bb5;
+}
+.gapMetrics button:nth-child(2) strong {
+  color: #945008;
+}
+.gapMetrics button:nth-child(3) strong {
+  color: #a63330;
+}
+.gapRoles,
+.gapFocusTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  font-size: 14px;
+}
+.gapRoles button {
+  min-height: 36px;
+  font-size: 13px;
+  border: 1px solid var(--edge);
+  background: #fff;
+  padding: 5px 9px;
+  color: #364965;
+  border-radius: 8px;
+  white-space: normal;
+  text-align: left;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.gapRoles b {
+  color: #1c4889;
+}
+.gapRoles button:hover,
+.gapRoles button[aria-pressed="true"] {
+  color: #154eaf;
+  background: #eaf2ff;
+  border-color: #89afee;
+}
+.gapFocusTitle span {
+  color: #83500c;
+  font-size: 13px;
+}
+.gapFocusTitle button {
+  margin-left: auto;
+  min-height: 36px;
+}
+.gapRoleInfo {
+  padding: 9px 12px;
+  background: #f4f8ff;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.gapRoleInfo summary {
+  font-size: 13px;
+  color: #2255ad;
+  min-height: 30px;
+  cursor: pointer;
+  padding-top: 5px;
+}
+.gapFocus,
+.gapDetails {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+@container (max-width:540px) {
+  .gapMetrics {
+    padding: 8px;
+    gap: 8px;
+  }
+  .gapMetrics > * {
+    padding: 7px;
+  }
+  .gapMetrics button span {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .gapMetrics i {
+    width: 7px;
+    height: 7px;
+  }
+  .gapRoles > strong {
+    flex-basis: 100%;
+  }
+  .gapRoles {
+    gap: 5px;
+  }
+  .gapRoles button {
+    min-height: 40px;
+  }
+}

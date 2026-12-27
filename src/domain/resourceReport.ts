@@ -1,8 +1,6 @@
 import {
   add,
-  capacity,
   fmt,
-  key,
   projectEffort,
   work,
   type Calendar,
@@ -51,70 +49,6 @@ function addBucket(
   const bucket = map.get(id) ?? { label, days: 0 };
   bucket.days = fmt(bucket.days + amount);
   map.set(id, bucket);
-}
-
-// Keep proposed dates separate from actual bookings. A free Tuesday can never
-// cover a missing Monday. People with no role cannot cover an unknown role.
-function roleBalances(
-  items: Item[],
-  m: Model,
-  calendar: Calendar,
-  from: string,
-  to: string,
-) {
-  const rows = new Map<
-    string,
-    { role: string; dated: number; undated: number; dates: Map<string, number> }
-  >();
-  for (const item of items) {
-    if (item.task.owner) continue;
-    const role = itemRole(item, m);
-    const row = rows.get(normalized(role)) ?? {
-      role,
-      dated: 0,
-      undated: 0,
-      dates: new Map<string, number>(),
-    };
-    rows.set(normalized(role), row);
-    if (!item.end) row.undated = fmt(row.undated + item.task.days);
-    else {
-      row.dated = fmt(row.dated + item.task.days);
-      for (const { day, load } of item.slots)
-        row.dates.set(day, fmt((row.dates.get(day) ?? 0) + load));
-    }
-  }
-  return Array.from(rows.values(), ({ role, dated, undated, dates }) => {
-    const people = [...m.people.values()].filter(
-      (p) => role && normalized(p.role ?? "") === normalized(role),
-    );
-    let free = 0,
-      gap = 0;
-    const shortages: [string, number][] = [];
-    if (role) {
-      for (let day = from; day <= to; day = add(day, 1)) {
-        if (!work(day, calendar)) continue;
-        const available = people.reduce((sum, p) => {
-          const used = m.cells.get(key(p.id, day))?.used ?? 0;
-          return sum + Math.max(0, fmt(capacity(p, day) - used));
-        }, 0);
-        free = fmt(free + available);
-        const missing = fmt((dates.get(day) ?? 0) - available);
-        if (missing > 0) {
-          gap = fmt(gap + missing);
-          shortages.push([day, missing]);
-        }
-      }
-    }
-    return {
-      role,
-      dated,
-      undated,
-      people,
-      shortages,
-      free: role ? free : null,
-      gap: role ? gap : null,
-    };
-  }).sort((a, b) => (b.gap ?? -1) - (a.gap ?? -1));
 }
 
 export function resourceReport(
@@ -210,7 +144,6 @@ export function resourceReport(
     from,
     to,
     effort: projectEffort(items),
-    roles: roleBalances(items, m, calendar, from, to),
     months: [...calendarMonths.values()],
   };
 }

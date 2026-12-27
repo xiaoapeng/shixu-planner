@@ -153,8 +153,8 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
           </div>
         )}
         <small>
-          按「人员、日期、阶段」确认当日合计。填 0
-          表示确认未投入。保留修改记录，不改变排期。
+          按人员、日期和阶段登记当日总投入。输入 0
+          表示确认当日无投入。系统保留修改记录，不调整排期。
         </small>
         {s.mobile !== "read" && (
           <fieldset
@@ -220,7 +220,7 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
             )}
             {stale ? (
               <small role="alert">
-                已有新版本，当前记录为{" "}
+                投入记录已更新，当前为{" "}
                 {previous ? previous.days + " 人日" : "未登记"}
                 。请核对后再更新。
               </small>
@@ -232,14 +232,14 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
               entry && (
                 <small>
                   {previous
-                    ? "将把原记录 " +
+                    ? "原记录将从 " +
                       previous.days +
-                      " 人日改为 " +
+                      " 人日更新为 " +
                       quantity +
                       " 人日。"
                     : "本次登记 " + quantity + " 人日。"}
                   {quantity + other > 1
-                    ? "本项当天投入超过 1 人日，请核对。"
+                    ? "本项当日投入超过 1 人日，请核对。"
                     : ""}
                   {task.actual && day > task.actual
                     ? "日期晚于交付日，请核对。"

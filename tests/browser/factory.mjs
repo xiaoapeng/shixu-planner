@@ -91,6 +91,7 @@ try {
   );
   await btn(mobile, "账号与数据 · admin").tap();
   await btn(mobile.locator("dialog"), "管理员系统").tap();
+  await btn(mobile, "安全设置").tap();
   await btn(mobile, "恢复出厂设置").tap();
   await mobile.getByText(/将删除全部 1 个工作组/).waitFor();
   assert.ok(

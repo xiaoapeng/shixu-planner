@@ -53,7 +53,7 @@ try {
     await enter(row);
     const search = dlg.getByLabel("搜索前置项");
     const project = dlg.getByLabel("筛选依赖项目");
-    const from = dlg.getByLabel("起算日");
+    const from = dlg.getByLabel("最早开始日期");
     const target = dlg.getByLabel("目标交期");
     const continuous = dlg.getByLabel(/连续投入/);
     const skill = dlg.getByLabel("技能名称");
@@ -63,7 +63,7 @@ try {
     await project.selectOption("beta");
     await enter(btn("折叠设备管理"));
     await search.fill("设备");
-    await tab("人选与倒排");
+    await tab("自动排期");
     await from.fill("2027-01-08");
     await target.fill("2027-01-28");
     await continuous.check();
@@ -78,7 +78,7 @@ try {
       await search.fill("");
       assert.ok(await btn("展开设备管理").isVisible(), "筛选树折叠状态丢失");
     }
-    await tab("人选与倒排");
+    await tab("自动排期");
     const values = {
       dependencyValues,
       staffing: [
@@ -105,7 +105,7 @@ try {
     await enter(row);
     await tab("依赖");
     assert.ok(await btn("按树多选").isVisible());
-    await tab("人选与倒排");
+    await tab("自动排期");
     assert.equal(await skill.inputValue(), "");
     assert.equal(await continuous.isChecked(), false);
     await page.close();

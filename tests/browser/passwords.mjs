@@ -115,11 +115,13 @@ try {
   await form(mobile, own, false, name);
   await member.waitFor();
   await btn(desktop, "管理员系统").click();
+  await btn(desktop, "安全设置").click();
   await btn(desktop, "恢复出厂设置").click();
   await desktop.getByText(/将删除全部 1 个工作组/).waitFor();
   await close(desktop).click();
   await desktop.locator("dialog").waitFor({ state: "hidden" });
   await btn(desktop, "管理员系统").click();
+  await btn(desktop, "安全设置").click();
   await btn(desktop, "重置成员密码").click();
   const reset = desktop.getByRole("dialog", {
     name: "重置成员密码",
@@ -158,6 +160,7 @@ try {
   await form(desktop, adminNext);
   await home.waitFor();
   await btn(desktop, "管理员系统").click();
+  await btn(desktop, "安全设置").click();
   await btn(desktop, "管理员恢复码").click();
   const recovery = desktop.getByRole("dialog", { name: "管理员恢复码" });
   await recovery.getByLabel("当前 admin 密码").fill(adminNext);

@@ -1,5 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { gapReport } from "../src/domain/gapReport.ts";
+import {
+  gapRoles,
+  roleAvailability,
+  gapCards,
+} from "../src/domain/gapCards.ts";
 import { analyze } from "../src/domain/plan.ts";
 import { resourceReport, monthlySeries } from "../src/domain/resourceReport.ts";
 
@@ -41,12 +47,16 @@ function report(
     calendar,
   };
   const m = analyze(data);
-  return resourceReport(
+  const resource = resourceReport(
     [...m.items.values()].filter((i) => i.project === p),
     p,
     m,
     calendar,
   );
+  const lines = gapReport({ data }, m).projects[0].phases.flatMap(
+    (phase) => phase.lines,
+  );
+  return { ...resource, roles: gapRoles(lines, m), m, calendar };
 }
 
 test("人员、时间四种状态独立，特殊项不产生人日且不混入未落实", () => {
@@ -95,15 +105,23 @@ test("岗位缺口逐日核对，别的项目占用、部分请假、补班和�
     },
   );
   const front = r.roles.find((row) => row.role === "前端");
-  assert.equal(front.dated, 1.25);
-  assert.equal(front.undated, 0.5);
-  assert.equal(front.free, 1.35);
-  assert.equal(front.gap, 0.9);
-  assert.deepEqual(front.shortages, [
-    [from, 0.75],
-    ["2027-01-02", 0.15],
-  ]);
-  assert.equal(r.roles.find((row) => !row.role).gap, null);
+  assert.equal(front.total.unassigned, 1.25);
+  assert.equal(front.total.undated, 0.5);
+  assert.equal(
+    roleAvailability(front.people, r.m, r.calendar, r.from, r.to),
+    1.35,
+  );
+  assert.equal(front.total.shortage, 0.9);
+  assert.deepEqual(
+    gapCards(front.lines).flatMap((c) =>
+      c.dates.map((d) => [d.day, d.total.shortage]),
+    ),
+    [
+      [from, 0.75],
+      ["2027-01-02", 0.15],
+    ],
+  );
+  assert.equal(r.roles.find((row) => !row.role).total.unknownRole, 0.4);
   assert.deepEqual(
     r.months.map((m) => [m.key, m.workdays, m.days]),
     [
@@ -177,7 +195,7 @@ test("角色按人选推荐的口径忽略大小写及两端空格，同岗余�
   );
   assert.equal(r.roles.length, 1);
   assert.equal(r.roles[0].people.length, 1);
-  assert.equal(r.roles[0].gap, 0.25);
-  assert.equal(r.roles[0].dated, 1.25);
+  assert.equal(r.roles[0].total.shortage, 0.25);
+  assert.equal(r.roles[0].total.unassigned, 1.25);
   assert.equal(monthlySeries(r.months, "role").length, 1);
 });

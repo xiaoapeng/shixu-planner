@@ -1,5 +1,5 @@
 import type { WorkEvent } from "../domain/execution";
-import type { Data, State } from "../domain/plan";
+import type { Data, Member, State } from "../domain/plan";
 
 type Group = { group: string };
 type Version = Group & { revision: number };
@@ -13,7 +13,20 @@ export type Revision = {
   at: number;
   reason: string;
 };
+export type AdminDirectoryData = {
+  accounts: { id: string; name: string; pending: boolean }[];
+  groups: {
+    id: string;
+    name: string;
+    revision: number;
+    projects: { id: string; name: string }[];
+    members: Member[];
+  }[];
+};
 type Responses = {
+  adminDirectory: AdminDirectoryData;
+  addMember: State;
+  renameGroup: State;
   workHistory: { events: WorkEvent[] };
   bind: State;
   progress: State;
@@ -55,6 +68,9 @@ type WorkRequest<K extends import("../domain/execution").WorkAction["op"]> =
       "op"
     >;
 type Requests = {
+  adminDirectory: undefined;
+  addMember: Version & Pick<Member, "id" | "manager" | "projects">;
+  renameGroup: Version & { name: string };
   workHistory: Version & {
     viewer: string;
     project: string;
@@ -119,6 +135,9 @@ export async function api<K extends keyof Requests>(
         ? { dualDelivery: true }
         : {}),
       workSummary: true,
+      ...(["read", "poll", "join", "save", "publish"].includes(op)
+        ? { phaseDependencies: true, phaseDeadlines: true }
+        : {}),
       dependencyTree: true,
       resources: true,
       ...(op === "save" || op === "publish"

@@ -13,6 +13,7 @@ import {
   key,
   schedule,
   MAX_WORKDAYS,
+  phaseLimitError,
   workdayDelta,
   type Calendar,
   type Data,
@@ -27,6 +28,7 @@ import {
   reviewCascade,
   type DependencyRisk,
 } from "./dependencies.ts";
+import { dependencyGraph } from "./relations.ts";
 
 export function protectedReason(i: Item, today: string) {
   if (i.overhead) return "公共投入固定";
@@ -83,7 +85,10 @@ function checkEdges(before: Data, next: Data, ids: string[]) {
       (changed.has(id) && (r.violation === null || r.earliest === null))
     ) {
       const sources = (worse ? [worse.rule] : r.rules)
-        .map((e) => e.source.name + " " + e.type)
+        .map(
+          (e) =>
+            (e.source.phase ? e.source.path : e.source.name) + " " + e.type,
+        )
         .join("、");
       const reason = r.task.actual
         ? "已完成"
@@ -106,7 +111,7 @@ function checkEdges(before: Data, next: Data, ids: string[]) {
           "」" +
           (worse?.days
             ? "要求再顺延 " + worse.days + " 个工作日"
-            : "尚未排齐") +
+            : "排期不完整") +
           "。请保留上游交期，或在「交付风险」预演联动顺延。",
       );
     }
@@ -175,6 +180,20 @@ export function assertPublishedChange(before: Data, next: Data, today: string) {
   applyProfiles(expected, changes);
   if (!same(expected, next)) throw Error("发布只允许调整逐日投入");
   if (!changes.size) throw Error("没有可发布的调整");
+  const graph = dependencyGraph(next.projects);
+  for (const [id, task] of changes) {
+    const deadline = graph.deadlines(id, next.calendar)[0];
+    const end = b.items.get(id)!.end;
+    if (deadline && (!end || end > deadline.date))
+      throw Error(
+        "「" +
+          task.name +
+          "」" +
+          (end
+            ? phaseLimitError(deadline, end)
+            : "无法核对阶段截止日期，请重新试排。"),
+      );
+  }
   checkEdges(before, next, [...changes.keys()]);
   for (const c of b.conflicts) {
     const prior = a.cells.get(key(c.person.id, c.day));
@@ -298,8 +317,17 @@ export function trial(
     }
   }
   const { order, limits } = allocationOrder(ids, constraints, data.calendar);
-  const fit = coordinate(owner, order, m, data.calendar, { today, limits });
-  if (!fit) return fail("可用量不足或超出排期范围，请增加人力或减少重排项");
+  let late = "";
+  const fit = coordinate(owner, order, m, data.calendar, {
+    today,
+    limits,
+    deadline: (id) => constraints.get(id)?.deadlines[0],
+    onLate: (id, message) => {
+      late = "「" + m.items.get(id)!.task.name + "」" + message;
+    },
+  });
+  if (!fit)
+    return fail(late || "可用量不足或超出排期范围，请增加人力或减少重排项");
   const next = structuredClone(data);
   applyProfiles(next, fit.changes);
   const cascade = new Map<string, DependencyRisk>();
@@ -333,6 +361,9 @@ export function trial(
       const shifted = schedule({ ...task, profile }, data.calendar);
       if (!shifted.end || shifted.end !== row.projected)
         return fail(task.name + " · 顺延后超出可排期范围");
+      const deadline = row.deadlines[0];
+      if (deadline && shifted.end > deadline.date)
+        return fail(task.name + " · " + phaseLimitError(deadline, shifted.end));
       task.profile = profile;
       cascade.set(id, row);
     }

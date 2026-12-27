@@ -1,6 +1,17 @@
+import { phaseRangeProblem } from "../domain/phaseBand";
+import { MarkerRows } from "./MarkerRows";
+import {
+  markerError,
+  readyMarkers,
+  suggestDate,
+  type MarkerBatch,
+  type MarkerKind,
+} from "./markerDraft";
+import { historyKeys } from "./shortcuts";
+import { useDraftUndo } from "./useDraftUndo";
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Plus, Trash2, X, Undo2, Redo2 } from "lucide-react";
 import { issueDraft } from "../integrations/issues";
 import { Description } from "./Description";
 import { DraftReview, useDraft } from "./DraftReview";
@@ -9,6 +20,7 @@ import { applyNodeDraft, draftTarget, nodeKind, taskToSave } from "./draft";
 import { canMoveTo, indexTree, type TreeNode } from "../domain/tree";
 import { pathOf } from "../domain/treeActions";
 import { varianceLabel } from "../domain/timeline";
+import { PhaseSummary } from "./PhaseFields";
 import { DependencyFields, useRelatedEditor } from "./Dependencies";
 import { Staffing, SkillFields } from "./Staffing";
 import { phaseRate } from "../domain/overhead";
@@ -17,11 +29,17 @@ import { canSeeExecution, duplicateNames } from "./Binding";
 import { executionLabel } from "../domain/execution";
 import { Allocation } from "./Allocation";
 import { DeliveryChoice, DeliveryOptions } from "./DualDelivery";
-import { defaultDelivery, deliveryWarning } from "./deliveryDraft";
+import {
+  defaultDelivery,
+  deliveryWarning,
+  initialRepairs,
+  repairBalance,
+} from "./deliveryDraft";
 import { usePlan, Colors, Dialog, Select, ErrorLine } from "./common";
 import {
   add,
   compareDue,
+  containers,
   forecastDue,
   duration,
   MAX_WORKDAYS,
@@ -229,6 +247,7 @@ export function Editor() {
     parent,
     general,
     resources: s.resources,
+    phaseDeadlines: s.phaseDeadlines,
     dualDelivery: s.dualDelivery,
     allowed,
   });
@@ -253,6 +272,7 @@ export function Editor() {
     isFeature &&
     (origin.general !== general ||
       origin.resources !== s.resources ||
+      origin.phaseDeadlines !== s.phaseDeadlines ||
       origin.dualDelivery !== s.dualDelivery);
   const can = allowed && !unavailable && !modeChanged;
   const options = type === "phase" ? p.phases : p.marks;
@@ -273,7 +293,26 @@ export function Editor() {
     color: p.features.length % 7,
     tasks: [],
   }));
-  const { draft: task, update: T } = taskDraft;
+  const { draft: task } = taskDraft;
+  const [repairFocus, focusRepair] = useState<{
+    index: number;
+    profile?: number[];
+  }>();
+  const canRepair = can && !deleting && !busy && !task.actual && !task.locked;
+  function openRepair(day: string) {
+    const d = task.delivery;
+    if (!canRepair || !d) return;
+    const index =
+      scheduleInfo.timeline.findIndex((slot) => slot.day === day) -
+      scheduleInfo.timeline.findIndex(
+        (slot) => slot.day > scheduleInfo.release,
+      );
+    if (index < 0) return;
+    const profile = d.profile ?? initialRepairs(task, s.data.calendar);
+    if (d.strategy !== "custom")
+      T({ ...task, delivery: { ...d, strategy: "custom", profile } });
+    focusRepair({ index, profile });
+  }
   const [separateEstimate, estimateSeparately] = useState(false);
   // Only the saved assignee can confer access. A local draft may name anyone.
   const execution =
@@ -313,9 +352,9 @@ export function Editor() {
       waitUnit: mode === "wait" ? snapshot.wait?.waitUnit || "work" : undefined,
     });
   }
-  const { draft: l2, update: L } = featureDraft;
+  const { draft: l2 } = featureDraft;
   const active = type === "task" ? taskDraft : featureDraft;
-  const [person, P] = useState<Person>(
+  const [person, setPerson] = useState<Person>(
     () =>
       m.people.get(id || "") || {
         id: uid(),
@@ -326,7 +365,7 @@ export function Editor() {
         windows: [],
       },
   );
-  const [mark, M] = useState<Mark>(
+  const [mark, setMark] = useState<Mark>(
     () =>
       options.find((v) => v.id === id) || {
         id: uid(),
@@ -335,7 +374,7 @@ export function Editor() {
         color: options.length % 7,
       },
   );
-  const [proj, Q] = useState<Project>(() =>
+  const [proj, setProj] = useState<Project>(() =>
     id
       ? p
       : {
@@ -349,6 +388,21 @@ export function Editor() {
         },
   );
   const [preset, setPreset] = useState(true);
+  const creatingMarker =
+    !id && (type === "phase" || type === "mark") ? type : undefined;
+  const [batch, setBatch] = useState<MarkerBatch>(() => {
+    const rows: MarkerBatch = { phase: [], mark: [] };
+    if (creatingMarker)
+      rows[creatingMarker].push({
+        ...mark,
+        date: at || suggestDate(creatingMarker, p, [], s.data.calendar),
+      });
+    return rows;
+  });
+  const phases = readyMarkers(batch.phase),
+    marks = readyMarkers(batch.mark);
+  const additions = phases.length + marks.length;
+  const markerProject = type === "project" ? proj : p;
   const title = (
     {
       task: general ? "执行项" : "L3 特性",
@@ -371,8 +425,85 @@ export function Editor() {
             : mark;
   const scheduleInfo = schedule(task, s.data.calendar);
   const [tab, showTab] = useState(at === "staffing" ? 3 : 0);
+  function goToPanel(index: 2 | 3) {
+    const dialog = formRef.current?.closest("dialog");
+    showTab(index);
+    if (!dialog) return;
+    dialog.scrollTop = 0;
+    dialog
+      .querySelectorAll<HTMLButtonElement>(".taskTabs button")
+      [index]?.focus({ preventScroll: true });
+  }
   const descriptionTab = tab === 1;
-  // Project forms own only these fields, never the nested plan.
+  const formRef = useRef<HTMLFormElement>(null);
+  // Keep one chronological history for a form, including changes made in
+  // child panels. Markdown has its own undo manager and is never replayed.
+  const history = useDraftUndo(
+    {
+      task,
+      l2,
+      person,
+      mark,
+      proj,
+      batch,
+      selection,
+      type,
+      preset,
+      previousModes,
+      tab,
+    },
+    (entry) => {
+      error("");
+      setBatch(entry.batch);
+      if (isFeature) {
+        const description = active.draft.description;
+        taskDraft.update({ ...entry.task, description });
+        featureDraft.update({ ...entry.l2, description });
+        setType(entry.type);
+        setParent(entry.selection);
+        remember(entry.previousModes);
+        showTab(entry.tab);
+      } else if (type === "person") setPerson(entry.person);
+      else if (type === "project") {
+        setProj(entry.proj);
+        setPreset(entry.preset);
+      } else setMark(entry.mark);
+    },
+    {
+      root: formRef,
+      scope: JSON.stringify([s.id, s.me.id, s.revision, active.conflicts]),
+      enabled:
+        can &&
+        !deleting &&
+        !expanded &&
+        !descriptionTab &&
+        !busy &&
+        (!updated || isFeature) &&
+        !active.conflicts.length,
+    },
+  );
+  function track<V>(write: (v: V) => void) {
+    return (value: V) => {
+      history.record();
+      write(value);
+    };
+  }
+  const T = track(taskDraft.update),
+    L = track(featureDraft.update),
+    P = track(setPerson),
+    Q = track(setProj),
+    M = track(setMark);
+  const undoRepair =
+    history.canUndo &&
+    history.previous?.task.delivery?.strategy === "custom" &&
+    history.previous.task.delivery.profile !== task.delivery?.profile
+      ? history.undo
+      : undefined;
+  const undoAllocation =
+    history.canUndo && history.previous?.task.profile !== task.profile
+      ? history.undo
+      : undefined;
+  // Existing nested data is preserved. Only new markers join this draft.
   const input =
     type === "project"
       ? [
@@ -387,9 +518,12 @@ export function Editor() {
         ? { ...person, skills: person.skills ?? [] }
         : obj;
   const [initial] = useState(input);
-  const dirty = isFeature
-    ? active.dirty || ((general || type === "task") && parent !== origin.parent)
-    : JSON.stringify(input) !== JSON.stringify(initial);
+  const dirty =
+    additions > 0 ||
+    (isFeature
+      ? active.dirty ||
+        ((general || type === "task") && parent !== origin.parent)
+      : JSON.stringify(input) !== JSON.stringify(initial));
   const parents = useMemo(
     () =>
       isFeature
@@ -415,6 +549,25 @@ export function Editor() {
     isFeature &&
     !deleting &&
     (active.draft.description?.length ?? 0) > DESCRIPTION_LIMIT;
+  const phaseUsers = useMemo(
+    () =>
+      type === "phase" && id
+        ? s.data.projects.flatMap((q) =>
+            [...q.features, ...containers(q).flatMap((f) => f.tasks)].flatMap(
+              (n) => {
+                const uses = [
+                  n.predecessors?.some((e) => e.id === id) && "阶段条件",
+                  n.phaseDeadline?.id === id && "阶段截止",
+                ].filter(Boolean);
+                return uses.length
+                  ? [q.name + " / " + n.name + "（" + uses.join("、") + "）"]
+                  : [];
+              },
+            ),
+          )
+        : [],
+    [s.data.projects, type, id],
+  );
   const linkedOverheads =
     deleting && id && (type === "person" || type === "phase")
       ? (type === "person" ? s.data.projects : [p]).flatMap((project) =>
@@ -428,6 +581,7 @@ export function Editor() {
         )
       : [];
   const blocked =
+    (deleting && phaseUsers.length > 0) ||
     linkedOverheads.length > 0 ||
     tooLong ||
     !can ||
@@ -462,11 +616,18 @@ export function Editor() {
   const label = !can ? "查看" : id ? "编辑" : "新建";
   function switchLevel(next: "task" | "feature") {
     if (type === next) return;
-    const { name, description, kind, predecessors, milestoneId } = active.draft;
+    const {
+      name,
+      description,
+      kind,
+      predecessors,
+      milestoneId,
+      phaseDeadline,
+    } = active.draft;
     const shared = {
       name,
       description,
-      ...(general ? { kind, predecessors, milestoneId } : {}),
+      ...(general ? { kind, predecessors, milestoneId, phaseDeadline } : {}),
     };
     if (next === "task") T({ ...task, ...shared });
     else
@@ -487,27 +648,78 @@ export function Editor() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (blocked || expanded) return;
+    if (!deleting && (type === "project" || creatingMarker)) {
+      if (creatingMarker && !additions) return;
+      for (const k of ["phase", "mark"] as const) {
+        const invalid = batch[k].find((v) =>
+          markerError(k, markerProject, batch[k], v),
+        );
+        if (invalid) {
+          const field = formRef.current?.querySelector<HTMLInputElement>(
+            '[data-new-marker="' + invalid.id + '"] input[type=date]',
+          );
+          field?.focus({ preventScroll: true });
+          field?.closest(".newMarker")?.scrollIntoView({ block: "center" });
+          return;
+        }
+      }
+    }
     if (isFeature && !deleting && !nodeKind(active.draft).trim())
       return error("请输入 1–20 个字符的节点类型");
+    // Inactive panels unmount their inputs. Recheck both offsets before saving.
+    if (isFeature && !deleting) {
+      const invalid = (v: number) =>
+        !Number.isSafeInteger(v) || v < 0 || v > 365;
+      const issue = phaseRangeProblem(
+        active.base,
+        active.draft,
+        s.data,
+        parent,
+      );
+      const end = active.draft.phaseDeadline;
+      if (
+        issue ||
+        (end && invalid(end.advance)) ||
+        active.draft.predecessors?.some((e) => invalid(e.lag))
+      ) {
+        if (type === "task") goToPanel(2);
+        else
+          formRef.current
+            ?.querySelector("details.summaryDependencies")
+            ?.setAttribute("open", "");
+        return error(issue || "请在「依赖」中填写 0–365 之间的整数工作日。");
+      }
+    }
     if (
       type === "project" &&
       !deleting &&
       proj.phases.some((v) => v.date < proj.from || v.date > proj.to)
     )
-      return error("已有阶段超出新周期，请先调整阶段起点");
+      return error("已有阶段超出新的项目周期，请先调整阶段开始日期");
     if (type === "task" && !deleting && deliveryWarning(task)) {
       showTab(0);
+      if (
+        task.delivery?.strategy === "custom" &&
+        repairBalance(task.delivery) !== 0 &&
+        !deliveryWarning(task, false)
+      ) {
+        const form = e.currentTarget;
+        requestAnimationFrame(() =>
+          form.querySelector(".repairFix")?.scrollIntoView({ block: "center" }),
+        );
+        return error("");
+      }
       return error(deliveryWarning(task));
     }
     if (type === "project" && proj.to < proj.from)
-      return error("结束时间不能早于开始时间");
+      return error("结束日期不能早于开始日期");
     if (
       type === "person" &&
       deleting &&
       ([...m.items.values()].some((i) => i.task.owner === id) ||
         s.data.projects.some((q) => q.features.some((f) => f.owner === id)))
     )
-      return error("该成员仍有负责的特性，请先重新指派");
+      return error("该成员仍负责部分特性，请先重新指派");
     if (
       type === "person" &&
       person.windows.some(
@@ -521,19 +733,22 @@ export function Editor() {
       return error("时段有重叠或起止日期有误");
     if (
       type === "phase" &&
+      !creatingMarker &&
       !deleting &&
       (p.phases.some((v) => v.date === mark.date && v.id !== id) ||
         mark.date < p.from ||
         mark.date > p.to)
     )
-      return error("阶段起点应在项目时间内，且不能与其他阶段相同");
+      return error(
+        "阶段开始日期须在项目周期内，且不得与其他阶段的开始日期相同",
+      );
     if (
       type === "task" &&
       !deleting &&
       task.actual &&
       (!scheduleInfo.end || task.actual > today())
     )
-      return error("请先排期，实际完成日期不能晚于北京时间今天");
+      return error("请先设置排期，实际完成日期不得晚于今天（北京时间）");
     if (
       !s.resources &&
       type === "task" &&
@@ -541,7 +756,7 @@ export function Editor() {
       !task.owner &&
       !deleting
     )
-      return error("请先指定负责人，或清空日期存为待排期");
+      return error("请先指定负责人，或清空日期后保存为待排期");
     if (
       type === "task" &&
       !deleting &&
@@ -549,8 +764,8 @@ export function Editor() {
     )
       return error(
         task.mode
-          ? "无法在 2099 年底前排完，请核对开始日期和时长"
-          : "无法在 3600 个工作日或 2099 年底前排完，请调整投入",
+          ? "排期超出 2099 年底，请核对开始日期和时长"
+          : "排期超过 3600 个工作日或超出 2099 年底，请调整投入",
       );
     const coordinate =
       (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
@@ -558,7 +773,19 @@ export function Editor() {
     wait(true);
     error("");
     const ok = await change(
-      (deleting ? "删除" : label) + title + " · " + obj.name,
+      creatingMarker
+        ? "新增" + additions + "个" + title + " · " + p.name
+        : (deleting ? "删除" : label) +
+            title +
+            " · " +
+            obj.name +
+            (!deleting && additions
+              ? " · 新增" +
+                phases.length +
+                "个阶段、" +
+                marks.length +
+                "个里程碑"
+              : ""),
       (d) => {
         const q = d.projects.find((v) => v.id === p.id)!;
         function put<V extends { id: string }>(a: V[], v: V) {
@@ -569,26 +796,24 @@ export function Editor() {
           else a[i] = v;
         }
         if (type === "project") {
-          put(
-            d.projects,
-            !id && preset
-              ? {
-                  ...proj,
-                  phases: [
-                    { id: uid(), date: proj.from, name: "项目执行", color: 0 },
-                  ],
-                }
-              : id
-                ? {
-                    ...q,
-                    name: proj.name,
-                    from: proj.from,
-                    to: proj.to,
-                    freezeUntil: proj.freezeUntil,
-                    dualDefault: proj.dualDefault,
-                  }
-                : proj,
-          );
+          const current = id ? q : proj;
+          const addedPhases =
+            !id && preset && !phases.length
+              ? [{ id: uid(), date: proj.from, name: "项目执行", color: 0 }]
+              : phases;
+          put(d.projects, {
+            ...current,
+            name: proj.name,
+            from: proj.from,
+            to: proj.to,
+            freezeUntil: proj.freezeUntil,
+            dualDefault: proj.dualDefault,
+            phases: [...current.phases, ...addedPhases],
+            marks: [...current.marks, ...marks],
+          });
+        } else if (creatingMarker) {
+          q.phases.push(...phases);
+          q.marks.push(...marks);
         } else if (type === "person") put(d.people, person);
         else if (isFeature) {
           const draft =
@@ -615,13 +840,38 @@ export function Editor() {
     if (ok && type === "task" && coordinate) open("coordinate", task.owner);
     if (ok && type === "project") project(deleting ? "" : proj.id);
   }
+  function rowsFor(k: MarkerKind) {
+    return (
+      <MarkerRows
+        key={k}
+        kind={k}
+        project={markerProject}
+        standalone={!!creatingMarker}
+        can={can}
+        disabled={busy || updated || deleting}
+        rows={batch[k]}
+        change={(rows, discrete) => {
+          if (!can || busy || updated || deleting) return;
+          error("");
+          history.record(discrete);
+          setBatch({ ...batch, [k]: rows });
+        }}
+      />
+    );
+  }
   const related = useRelatedEditor(obj.name, dirty);
+  const phaseSummary = type === "task" &&
+    tab === 0 &&
+    s.phaseDependencies &&
+    !deleting && (
+      <PhaseSummary task={task} parent={parent} edit={() => goToPanel(2)} />
+    );
   const tabs = type === "task" && !deleting && (
     <div className="segments taskTabs" role="group" aria-label="执行项详情">
       {[
         "投入排期",
         "特性描述" + (task.description ? " •" : ""),
-        ...(s.planning ? ["依赖", "人选与倒排"] : []),
+        ...(s.planning ? ["依赖", "自动排期"] : []),
       ].map((v, i) => (
         <button
           key={i}
@@ -637,6 +887,7 @@ export function Editor() {
             }
             if (tab === i) return;
             if (stacked) currentTarget.closest("dialog")!.scrollTop = 0;
+            focusRepair(undefined);
             showTab(i);
           }}
         >
@@ -654,6 +905,7 @@ export function Editor() {
         tabs={stacked && tabs}
       >
         <form
+          ref={formRef}
           onSubmit={submit}
           data-draft={dirty || undefined}
           data-deleting-node={(isFeature && deleting) || undefined}
@@ -676,9 +928,10 @@ export function Editor() {
               <ErrorLine text="计划已更新，请取消删除，核对最新内容后重新确认。" />
             ) : updated && can ? (
               <p className="hint" role="status">
-                已合并最新计划中没有冲突的修改。
+                已合并最新计划中无冲突的修改。
                 {dirty && "草稿尚未保存。"}
-                {type === "task" && "请按最新日历与人力核对排期和交期。"}
+                {type === "task" &&
+                  "请根据最新工作日历和可用人力核对排期与交期。"}
               </p>
             ) : null}
             {!can && dirty && isFeature && (
@@ -726,29 +979,34 @@ export function Editor() {
                   </button>
                 </div>
               )}
+            {stacked && phaseSummary}
             <fieldset disabled={!can || deleting}>
-              <label>
-                {type === "person"
-                  ? "姓名"
-                  : general && isFeature
-                    ? "名称"
-                    : title + "名称"}
-                <input
-                  required
-                  autoFocus={!stacked}
-                  maxLength={80}
-                  placeholder={"输入" + title + "名称"}
-                  value={obj.name}
-                  onChange={(e) => nameChange(e.target.value)}
-                />
-              </label>
+              {creatingMarker ? (
+                rowsFor(creatingMarker)
+              ) : (
+                <label>
+                  {type === "person"
+                    ? "姓名"
+                    : general && isFeature
+                      ? "名称"
+                      : title + "名称"}
+                  <input
+                    required
+                    autoFocus={!stacked}
+                    maxLength={80}
+                    placeholder={"输入" + title + "名称"}
+                    value={obj.name}
+                    onChange={(e) => nameChange(e.target.value)}
+                  />
+                </label>
+              )}
               {isFeature && (general || type === "task") && (
                 <div className="nodeSettings">
                   <label>
                     {general ? "上级节点" : "所属 L2"}
                     <Select
                       value={parent}
-                      onChange={(e) => setParent(e.target.value)}
+                      onChange={(e) => track(setParent)(e.target.value)}
                     >
                       {general && <option value="">项目根</option>}
                       {parentMissing && (
@@ -837,7 +1095,7 @@ export function Editor() {
                             )
                           }
                         >
-                          <option value="">工作量 · 按人天投入</option>
+                          <option value="">工作量 · 按人日投入</option>
                           <option value="event">事件 · 当日完成</option>
                           <option value="wait">等待 · 按时长</option>
                           <option value="unknown">待估算 · 暂无工作量</option>
@@ -902,8 +1160,8 @@ export function Editor() {
                       <div className="two">
                         <label>
                           {task.delivery
-                            ? "总工作量（人天）"
-                            : "工作量（人天）"}
+                            ? "总工作量（人日）"
+                            : "工作量（人日）"}
                           <input
                             required
                             type="number"
@@ -995,7 +1253,7 @@ export function Editor() {
                         <p className="waveHint">
                           {scheduleInfo.variable
                             ? "逐日投入 · 移动排期时保留投入顺序。"
-                            : "均匀投入 · 末日只扣剩余人天。"}
+                            : "均匀投入 · 最后一天仅计入剩余工作量。"}
                         </p>
                       )}
                       {task.start &&
@@ -1018,7 +1276,7 @@ export function Editor() {
                       className="plain blue"
                       onClick={() => open("person")}
                     >
-                      先添加人力池成员
+                      请先在人力池中添加成员
                     </button>
                   )}
                 </>
@@ -1041,7 +1299,7 @@ export function Editor() {
                     {baselineSummary}
                   </div>
                   <small>
-                    执行人和排期请在叶子节点修改。
+                    请在叶子节点修改负责人和排期。
                     {l2.owner && (
                       <>
                         原协调人 · {m.people.get(l2.owner)?.name}
@@ -1117,19 +1375,19 @@ export function Editor() {
                       新执行项默认双阶段交付
                     </label>
                   )}
-                  {!id && (
+                  {!id && !phases.length && (
                     <label className="check">
                       <input
                         type="checkbox"
                         checked={preset}
-                        onChange={(e) => setPreset(e.target.checked)}
+                        onChange={(e) => track(setPreset)(e.target.checked)}
                       />
                       添加默认执行阶段
                     </label>
                   )}
                 </>
               )}
-              {(type === "phase" || type === "mark") && (
+              {!creatingMarker && (type === "phase" || type === "mark") && (
                 <>
                   <label>
                     {type === "phase" ? "阶段开始日期" : "里程碑日期"}
@@ -1189,7 +1447,7 @@ export function Editor() {
                   />
                   <strong>分时段可用人力</strong>
                   <small>
-                    时段覆盖默认值。仅在指定期间投入时，把默认值设为
+                    指定时段的可用人力优先于默认值。若仅在指定时段投入，请将默认值设为
                     0。请假时段可设为 0。
                   </small>
                   {person.windows.map((w, i) => {
@@ -1260,8 +1518,17 @@ export function Editor() {
                 <summary>
                   依赖
                   <span>
-                    {l2.predecessors?.length ?? 0} 个直接前置 · 里程碑
+                    {l2.predecessors?.filter(
+                      (e) =>
+                        !s.data.projects.some((q) =>
+                          q.phases.some((v) => v.id === e.id),
+                        ),
+                    ).length ?? 0}{" "}
+                    个直接前置 · 里程碑
                   </span>
+                  {s.phaseDependencies && (
+                    <PhaseSummary task={l2} parent={parent} />
+                  )}
                 </summary>
                 <DependencyFields
                   inspect={related.inspect}
@@ -1281,7 +1548,9 @@ export function Editor() {
                   parentId: parent,
                 })}
                 can={can && !deleting}
-                change={(description) => L({ ...l2, description })}
+                change={(description) =>
+                  featureDraft.update({ ...l2, description })
+                }
               />
             )}
             {type === "task" && (
@@ -1292,6 +1561,7 @@ export function Editor() {
                   </strong>
                 )}
                 {!stacked && tabs}
+                {!stacked && phaseSummary}
                 {s.dualDelivery && execution && !deleting && tab === 0 && (
                   <div className="dualWork">
                     <span>{executionLabel(execution, progress)}</span>
@@ -1317,13 +1587,25 @@ export function Editor() {
                       task,
                     )}
                     can={can && !deleting}
-                    change={(description) => T({ ...task, description })}
+                    change={(description) =>
+                      taskDraft.update({ ...task, description })
+                    }
                   />
                 )}
                 {/* Keep local filters and trial inputs for this edit only.
                     Inactive panels skip calculations and render no form controls. */}
                 <DependencyFields
                   active={tab === 2}
+                  autoSchedule={
+                    s.resources &&
+                    !task.owner &&
+                    !task.mode &&
+                    !task.locked &&
+                    !task.actual &&
+                    !task.delivery?.actual
+                      ? () => goToPanel(3)
+                      : undefined
+                  }
                   inspect={related.inspect}
                   parent={parent}
                   task={task}
@@ -1332,11 +1614,12 @@ export function Editor() {
                 />
                 <Staffing
                   active={tab === 3}
+                  checkDependencies={() => goToPanel(2)}
                   parent={parent}
                   task={task}
                   update={T}
                   can={
-                    can &&
+                    !blocked &&
                     !deleting &&
                     !task.actual &&
                     !task.delivery?.actual &&
@@ -1351,13 +1634,9 @@ export function Editor() {
                       task={task}
                       plan={scheduleInfo}
                       update={T}
-                      can={
-                        can &&
-                        !deleting &&
-                        !busy &&
-                        !task.actual &&
-                        !task.locked
-                      }
+                      can={canRepair}
+                      request={repairFocus}
+                      undoRepair={undoRepair}
                     />
                   )}
                   {task.mode ? (
@@ -1370,10 +1649,10 @@ export function Editor() {
                       )}
                       <p>
                         {task.mode === "unknown"
-                          ? "先记下目标交期、角色和技能。估算后切回工作量模式再排日期。"
+                          ? "可先填写目标交期、角色和技能。完成估算后，切换至工作量模式安排日期。"
                           : task.mode === "event"
-                            ? "事件发生在所选日期，可选休息日。负责人只跟进进度，不占用人力。"
-                            : "等待时长包含首日。不占用人力。" +
+                            ? "事件日期可设为休息日。负责人仅跟进进度，不占用人力。"
+                            : "等待时长包含首日，不占用人力。" +
                               (task.waitUnit === "work"
                                 ? "从首个工作日起计算。"
                                 : "周末及休息日计入等待。")}
@@ -1395,12 +1674,18 @@ export function Editor() {
                           保存后将移除原工作量和逐日投入
                           {latestTask.delivery ? "、验收周期与修复设置" : ""}
                           {task.mode === "unknown" ? "及排期日期" : ""}
-                          。保存前可切回工作量模式恢复。
+                          。保存前可切换至工作量模式恢复原设置。
                         </p>
                       )}
                     </section>
                   ) : (
                     <Allocation
+                      undoProfile={undoAllocation}
+                      onRepair={
+                        canRepair && task.delivery && tab === 0
+                          ? openRepair
+                          : undefined
+                      }
                       parent={parent}
                       task={task}
                       plan={scheduleInfo}
@@ -1419,38 +1704,25 @@ export function Editor() {
                 </div>
               </div>
             )}
-            {type === "project" && id && !unavailable && (
+            {type === "project" && !unavailable && !deleting && (
               <>
-                {(["phase", "mark"] as const).map((k) => (
-                  <div key={k}>
-                    <div className="flex">
-                      <strong>{k === "phase" ? "阶段" : "里程碑"}</strong>
-                      {can && (
-                        <button
-                          type="button"
-                          className="icon tiny"
-                          onClick={() => open(k)}
-                        >
-                          <Plus />
-                        </button>
-                      )}
-                    </div>
-                    {[...(k === "phase" ? p.phases : p.marks)]
-                      .sort((a, b) => a.date.localeCompare(b.date))
-                      .map((v) => (
-                        <button
-                          type="button"
-                          key={v.id}
-                          className="listRow"
-                          onClick={() => open(k, v.id)}
-                        >
-                          {v.name}
-                          <small className="push">{v.date}</small>
-                        </button>
-                      ))}
-                  </div>
-                ))}
+                {rowsFor("phase")}
+                {rowsFor("mark")}
               </>
+            )}
+            {!!phaseUsers.length && (
+              <div
+                className={deleting ? "error" : "hint"}
+                role={deleting ? "alert" : undefined}
+              >
+                {deleting
+                  ? "无法删除，请先在下列特性的「项目阶段」中解除阶段条件或阶段截止。"
+                  : "以下 " + phaseUsers.length + " 个特性引用了本阶段"}
+                <p>
+                  {phaseUsers.slice(0, 5).join("、")}
+                  {phaseUsers.length > 5 ? " 等" : ""}
+                </p>
+              </div>
             )}
             {linkedOverheads.length > 0 ? (
               <div className="error" role="alert">
@@ -1468,7 +1740,8 @@ export function Editor() {
                 ))}
               </div>
             ) : (
-              deleting && (
+              deleting &&
+              !phaseUsers.length && (
                 <p className="error" role="alert">
                   确认删除「{current?.name ?? obj.name}」及其下所有关联内容？
                   {type === "person" &&
@@ -1494,11 +1767,41 @@ export function Editor() {
               )
             )}
             {tooLong && type === "task" && !descriptionTab && (
-              <ErrorLine text="特性描述超过 10000 字符，请精简后保存。" />
+              <ErrorLine text="特性描述超过 10000 个字符，请精简后保存。" />
             )}
             <ErrorLine text={err} />
           </div>
           <footer>
+            {can &&
+              !deleting &&
+              !descriptionTab &&
+              !active.conflicts.length &&
+              (history.canUndo || history.canRedo) && (
+                <div className="draftHistory">
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-keyshortcuts={historyKeys.undo}
+                    title={"撤销草稿修改（" + historyKeys.undoLabel + "）"}
+                    aria-label="撤销草稿修改"
+                    disabled={!history.canUndo}
+                    onClick={history.undo}
+                  >
+                    <Undo2 />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-keyshortcuts={historyKeys.redo}
+                    title={"重做草稿修改（" + historyKeys.redoLabel + "）"}
+                    aria-label="重做草稿修改"
+                    disabled={!history.canRedo}
+                    onClick={history.redo}
+                  >
+                    <Redo2 />
+                  </button>
+                </div>
+              )}
             {can && active.conflicts.length > 0 && !deleting && (
               <button
                 type="button"
@@ -1529,13 +1832,16 @@ export function Editor() {
                 </button>
               )}
             <div className="push" />
+            {creatingMarker && additions > 0 && (
+              <small className="markerCount">共 {additions} 项</small>
+            )}
             <button className="btn" type="button" onClick={close}>
               {can ? "取消" : "关闭"}
             </button>
             {can && (
               <button
                 className={"primary" + (deleting ? " danger" : "")}
-                disabled={blocked}
+                disabled={blocked || (!!creatingMarker && !additions)}
               >
                 {deleting ? "确认删除" : "保存"}
               </button>

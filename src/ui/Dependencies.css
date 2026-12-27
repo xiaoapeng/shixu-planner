@@ -51,6 +51,36 @@
 .relHead svg {
   width: 17px;
 }
+.deadlineFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.deadlineFields label:first-child {
+  grid-template-columns: minmax(0, 1fr);
+}
+.deadlineFields small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #50627f;
+}
+.deadlineAdvance {
+  grid-template-columns: auto 75px 1fr;
+  align-items: center;
+}
+.deadlineFields select {
+  text-overflow: ellipsis;
+}
+@media (max-width: 600px) {
+  .deadlineFields select,
+  .deadlineFields .deadlineAdvance input {
+    height: 44px;
+    font-size: 16px;
+  }
+}
 .relEdge,
 .relPicker,
 .relInherited,
@@ -291,7 +321,8 @@
     width: 100%;
   }
 }
-.riskTag[data-risk="前置冲突"] {
+.riskTag[data-risk="前置冲突"],
+.riskTag[data-risk="阶段超期"] {
   background: #ffebed;
   color: #af3543;
 }

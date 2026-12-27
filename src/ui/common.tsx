@@ -1,6 +1,6 @@
 import { handleUndo } from "./shortcuts";
 import React, { createContext, useContext, useEffect, useRef } from "react";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, Upload, X } from "lucide-react";
 import {
   fmt,
   type State,
@@ -66,6 +66,7 @@ export type Ctx = {
   full: boolean;
   toggleFull: () => void;
   undo: () => void;
+  redo?: () => void;
   undoable: boolean;
 };
 export const Context = createContext<Ctx>(null!);
@@ -183,6 +184,47 @@ export function Select({
     </span>
   );
 }
+export function FileButton({
+  label,
+  accept,
+  className,
+  disabled,
+  onFile,
+}: {
+  label: string;
+  accept: string;
+  className: string;
+  disabled?: boolean;
+  onFile: (file: File) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        disabled={disabled}
+        onClick={() => input.current?.click()}
+      >
+        <Upload />
+        {label}
+      </button>
+      <input
+        ref={input}
+        hidden
+        type="file"
+        accept={accept}
+        aria-label={label}
+        disabled={disabled}
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) onFile(file);
+        }}
+      />
+    </>
+  );
+}
 export function download(filename: string, body: string) {
   const url = URL.createObjectURL(
     new Blob([body], { type: "application/octet-stream" }),
@@ -193,15 +235,22 @@ export function download(filename: string, body: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+// Preserve the numeric contract of fmt() for calculations and API payloads.
+export function monthValue(days: number) {
+  const months = days / 21.75;
+  if (months > 0 && months < 0.001) return "<0.001";
+  if (months < 0 && months > -0.001) return ">−0.001";
+  return String(fmt(days, true));
+}
 export const amount = (n: number, months: boolean) =>
-  fmt(n, months) + (months ? " 人月" : " 人天");
+  months ? monthValue(n) + " 人月" : fmt(n) + " 人日";
 export function Unit() {
   const { unit, units } = usePlan();
   return (
     <button
       className="plain"
       onClick={units}
-      title="切换人天 / 人月（21.75 人天）"
+      title="切换人日与人月（1 人月 = 21.75 人日）"
     >
       {unit}
       <ChevronDown size={14} />
@@ -239,11 +288,16 @@ export function Colors({
   );
 }
 
-export function useUndo(undo: (() => void) | undefined) {
+export function useUndo(
+  undo?: () => void,
+  redo?: () => void,
+  root?: React.RefObject<HTMLElement | null>,
+) {
   useEffect(() => {
-    if (!undo) return;
-    const onKey = (e: KeyboardEvent) => handleUndo(e, undo);
+    if (!undo && !redo) return;
+    const onKey = (e: KeyboardEvent) =>
+      handleUndo(e, undo, redo, root?.current);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [undo, redo, root]);
 }

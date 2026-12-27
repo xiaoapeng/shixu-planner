@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { monthValue } from "./common";
 import { fmt } from "../domain/plan";
 import {
   monthlySeries,
@@ -27,8 +28,33 @@ function volume(days: number, workdays: number, unit: Unit) {
 }
 function label(days: number, workdays: number, unit: Unit) {
   if (unit === "月均人数" && !workdays) return "—";
+  if (unit === "人月") return monthValue(days);
   const n = volume(days, workdays, unit);
   return n > 0 && n < 0.001 ? "<0.001" : Number(n.toFixed(3));
+}
+
+export function WavePlot({
+  amount,
+  value,
+  max,
+  children,
+}: {
+  amount: string | number;
+  value: number;
+  max: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <span className="monthlyPlot">
+      <b>{amount}</b>
+      <span
+        className="waveStack"
+        style={{ height: max ? (100 * value) / max + "%" : "0" }}
+      >
+        {children}
+      </span>
+    </span>
+  );
 }
 
 export function MonthlyWave({ report }: { report: ResourceReport }) {
@@ -78,7 +104,8 @@ export function MonthlyWave({ report }: { report: ResourceReport }) {
       </div>
       <p>
         含待分配需求 · 未排期 {fmt(states[1].days + states[3].days)} 人日另计
-        {unit === "月均人数" && "。月均人数按当月需求除以整月工作日折算。"}
+        {unit === "月均人数" &&
+          "。月均人数按当月需求人日数除以当月工作日数计算。"}
       </p>
       <div
         className="waveScroll"
@@ -96,27 +123,21 @@ export function MonthlyWave({ report }: { report: ResourceReport }) {
               aria-pressed={selected === month}
               onClick={() => select(month.key)}
             >
-              <span className="monthlyPlot">
-                <b>{amount}</b>
-                <span
-                  className="waveStack"
-                  style={{ height: max ? (100 * value) / max + "%" : "0" }}
-                >
-                  {series.map(({ id, label }) => {
-                    const days = buckets.get(id)?.days;
-                    return days ? (
-                      <span
-                        key={id}
-                        title={label + " · " + days + " 人日"}
-                        style={{
-                          background: palette.get(id),
-                          height: (days / month.days) * 100 + "%",
-                        }}
-                      />
-                    ) : null;
-                  })}
-                </span>
-              </span>
+              <WavePlot amount={amount} value={value} max={max}>
+                {series.map(({ id, label }) => {
+                  const days = buckets.get(id)?.days;
+                  return days ? (
+                    <span
+                      key={id}
+                      title={label + " · " + days + " 人日"}
+                      style={{
+                        background: palette.get(id),
+                        height: (days / month.days) * 100 + "%",
+                      }}
+                    />
+                  ) : null;
+                })}
+              </WavePlot>
               {month.key}
             </button>
           );
@@ -127,7 +148,7 @@ export function MonthlyWave({ report }: { report: ResourceReport }) {
           {selected.key} · {selected.workdays} 个工作日
         </strong>
         <span>
-          需求 {selected.days} 人日（{fmt(selected.days, true)} 人月） · 月均{" "}
+          需求 {selected.days} 人日（{monthValue(selected.days)} 人月） · 月均{" "}
           {label(selected.days, selected.workdays, "月均人数")} 人
         </span>
         <span>其中待分配 {selected.unassigned} 人日</span>

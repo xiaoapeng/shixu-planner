@@ -168,3 +168,49 @@
     padding-inline: 8px;
   }
 }
+
+.autoDates,
+.quickStaff {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #cedffb;
+  border-radius: 10px;
+  background: #f3f7ff;
+  color: #254575;
+  font-size: 0.87rem;
+  line-height: 1.5;
+}
+.autoDates .dateHeading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dateProposal {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 95px), 1fr));
+  gap: 6px;
+  margin-bottom: 7px;
+  font-size: 0.8rem;
+  color: #506582;
+}
+.dateProposal b {
+  display: block;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  color: #153f98;
+  white-space: nowrap;
+}
+.quickStaff {
+  border-color: var(--line);
+  background: white;
+  color: var(--ink);
+  gap: 4px;
+}
+.staffCompare {
+  margin-top: 4px;
+}
+.staffing :is(.quickStaff, .autoDates) button {
+  min-height: 38px;
+  white-space: normal;
+}

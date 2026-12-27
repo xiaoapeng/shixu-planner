@@ -59,7 +59,7 @@ try {
     };
     for (const [label, target] of [
       ["依赖", ".dependencyFields"],
-      ["人选与倒排", ".staffing"],
+      ["自动排期", ".staffing"],
       ["投入排期", "input[maxlength='80']"],
     ]) {
       if (mobile) await tapVisible(tab(label));

@@ -99,7 +99,7 @@
   color: var(--blue);
   cursor: pointer;
 }
-.resourceReport details[open] {
+.resourceReport .tableWrap details[open] {
   max-height: 200px;
   overflow: auto;
 }
@@ -347,5 +347,26 @@
   }
   .overheadEditor .overheadGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.peopleReport[hidden] {
+  display: none;
+}
+.resourceReport > .gapReport {
+  box-shadow: none;
+  border: 0;
+}
+@media (max-width: 520px) {
+  .peopleSections button svg {
+    display: none;
+  }
+  .resourceTabs {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .resourceTabs button {
+    flex: 1 0 22%;
+    font-size: clamp(12px, 3.45vw, 14px);
   }
 }

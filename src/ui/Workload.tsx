@@ -18,6 +18,7 @@ import {
   type Span,
 } from "../domain/timeline";
 import { add, fmt, work, validDate, type Person } from "../domain/plan";
+import { actionableConflict } from "../domain/conflictGroups";
 import { today } from "../runtime";
 import "./Staffing.css";
 
@@ -85,9 +86,9 @@ export function Workload() {
         : shiftSpan({ first: d, count: v === "双周" ? 14 : count }, 0),
     );
   }
-  function step(n: number) {
-    setSpan(mode === "月" ? monthSpan(first, n) : shiftSpan(span, n * count));
-  }
+  const previous =
+    mode === "月" ? monthSpan(first, -1) : shiftSpan(span, -count);
+  const next = mode === "月" ? monthSpan(first, 1) : shiftSpan(span, count);
   const scroll = useRef<HTMLDivElement>(null);
   const [width, resize] = useState(960);
   const axis = useTimeline(
@@ -137,7 +138,8 @@ export function Workload() {
             <button
               className="icon tiny"
               aria-label="上一段人力"
-              onClick={() => step(-1)}
+              disabled={previous.first === first}
+              onClick={() => setSpan(previous)}
             >
               <ChevronLeft />
             </button>
@@ -153,7 +155,8 @@ export function Workload() {
             <button
               className="icon tiny"
               aria-label="下一段人力"
-              onClick={() => step(1)}
+              disabled={next.first === first}
+              onClick={() => setSpan(next)}
             >
               <ChevronRight />
             </button>
@@ -197,7 +200,7 @@ export function Workload() {
           </div>
           <button className="warning" onClick={() => open("allConflicts")}>
             <TriangleAlert />
-            全组冲突 {m.conflicts.length} 人次
+            全组冲突 {m.conflicts.filter(actionableConflict).length} 人次
           </button>
           <Unit />
         </div>
@@ -246,7 +249,7 @@ export function Workload() {
           </>
         )}
         <span className="overKey">超载</span>
-        <span>{heat ? "人天" : "纵轴 0 – " + peak + " 人天"}</span>
+        <span>{heat ? "人日" : "纵轴 0 – " + peak + " 人日"}</span>
       </div>
       <div className={"loadScroll" + (heat ? " heatMode" : "")} ref={scroll}>
         <div className="loadRow loadDates">
@@ -302,8 +305,8 @@ export function Workload() {
                     value +
                     " / 可用 " +
                     cap +
-                    " 人天" +
-                    (over ? " · 超载 " + over + " 人天" : "");
+                    " 人日" +
+                    (over ? " · 超载 " + over + " 人日" : "");
                   const state = over
                     ? "over"
                     : value === cap && cap
@@ -359,9 +362,10 @@ export function Workload() {
       </div>
       <p className="hint">
         {people &&
-          "点姓名展开可用量、余量和跨项目任务。点任务名查看或编辑投入，点具体投入回到项目当日。"}
-        触屏横滑平移，双指缩放。用鼠标拖动日期平移，在日期栏滚动或按 Ctrl +
-        滚轮缩放，双击日期查看整月。点击有投入的日期查看跨项目明细。超载按成员逐日统计，同一人同一天计一次。
+          "点击姓名可查看可用上限、剩余人力和跨项目任务。点击任务名称可查看或编辑投入，点击单日投入可前往该项目当天的排期。"}
+        触屏可横向滑动或双指缩放。用鼠标拖动日期可平移时间轴，在日期栏使用滚轮，或按住
+        Ctrl
+        并滚动滚轮即可缩放。双击日期可查看整月。点击有投入的日期可查看跨项目明细。超载按成员逐日统计，同一人同一天计一次。
       </p>
     </>
   );
@@ -422,13 +426,15 @@ function PersonLanes({
               协调排期
             </button>
           )}
-          {!tasks.length && <span>区间没有任务投入</span>}
+          {!tasks.length && <span>所选时段暂无任务投入</span>}
         </div>
         {(["可用上限", "剩余可用"] as const).map((row, index) => (
           <div key={row} className="loadRow staffLane">
             <div className="memberCell">
               <strong>{row}</strong>
-              <small>{index ? "扣除全部项目" : "休假或不可用标休"}</small>
+              <small>
+                {index ? "已扣除各项目投入" : "「休」表示休假或不可用"}
+              </small>
             </div>
             <div className="loadPlot" onPointerDown={axis.background}>
               {cells.map(({ d, cap, value, over }) => {
@@ -452,7 +458,7 @@ function PersonLanes({
                     ? "休息日"
                     : !cap && !index
                       ? "休假或不可用"
-                      : row + " " + amount + " 人天");
+                      : row + " " + amount + " 人日");
                 return (
                   <button
                     key={d}
@@ -477,7 +483,7 @@ function PersonLanes({
             {picked.over
               ? "超载 " + picked.over
               : "剩余 " + fmt(picked.cap - picked.value)}{" "}
-            人天
+            人日
           </div>
         )}
       </div>
@@ -521,7 +527,7 @@ function PersonLanes({
                   d +
                   " · " +
                   load +
-                  " 人天" +
+                  " 人日" +
                   (over ? " · 当日超载" : "") +
                   " · 查看项目";
                 return load ? (

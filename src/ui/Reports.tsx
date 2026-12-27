@@ -1,5 +1,7 @@
+import { historyKeys } from "./shortcuts";
 import { confirmDiscard } from "./discard";
 export { ProjectPeople } from "./ProjectPeople";
+import { GapReport } from "./GapReport";
 import { Workload } from "./Workload";
 import { BindingAction, duplicateNames } from "./Binding";
 import React, { useState } from "react";
@@ -8,13 +10,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Upload,
   Users,
   CalendarDays,
+  ChartNoAxesColumn,
   Check,
   RotateCcw,
 } from "lucide-react";
-import { usePlan, useUndo, Avatar, download } from "./common";
+import { FileButton, usePlan, useUndo, Avatar, download } from "./common";
+import { useDraftUndo } from "./useDraftUndo";
 import {
   week,
   add,
@@ -28,7 +31,8 @@ import {
 import { today } from "../runtime";
 export function People() {
   const { s, manager, open } = usePlan();
-  const [pool, show] = useState(false);
+  const [section, show] = useState<"load" | "pool" | "gap">("load");
+  const pool = section === "pool";
   const rows = s.data.people;
   const duplicates = duplicateNames(rows);
   return (
@@ -37,7 +41,7 @@ export function People() {
         <h1>人力管理</h1>
         <span className="status">{s.name}</span>
         <div className="right">
-          {manager && (
+          {manager && section !== "gap" && (
             <button className="primary" onClick={() => open("person")}>
               <Plus />
               添加成员
@@ -45,18 +49,29 @@ export function People() {
           )}
         </div>
       </div>
-      <div className="subnav">
-        <button className={!pool ? "active" : ""} onClick={() => show(false)}>
+      <div className="subnav peopleSections">
+        <button
+          className={section === "load" ? "active" : ""}
+          onClick={() => show("load")}
+        >
           <CalendarDays />
           人力负荷
         </button>
-        <button className={pool ? "active" : ""} onClick={() => show(true)}>
+        <button
+          className={section === "gap" ? "active" : ""}
+          onClick={() => show("gap")}
+        >
+          <ChartNoAxesColumn />
+          人力缺口
+        </button>
+        <button className={pool ? "active" : ""} onClick={() => show("pool")}>
           <Users />
           人力池
         </button>
       </div>
-      <section className="panel report peopleReport">
-        <div hidden={pool}>
+      {section === "gap" && <GapReport key={s.id} />}
+      <section className="panel report peopleReport" hidden={section === "gap"}>
+        <div hidden={section !== "load"}>
           <Workload />
         </div>
         {pool && (
@@ -123,7 +138,7 @@ export function People() {
   );
 }
 export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
-  const { s, manager, change, undo, undoable, modal } = usePlan();
+  const { s, manager, change, undo, undoable, redo, modal } = usePlan();
   const [year, setYear] = useState("2027"),
     [month, setMonth] = useState(() =>
       today().startsWith("2027-") ? String(Number(today().slice(5, 7))) : "1",
@@ -132,7 +147,6 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     [error, setError] = useState("");
   const [base, lock] = useState(s.data.calendar);
   const cal = draft || s.data.calendar;
-  const [previous, remember] = useState<Cal | null | undefined>(undefined);
   const [applying, setApplying] = useState(false);
   const touchedDay = React.useRef<HTMLButtonElement | null>(null);
   const actions = React.useRef<HTMLDivElement>(null);
@@ -146,27 +160,33 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     onDirty(dirty);
     return () => onDirty(false);
   }, [dirty, onDirty]);
-  function undoDraft() {
-    if (previous === undefined) return;
-    stage(previous);
-    remember(undefined);
-    setError("");
-  }
+  const history = useDraftUndo(
+    { draft, year, month },
+    (snapshot) => {
+      stage(snapshot.draft);
+      // A clean calendar may have been browsed between edits. Only jump to
+      // a different year when restoring an actual draft for that year.
+      if (snapshot.draft) {
+        setYear(snapshot.year);
+        setMonth(snapshot.month);
+      }
+      setError("");
+    },
+    {
+      enabled: manager && !applying && !modal.kind,
+      scope: JSON.stringify([s.id, s.me.id, s.revision]),
+    },
+  );
   function clearDraft() {
     stage(null);
-    remember(undefined);
+    history.clear();
     setError("");
   }
+  const savedShortcuts =
+    !modal.kind && !applying && !draft && !history.canUndo && !history.canRedo;
   useUndo(
-    modal.kind || applying
-      ? undefined
-      : draft
-        ? previous !== undefined
-          ? undoDraft
-          : undefined
-        : undoable
-          ? undo
-          : undefined,
+    savedShortcuts && undoable ? undo : undefined,
+    savedShortcuts ? redo : undefined,
   );
   React.useLayoutEffect(() => {
     const day = touchedDay.current;
@@ -199,14 +219,17 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     days = range(diff(+year + 1 + "-01-01", start)).map((i) => add(start, i));
   function stageChanges(next: Cal) {
     const original = draft ? base : s.data.calendar;
-    const dates = new Set([...Object.keys(next), ...Object.keys(original)]);
-    if (Array.from(dates).some((d) => work(d, next) !== work(d, original)))
-      stage(next);
-    else clearDraft();
+    const differs = (other: Cal) =>
+      Array.from(new Set([...Object.keys(next), ...Object.keys(other)])).some(
+        (d) => work(d, next) !== work(d, other),
+      );
+    if (!differs(cal)) return;
+    history.record(true);
+    if (!draft) lock(original);
+    // A manual return to the saved values is itself an undoable edit.
+    stage(differs(original) ? next : null);
   }
   function replace(c: Cal) {
-    remember(draft);
-    if (!draft) lock(s.data.calendar);
     stageChanges({
       ...Object.fromEntries(
         Object.entries(s.data.calendar).filter(([d]) => !d.startsWith(year)),
@@ -236,34 +259,23 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
             导出模板
           </button>
           {manager && (
-            <>
-              <label className="btn">
-                <Upload />
-                导入年度 CSV
-                <input
-                  disabled={applying}
-                  type="file"
-                  hidden
-                  accept=".csv"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = "";
-                    const request = ++importRequest.current;
-                    if (f)
-                      try {
-                        const csv = await f.text();
-                        if (request === importRequest.current)
-                          replace(parseCalendar(csv, year));
-                      } catch (err) {
-                        if (request !== importRequest.current) return;
-                        setError(
-                          err instanceof Error ? err.message : "无法导入日历",
-                        );
-                      }
-                  }}
-                />
-              </label>
-            </>
+            <FileButton
+              className="btn"
+              label="导入年度 CSV"
+              disabled={applying}
+              accept=".csv"
+              onFile={async (f) => {
+                const request = ++importRequest.current;
+                try {
+                  const csv = await f.text();
+                  if (request === importRequest.current)
+                    replace(parseCalendar(csv, year));
+                } catch (err) {
+                  if (request !== importRequest.current) return;
+                  setError(err instanceof Error ? err.message : "无法导入日历");
+                }
+              }}
+            />
           )}
         </div>
       </div>
@@ -325,14 +337,14 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
               target="_blank"
               rel="noreferrer"
             >
-              2027 年内置安排依据国务院办公厅通知
+              2027 年默认日历依据国务院办公厅通知。
             </a>
           ) : (
-            "未单独指定的日期按周一至周五工作。"
+            "默认工作日为周一至周五。"
           )}
-          灰色为普通周末，红色为工作日调休，蓝色为周末补班。
+          灰色表示普通周末，红色表示周一至周五的休息日，蓝色表示周末补班。
           {manager &&
-            "点击日期切换休班。应用后将重算全组排期和冲突。CSV 每天一行，首行 date,type，类型为 work 或 rest。"}
+            "点击日期可切换工作日和休息日。应用更改后，系统将重新计算工作组内所有项目的排期和冲突。CSV 首行为 date,type，之后每天一行，类型为 work（工作日）或 rest（休息日）。"}
         </p>
         {error && !draft && (
           <p className="error" role="alert">
@@ -372,8 +384,6 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                       aria-label={d + (work(d, cal) ? " 工作日" : " 休息日")}
                       onClick={(event) => {
                         touchedDay.current = event.currentTarget;
-                        remember(draft);
-                        if (!draft) lock(s.data.calendar);
                         stageChanges({ ...cal, [d]: !work(d, cal) });
                       }}
                       className={
@@ -395,33 +405,48 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
           })}
         </div>
       </section>
-      {draft && (
+      {(draft || history.canUndo || history.canRedo) && (
         <div className="calendarActions" ref={actions}>
-          {error && (
+          {error && draft && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
           <div className="flex">
-            <strong>日历未应用</strong>
+            <strong>{draft ? "日历更改尚未应用" : "与已保存日历一致"}</strong>
             <button
               className="btn"
-              onClick={undoDraft}
-              disabled={applying || previous === undefined}
+              aria-label="撤销上一步"
+              title={"撤销上一步（" + historyKeys.undoLabel + "）"}
+              aria-keyshortcuts={historyKeys.undo}
+              onClick={history.undo}
+              disabled={!history.canUndo}
             >
-              撤回上一步
+              撤销
             </button>
             <button
-              className="plain"
-              disabled={applying}
-              onClick={async () => {
-                if (await confirmDiscard("全部未应用的日历更改将丢失。"))
-                  clearDraft();
-              }}
+              className="btn"
+              aria-label="重做上一步"
+              title={"重做上一步（" + historyKeys.redoLabel + "）"}
+              aria-keyshortcuts={historyKeys.redo}
+              onClick={history.redo}
+              disabled={!history.canRedo}
             >
-              放弃更改
+              重做
             </button>
-            {manager && (
+            {draft && (
+              <button
+                className="plain"
+                disabled={applying}
+                onClick={async () => {
+                  if (await confirmDiscard("全部未应用的日历更改将丢失。"))
+                    clearDraft();
+                }}
+              >
+                放弃更改
+              </button>
+            )}
+            {draft && manager && (
               <button
                 className="primary"
                 disabled={applying}

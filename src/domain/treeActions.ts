@@ -106,7 +106,7 @@ export function splitEffort(
     right < 1 ||
     Math.abs(days * 100 - left) > 1e-6
   )
-    throw Error("每项至少 0.01 人天，最多两位小数");
+    throw Error("每项至少 0.01 人日，最多两位小数");
 
   // Use the same duration for scheduled and unscheduled tasks. The last
   // working day may have some of its original capacity left for the next task.
@@ -175,6 +175,13 @@ export function makeLeaf(
     f.milestoneId !== child.milestoneId
   )
     throw Error("上下级关联了不同里程碑，请先统一或解除其中一项");
+  if (
+    f.phaseDeadline &&
+    child?.phaseDeadline &&
+    (f.phaseDeadline.id !== child.phaseDeadline.id ||
+      f.phaseDeadline.advance !== child.phaseDeadline.advance)
+  )
+    throw Error("上下级的阶段截止不同，请先统一或解除其中一项");
   const predecessors = [...(f.predecessors ?? [])];
   for (const edge of child?.predecessors ?? []) {
     const prev = predecessors.find((e) => e.id === edge.id);
@@ -215,6 +222,7 @@ export function makeLeaf(
     lineage,
     ...(predecessors.length ? { predecessors } : {}),
     ...(f.milestoneId ? { milestoneId: f.milestoneId } : {}),
+    ...(f.phaseDeadline ? { phaseDeadline: f.phaseDeadline } : {}),
     name: f.name,
     kind: node.kind,
     order: f.order,

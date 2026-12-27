@@ -122,14 +122,14 @@ export async function touchTimeline(page, read) {
   await pinch(chart, true, true);
   await pause();
   assert.ok((await points.count()) < initial, "投入图双指缩放");
-  assert.equal(await button("撤回调整").count(), 0, "缩放不能修改投入草稿");
+  assert.equal(await button("撤销调整").count(), 0, "缩放不能修改投入草稿");
   const [px, py] = await center(points.first());
   await touch("Start", [px, py]);
   await pause(560);
   await touch("Move", [px, py + 24]);
   await touch("End");
-  await button("撤回调整").waitFor();
-  await button("撤回调整").tap();
+  await button("撤销调整").waitFor();
+  await button("撤销调整").tap();
   await button("取消").tap();
   revision = (await read()).revision;
   await button("人力管理").tap();

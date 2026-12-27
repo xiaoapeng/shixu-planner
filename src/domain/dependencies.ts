@@ -1,3 +1,5 @@
+import { phaseChangeProblem } from "./phaseBand.ts";
+import { shiftWorkingDays as offset } from "./calendar.ts";
 import {
   add,
   analyze,
@@ -44,17 +46,6 @@ export function remapPredecessor(
     if (refs.length) n.predecessors = refs;
     else delete n.predecessors;
   }
-}
-
-function offset(date: string, n: number, cal: Calendar) {
-  if (!date || !Number.isSafeInteger(n)) return "";
-  let day = date;
-  for (let left = Math.abs(n); left > 0; ) {
-    day = add(day, Math.sign(n));
-    if (!validDate(day)) return "";
-    if (work(day, cal)) left--;
-  }
-  return day;
 }
 
 function spanOffset(t: Task, date: string, days: number, cal: Calendar) {
@@ -129,6 +120,7 @@ export type DependencyRisk = {
   project: Project;
   rules: Rule[];
   marks: Project["marks"];
+  deadlines: ReturnType<Graph["deadlines"]>;
   minStart: string;
   minFinish: string;
   predictedFirst: string;
@@ -184,7 +176,7 @@ function capacitySearch(
     const task = m.items.get(id)!.task;
     adjust(task, task.start, -1);
   }
-  return (t: Task, start: string) => {
+  return (t: Task, start: string, deadline?: string) => {
     if (!t.owner || t.mode) return { start, wait: "" };
     const person = m.people.get(t.owner);
     if (!person || !start) return { start: "", wait: "负责人或日期无效" };
@@ -220,7 +212,15 @@ function capacitySearch(
         }
         wait ||= conflict.day + " · 当日剩余人力不足";
       }
-      adjust(t, candidate || t.start, 1);
+      adjust(
+        t,
+        candidate &&
+          (!deadline ||
+            schedule({ ...t, start: candidate }, cal).end <= deadline)
+          ? candidate
+          : t.start,
+        1,
+      );
       return { start: candidate, wait };
     }
     const days: string[] = [],
@@ -258,7 +258,14 @@ function capacitySearch(
         wait = date + " · " + (source ? source + " 占用" : "当日剩余人力不足");
       }
     }
-    adjust(t, candidate || t.start, 1);
+    adjust(
+      t,
+      candidate &&
+        (!deadline || schedule({ ...t, start: candidate }, cal).end <= deadline)
+        ? candidate
+        : t.start,
+      1,
+    );
     return { start: candidate, wait };
   };
 }
@@ -350,6 +357,54 @@ function gates(
   }
   return { start, finish, missing, unknown, opening, closing };
 }
+function phaseDates({ from, to }: { from: string; to: string }): EventDates {
+  return {
+    first: from,
+    predictedFirst: from,
+    due: to,
+    projected: to,
+    release: "",
+    projectedRelease: "",
+    firstId: "",
+  };
+}
+
+// Walk forward once. A preview can supply dates for a leaf before its
+// parent and successors are visited. Unselected work keeps its saved dates.
+export function walkDependencyDates(
+  graph: Graph,
+  cal: Calendar,
+  place: (
+    task: Task,
+    limits: ReturnType<typeof gates>,
+  ) => ReturnType<typeof schedule> | undefined,
+) {
+  const dates = new Map<string, EventDates>();
+  for (const source of graph.sources.values())
+    if (source.phase) dates.set(source.id, phaseDates(source.phase));
+  for (const node of graph.order) {
+    const task = node.task;
+    if (!task) {
+      dates.set(node.id, aggregate(node, dates));
+      continue;
+    }
+    const plan =
+      place(task, gates(graph.rules(node.id), dates, cal, false)) ??
+      schedule(task, cal);
+    const due = forecastDue(task, plan.end);
+    const release = task.delivery ? task.delivery.actual || plan.release : due;
+    const first = firstDate(task, plan);
+    dates.set(task.id, {
+      first,
+      due,
+      release,
+      projectedRelease: release,
+      projected: due,
+      predictedFirst: first,
+      firstId: task.id,
+    });
+  }
+}
 // Release selected capacity together. Among tasks whose predecessors are
 // already placed, respect user priority. Unselected work stays fixed.
 export function allocationOrder(
@@ -383,6 +438,10 @@ export function allocationOrder(
     const row = rows.get(id)!;
     const dates = new Map<string, EventDates>();
     for (const edge of row.rules) {
+      if (edge.source.phase) {
+        dates.set(edge.id, phaseDates(edge.source.phase));
+        continue;
+      }
       let first = "",
         due = "",
         release = "";
@@ -429,6 +488,8 @@ function calculate(
     return spanOffset(t, date, 1 - spans.get(t.id)!, cal);
   }
   const dates = new Map<string, EventDates>();
+  for (const source of graph.sources.values())
+    if (source.phase) dates.set(source.id, phaseDates(source.phase));
   const delayed = options?.root
     ? new Set(graph.nodes.get(options.root)?.leaves.map((t) => t.id))
     : undefined;
@@ -436,7 +497,7 @@ function calculate(
     options && !previous
       ? graph.successors(
           options.root ||
-            [...graph.nodes.values()]
+            [...graph.sources.values()]
               .filter((n) => n.project.id === project?.id && !n.parentId)
               .map((n) => n.id),
         )
@@ -469,6 +530,8 @@ function calculate(
     spans.set(task.id, span);
     const rules = graph.rules(node.id);
 
+    const cutoffs = graph.deadlines(task.id, cal);
+    const cutoff = cutoffs[0];
     const forecast = gates(rules, dates, cal, true);
     let inScope =
       !!previous ||
@@ -512,8 +575,8 @@ function calculate(
     if (previous) {
       // Compare against the saved plan, including projected changes upstream.
       // Unrelated, pre-existing conflicts must not enter a user's transaction.
-      inScope = !!worseViolation(
-        { violations: violationsAt(true) },
+      inScope = !!manualViolation(
+        { task, due, violations: violationsAt(true) },
         previous.get(task.id),
       );
     }
@@ -557,7 +620,7 @@ function calculate(
       else if (!due) blocked = "本项未排期";
       else if (earliest === null)
         blocked =
-          "前置未排齐、受阻或超出日期范围" +
+          "前置排期不完整、受阻或超出日期范围" +
           (forecast.missing ? " · " + forecast.missing : "");
       else if (task.actual) blocked = "已完成";
       else if (task.delivery?.actual)
@@ -575,7 +638,7 @@ function calculate(
         // by a workday count would overshoot or undershoot a finish gate.
         let target = offset(plan.start, natural ? delay : amount, cal);
         if (natural && target && earliest > target) target = earliest;
-        const fit = target ? find?.(task, target) : undefined;
+        const fit = target ? find?.(task, target, cutoff?.date) : undefined;
         wait = fit?.wait ?? "";
         start = fit?.start ?? target;
         if (start && target) resourceDays = workdayDelta(target, start, cal);
@@ -587,6 +650,13 @@ function calculate(
           blocked = fit
             ? "一年内无法避开人力冲突或超出日期范围"
             : "超出日期范围";
+        else if (options && cutoff && projected > cutoff.date)
+          blocked =
+            (resourceDays > 0
+              ? "避开人力冲突需再顺延 " + resourceDays + " 个工作日。"
+              : "") +
+            phaseOverrun(cutoff, projected, cal) +
+            "。无法自动顺延。";
         else changes.set(task.id, start);
       }
       if (blocked) {
@@ -599,7 +669,10 @@ function calculate(
       projectedRelease = task.delivery?.actual || "";
     }
     const marks = graph.milestones(node.id);
-    const limit = marks.reduce((end, m) => (m.date < end ? m.date : end), p.to);
+    const limit = marks.reduce(
+      (end, m) => (m.date < end ? m.date : end),
+      cutoff && cutoff.date < p.to ? cutoff.date : p.to,
+    );
     const latest =
       task.mode === "unknown"
         ? ""
@@ -620,6 +693,7 @@ function calculate(
       project: p,
       rules,
       marks,
+      deadlines: cutoffs,
       minStart,
       minFinish,
       release,
@@ -683,6 +757,7 @@ function calculate(
     }
     if (n.task.mode === "unknown") continue;
     for (const e of row.rules) {
+      if (e.source.phase) continue;
       const target =
         e.type[1] === "S"
           ? startForFinish(n.task, row.latest, false)
@@ -729,6 +804,19 @@ export function groupSchedule(data: Data) {
 }
 export function groupRisks(data: Data) {
   return groupSchedule(data).rows;
+}
+// A fixed phase provides dates to plan against. With no dates on the item
+// yet, there is nothing to move. Losing an existing date still needs review.
+function manualViolation(
+  row: Pick<DependencyRisk, "violations" | "task" | "due">,
+  previous?: DependencyRisk,
+) {
+  if (row.task.start || row.due || previous?.due || previous?.task.start)
+    return worseViolation(row, previous);
+  const violations = row.violations.filter(
+    ({ rule }) => !rule.source.phase || rule.target.id !== row.task.id,
+  );
+  return worseViolation({ violations }, previous);
 }
 export function worseViolation(
   row: Pick<DependencyRisk, "violations">,
@@ -818,19 +906,49 @@ export function reviewCascade(
     ? run(capacitySearch(analyze(after), after.calendar, initial.changes))
     : initial;
 }
+function phaseOverrun(
+  cutoff: DependencyRisk["deadlines"][number],
+  due: string,
+  cal: Calendar,
+) {
+  const behind = workdayDelta(cutoff.date, due, cal);
+  const amount =
+    behind > 0 ? behind + " 个工作日" : diff(due, cutoff.date) + " 个自然日";
+  return (
+    "阶段截止「" +
+    cutoff.source.project.name +
+    " / " +
+    cutoff.name +
+    "」" +
+    cutoff.date +
+    "，交付日 " +
+    due +
+    "，超期 " +
+    amount
+  );
+}
+
 // Manual edits can retain a scheduling conflict, but never an invalid graph.
 // Compare individual commitments to avoid prompting for unrelated old risks.
-export function dependencyWarnings(before: Data, after: Data) {
+export function dependencyChanges(before: Data, after: Data) {
+  const issues: string[] = [];
+  const overruns: string[] = [];
   const linked = (d: Data) =>
     d.projects.some((p) =>
       [...p.features, ...containers(p).flatMap((f) => f.tasks)].some(
-        (n) => n.predecessors !== undefined || n.milestoneId !== undefined,
+        (n) =>
+          n.predecessors !== undefined ||
+          n.milestoneId !== undefined ||
+          n.phaseDeadline !== undefined,
       ),
     );
-  if (!linked(before) && !linked(after)) return [];
-  const next = calculate(dependencyGraph(after.projects), after.calendar);
-  const old = calculate(dependencyGraph(before.projects), before.calendar);
-  const issues: string[] = [];
+  if (!linked(before) && !linked(after)) return { issues, overruns };
+  const graph = dependencyGraph(after.projects);
+  const prior = dependencyGraph(before.projects);
+  const issue = phaseChangeProblem(before, after, graph, prior);
+  if (issue) throw Error(issue);
+  const next = calculate(graph, after.calendar);
+  const old = calculate(prior, before.calendar);
   for (const [id, row] of next.rows) {
     const original = next.graph.nodes.get(id)!;
     const parent = next.graph.nodes.get(original.parentId);
@@ -840,17 +958,38 @@ export function dependencyWarnings(before: Data, after: Data) {
       old.rows.get(id) ??
       (parent?.leaves.length === 1 ? old.rows.get(parent.id) : undefined);
     const path = next.graph.nodes.get(id)!.path;
-    const worse = worseViolation(row, previous);
+    // A stage change can affect a different project even when its tasks
+    // are untouched. Compare each commitment; do not repeat an old warning.
+    const overdue = row.deadlines.find((d) => {
+      if (!row.due || row.due <= d.date) return false;
+      const prior = previous?.deadlines.find(
+        (x) => x.id === d.id && x.target.id === d.target.id,
+      );
+      if (!prior || !previous?.due || previous.due <= prior.date) return true;
+      return (
+        row.due > previous.due ||
+        d.date < prior.date ||
+        workdayDelta(d.date, row.due, after.calendar) >
+          workdayDelta(prior.date, previous.due, before.calendar)
+      );
+    });
+    if (overdue)
+      overruns.push(
+        path + " · " + phaseOverrun(overdue, row.due, after.calendar),
+      );
+    const worse = manualViolation(row, previous);
     if (worse)
       issues.push(
         path +
           " · 前置「" +
-          worse.rule.source.name +
+          (worse.rule.source.phase
+            ? worse.rule.source.path
+            : worse.rule.source.name) +
           "」" +
           (worse.rule.gate === "release" ? "开发准出 · " : "") +
           worse.rule.type +
           (worse.days === null
-            ? " · 本项或前置项尚未排齐"
+            ? " · 本项或前置项排期不完整"
             : " · 比约束允许的日期早 " +
               (worse.calendarDays !== undefined
                 ? worse.calendarDays + " 个自然日"
@@ -861,7 +1000,12 @@ export function dependencyWarnings(before: Data, after: Data) {
       g
         .lineage(id)
         .slice(1)
-        .filter((n) => n.value.predecessors?.length || n.value.milestoneId);
+        .filter(
+          (n) =>
+            n.value.predecessors?.length ||
+            n.value.milestoneId ||
+            n.value.phaseDeadline,
+        );
     const from = ancestors(old.graph),
       to = ancestors(next.graph);
     const changed = (a: Node[], b: Node[]) =>
@@ -881,5 +1025,10 @@ export function dependencyWarnings(before: Data, after: Data) {
           "的约束",
       );
   }
-  return issues;
+  return { issues, overruns };
+}
+
+export function dependencyWarnings(before: Data, after: Data) {
+  const { issues, overruns } = dependencyChanges(before, after);
+  return [...overruns, ...issues];
 }

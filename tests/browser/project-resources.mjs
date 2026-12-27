@@ -90,6 +90,34 @@ try {
   await dialog.getByLabel("需求角色").fill("后端工程师");
   const plotOf = (form) => form.locator(".reservationPlot");
   const phase = (form, name) => btn(form, "选择阶段 " + name);
+  const undo = (target) => btn(target, "撤销公共投入调整");
+  const platform = await p.evaluate(() => navigator.platform);
+  const redoKey = /Mac|iP(ad|hone|od)/i.test(platform)
+    ? "Meta+Shift+z"
+    : /^Win/i.test(platform)
+      ? "Control+y"
+      : "Control+Shift+z";
+  const redo = (target) => btn(target, "重做公共投入调整");
+  assert.equal(
+    await redo(dialog).getAttribute("aria-keyshortcuts"),
+    redoKey.replace(/.$/, (key) => key.toUpperCase()),
+    "只提示本机系统的重做快捷键",
+  );
+  await phase(dialog, "设计开发").click();
+  await phase(dialog, "设计开发").click();
+  await p.keyboard.press("Control+z");
+  assert.equal(
+    await dialog.getByLabel("覆盖范围").inputValue(),
+    "project",
+    "选择阶段可以一次撤回，重复选择不产生空步骤",
+  );
+  assert.equal(await dialog.getByLabel("需求角色").inputValue(), "后端工程师");
+  await p.keyboard.press(redoKey);
+  assert.equal(await dialog.getByLabel("项目阶段").inputValue(), "alphas1");
+  await p.keyboard.press("Meta+z");
+  await p.keyboard.press(redoKey);
+  assert.equal(await dialog.getByLabel("覆盖范围").inputValue(), "phase");
+  await undo(dialog).click();
   await phase(dialog, "设计开发").click();
   assert.equal(await dialog.getByLabel("覆盖范围").inputValue(), "phase");
   assert.equal(await dialog.getByLabel("项目阶段").inputValue(), "alphas1");
@@ -98,6 +126,20 @@ try {
   await phase(dialog, "设计开发").press("Enter");
   await dialog.getByLabel("每日投入率滑杆").press("ArrowRight");
   assert.equal(await dialog.getByLabel("每日投入率（%）").inputValue(), "11");
+  const slider = dialog.getByLabel("每日投入率滑杆");
+  await slider.scrollIntoViewIfNeeded();
+  const grip = await slider.boundingBox();
+  await p.mouse.move(grip.x + grip.width * 0.11, grip.y + grip.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(grip.x + grip.width * 0.7, grip.y + grip.height / 2, {
+    steps: 12,
+  });
+  await p.mouse.up();
+  assert.ok(Number(await slider.inputValue()) > 50);
+  await p.keyboard.press("Meta+z");
+  assert.equal(await slider.inputValue(), "11", "滑杆连续拖动一次撤回");
+  await p.keyboard.press("Control+z");
+  assert.equal(await slider.inputValue(), "10");
   await dialog.getByLabel("每日投入率（%）").fill("20");
   assert.match(await dialog.locator(".overheadPreview").innerText(), /1 人日/);
   const [meeting] = await save();
@@ -106,10 +148,27 @@ try {
   assert.equal(meeting.scope, "phase");
   await click("人力总览");
   assert.match(await metric.innerText(), /60 人日/);
-  await click("角色缺口");
-  assert.match(await p.locator(".tableWrap").innerText(), /后端工程师/);
-  await p.locator("summary").first().click();
-  assert.match(await p.locator("details").first().innerText(), /2027-01-11/);
+  assert.equal(await btn(p, "角色缺口").count(), 0);
+  await click("人力缺口");
+  const byRole = p.locator(".gapRoles");
+  await btn(byRole, "查看岗位 · 后端工程师").click();
+  const meetingCard = p
+    .locator(".gapFocus .gapCard")
+    .filter({ hasText: "联调例会" });
+  if (!(await meetingCard.count()))
+    await p
+      .locator(".gapFocus")
+      .getByRole("button", { name: /查看更多事项/ })
+      .click();
+  assert.equal(await meetingCard.count(), 1);
+  assert.match(await meetingCard.innerText(), /1 人日/);
+  await meetingCard.locator(".gapDaily summary").click();
+  await meetingCard.locator(".gapDayRow").first().waitFor();
+  assert.equal(await meetingCard.locator(".gapDayRow").count(), 5);
+  assert.match(
+    await meetingCard.locator(".gapDaily").innerText(),
+    /2027-01-11/,
+  );
   await click("待分配");
   await btn(p, "联调例会").waitFor();
   await click("月度波形");
@@ -135,6 +194,11 @@ try {
   assert.match(await p.locator(".waveDetails").innerText(), /0.046 人月/);
   await click("公共投入");
   await click("联调例会");
+  assert.ok(await undo(dialog).isDisabled(), "重新打开后不沿用草稿历史");
+  await dialog.getByLabel("投入方式").selectOption("fixed");
+  await p.keyboard.press("Control+z");
+  assert.equal(await dialog.getByLabel("投入方式").inputValue(), "rate");
+  assert.equal(await dialog.locator("form[data-draft]").count(), 0);
   await dialog.getByLabel("投入方式").selectOption("fixed");
   await plotOf(dialog).scrollIntoViewIfNeeded();
   const bounds = await plotOf(dialog).boundingBox();
@@ -147,6 +211,9 @@ try {
   );
   await p.mouse.down();
   await dragTo(7);
+  assert.ok(await undo(dialog).isDisabled(), "正在框选时不撤回已有草稿");
+  await p.keyboard.press("Control+z");
+  assert.equal(await dialog.getByLabel("投入方式").inputValue(), "fixed");
   await p.mouse.up();
   assert.equal(await dialog.getByLabel("覆盖范围").inputValue(), "custom");
   assert.equal(await dialog.getByLabel("开始日期").inputValue(), "2027-01-07");
@@ -159,13 +226,35 @@ try {
   assert.equal(await dialog.getByLabel("开始日期").inputValue(), "2027-01-06");
   assert.equal(await dialog.getByLabel("结束日期").inputValue(), "2027-01-13");
   assert.match(await dialog.locator(".overheadPreview").innerText(), /1 人日/);
+  await undo(dialog).click();
+  assert.equal(await dialog.getByLabel("开始日期").inputValue(), "2027-01-07");
+  await p.keyboard.press(redoKey);
+  assert.equal(await dialog.getByLabel("开始日期").inputValue(), "2027-01-06");
+  await undo(dialog).click();
+  await p.keyboard.press("Control+z");
+  assert.equal(
+    await dialog.getByLabel("项目阶段").inputValue(),
+    "alphas1",
+    "撤回框选应恢复原阶段关联",
+  );
+  await p.keyboard.press("Meta+z");
+  assert.equal(await dialog.getByLabel("投入方式").inputValue(), "rate");
+  assert.equal(await dialog.locator("form[data-draft]").count(), 0);
+  await dialog.getByLabel("投入方式").selectOption("fixed");
+  await dialog.getByLabel("覆盖范围").selectOption("custom");
+  const previousEnd = await dialog.getByLabel("结束日期").inputValue();
   await dialog.getByLabel("开始日期").fill("2027-01-04");
   await dialog.getByLabel("结束日期").fill("2027-01-04");
+  await p.keyboard.press("Control+z");
+  assert.equal(await dialog.getByLabel("结束日期").inputValue(), previousEnd);
+  assert.equal(await dialog.getByLabel("开始日期").inputValue(), "2027-01-04");
+  await p.keyboard.press(redoKey);
+  assert.equal(await dialog.getByLabel("结束日期").inputValue(), "2027-01-04");
   await dialog.getByLabel("总工作量").fill("1.01");
   await dialog.getByLabel("负责人").selectOption("p0");
   assert.match(
     await dialog.locator(".overheadPreview").innerText(),
-    /至少缺 0.01 人日/,
+    /缺口至少为 0.01 人日/,
   );
   assert.match(
     await dialog.locator(".overheadPreview").innerText(),
@@ -182,7 +271,7 @@ try {
     "人力总览",
     "特性投入",
     "月度波形",
-    "角色缺口",
+    "人力缺口",
     "待分配",
     "公共投入",
   ]) {
@@ -216,8 +305,16 @@ try {
   assert.equal(await form.getByLabel("开始日期").inputValue(), "2027-01-08");
   assert.equal(await form.getByLabel("结束日期").inputValue(), "2027-01-12");
   assert.equal(await form.getByLabel("总工作量").inputValue(), "1.01");
+  await undo(form).tap();
+  assert.equal(await form.getByLabel("开始日期").inputValue(), "2027-01-04");
+  assert.equal(await form.getByLabel("结束日期").inputValue(), "2027-01-04");
+  assert.ok(await undo(form).isDisabled());
+  await redo(form).tap();
+  assert.equal(await form.getByLabel("开始日期").inputValue(), "2027-01-08");
+  await undo(form).tap();
   await tapDate(9);
   await tapDate(10);
+  assert.ok(await redo(form).isDisabled(), "新操作应清除旧的重做分支");
   await form.getByText(/没有工作日，无法分摊/).waitFor();
   assert.equal(await form.getByLabel("覆盖范围").inputValue(), "custom");
   assert.equal(await btn(form, "保存").isDisabled(), true);
@@ -259,6 +356,8 @@ try {
   await finger.detach();
   assert.equal(await form.getByLabel("开始日期").inputValue(), "2027-01-07");
   assert.equal(await form.getByLabel("结束日期").inputValue(), "2027-01-16");
+  await undo(form).tap();
+  assert.equal(await form.getByLabel("项目阶段").inputValue(), "alphas2");
   await form.getByLabel("投入方式").selectOption("phases");
   await form.getByLabel("需求分析投入率（%）").fill("35");
   const toggle = btn(form, "切换阶段 需求分析");
@@ -266,9 +365,15 @@ try {
   assert.equal(await form.getByLabel("需求分析投入率（%）").inputValue(), "0");
   await toggle.tap();
   assert.equal(await form.getByLabel("需求分析投入率（%）").inputValue(), "35");
-  await fit(mobile, "dialog[open]");
+  await undo(form).tap();
+  assert.equal(await form.getByLabel("需求分析投入率（%）").inputValue(), "0");
+  await undo(form).tap();
+  assert.equal(await form.getByLabel("需求分析投入率（%）").inputValue(), "35");
+  await fit(mobile, "dialog[open], .overheadEditor footer");
   await shot(mobile, "phone");
   await btn(form, "取消").tap();
+  await mobile.keyboard.press("Control+z");
+  assert.equal(await form.getByLabel("需求分析投入率（%）").inputValue(), "35");
   await mobile
     .getByRole("alertdialog")
     .getByRole("button", { name: "继续编辑" })
@@ -284,6 +389,8 @@ try {
   assert.equal(phased.days, undefined);
   await form.getByText(/组版本已更新/).waitFor({ timeout: 12000 });
   assert.equal(await toggle.isDisabled(), true);
+  assert.ok(await undo(form).isDisabled());
+  await mobile.keyboard.press("Control+z");
   assert.equal(await btn(form, "保存").isDisabled(), true);
   assert.equal(await form.getByLabel("需求分析投入率（%）").inputValue(), "35");
   await btn(form, "放弃草稿并载入最新版").tap();
@@ -292,6 +399,8 @@ try {
     .getByRole("button", { name: "放弃修改" })
     .tap();
   assert.equal(await form.getByLabel("上线交付投入率（%）").inputValue(), "0");
+  assert.ok(await undo(form).isDisabled(), "重新载入必须清除旧草稿历史");
+  assert.ok(await redo(form).isDisabled());
   await mobile.close();
   const reader = await page(390, true);
   await btn(reader, "公共投入").tap();
@@ -305,8 +414,19 @@ try {
     "0",
   );
   assert.equal(await btn(reader.locator("dialog"), "保存").count(), 0);
+  assert.equal(await undo(reader.locator("dialog")).count(), 0);
   await reader.close();
   await click("联调例会");
+  await dialog.getByLabel("事项名称").fill("临时更名");
+  await btn(dialog, "删除").click();
+  await p.keyboard.press("Control+z");
+  assert.equal(await dialog.getByLabel("事项名称").inputValue(), "临时更名");
+  await btn(dialog, "取消删除").click();
+  await undo(dialog).click();
+  assert.equal(await dialog.getByLabel("事项名称").inputValue(), "联调例会");
+  await p.keyboard.press(redoKey);
+  assert.equal(await dialog.getByLabel("事项名称").inputValue(), "临时更名");
+  await undo(dialog).click();
   await btn(dialog, "删除").click();
   assert.deepEqual(await save("确认删除"), []);
   assert.deepEqual(errors, []);

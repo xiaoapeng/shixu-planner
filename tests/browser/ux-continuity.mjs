@@ -124,7 +124,7 @@ try {
         await p.screenshot({ path: "work/calendar-actions.png" });
       const last = p.locator(".months .month button").last();
       const state = await last.getAttribute("aria-label");
-      await btn(p, "撤回上一步").tap();
+      await btn(p, "撤销上一步").tap();
       assert.notEqual(await last.getAttribute("aria-label"), state);
       assert.equal(await p.locator(".calendarPanel[data-draft]").count(), 0);
       await last.tap();

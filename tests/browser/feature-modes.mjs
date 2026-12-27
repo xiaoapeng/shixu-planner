@@ -66,7 +66,7 @@ try {
   await add("未定人选的评审", "");
   await dialog.getByLabel("负责人").selectOption({ index: 1 });
   await start.fill("2027-01-06");
-  await dialog.getByLabel("工作量（人天）").fill("0.27");
+  await dialog.getByLabel("工作量（人日）").fill("0.27");
   await dialog.getByLabel("2027-01-06 精确投入").fill("0.12");
   await dialog.getByLabel("负责人").selectOption("");
   assert.equal(await start.inputValue(), "2027-01-06");
@@ -82,7 +82,7 @@ try {
     await dialog.getByLabel("2027-01-06 精确投入").inputValue(),
     "0.13",
   );
-  await button("人选与倒排", dialog).click();
+  await button("自动排期", dialog).click();
   await dialog.getByLabel("所需角色").fill("评审");
   const work = item(await submit(), "未定人选的评审");
   assert.equal(work.role, "评审");

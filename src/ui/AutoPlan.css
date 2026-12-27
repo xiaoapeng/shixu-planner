@@ -1,0 +1,250 @@
+.autoPlanEntry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  border: 1px solid #cadbf8;
+  background: linear-gradient(110deg, #eff5ff, #f8fbff);
+  border-radius: 14px;
+  padding: 17px;
+}
+.autoPlanEntry > svg {
+  color: #1e57c7;
+  width: 26px;
+  height: 26px;
+}
+.autoPlanEntry h3 {
+  margin: 0 0 3px;
+  font-size: 17px;
+}
+.autoPlanEntry small,
+.autoPlanInfo small,
+.autoPlanRows small {
+  display: block;
+  color: #546681;
+}
+.decisions .decisionIntro strong,
+.autoPlan {
+  overflow-wrap: anywhere;
+}
+.autoPlan {
+  font-variant-numeric: tabular-nums;
+}
+.autoPlanInfo,
+.autoPlanHead,
+.autoPlanSummary {
+  display: flex;
+  gap: 4px 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.autoPlanInfo > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.autoPlanInfo small {
+  margin-top: 5px;
+}
+.autoPlanSummary {
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: #224f96;
+  background: #eff5ff;
+}
+.autoPlanSummary button {
+  font-size: 13px;
+  min-height: 32px;
+}
+.autoPlanRows {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.autoPlanRows li {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.autoPlanRows li:first-child {
+  border: 0;
+  padding-top: 0;
+}
+.autoPlanRows li:last-child {
+  padding-bottom: 0;
+}
+.autoPlanRows small {
+  font-size: 12px;
+}
+.autoPlanHead {
+  font-size: 15px;
+}
+.autoPlanHead span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  color: #115a51;
+  font-weight: 600;
+}
+.autoPlanRows p,
+.autoPlanIssues {
+  color: #53647d;
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.autoPlanRows .autoPlanCaution,
+.autoPlanHead b,
+.autoPlanIssues,
+.autoPlanFooter [role="alert"] {
+  color: #954813;
+}
+.autoPlanHead b {
+  font-size: 13px;
+}
+.autoPlanCaution svg {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.autoPlanIssues {
+  padding: 10px 12px;
+  background: #fff6e7;
+  border-radius: 10px;
+}
+.autoPlanIssues summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.autoPlanFooter {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.autoPlanFooter div {
+  flex: 1 0 100%;
+  color: #53647d;
+  font-size: 13px;
+}
+@media (max-width: 610px) {
+  .autoPlanEntry {
+    grid-template-columns: 26px minmax(0, 1fr);
+    padding: 13px;
+    align-items: start;
+  }
+  .autoPlanEntry > button {
+    grid-column: 1 / -1;
+    min-height: 42px;
+  }
+  .body.autoPlan .autoPlanInfo > label {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    margin-top: 6px;
+  }
+  .autoPlan .autoPlanInfo input {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .autoPlanFooter [role="alert"] ~ .primary {
+    width: 100%;
+  }
+}
+.autoPlan:focus {
+  outline: none;
+}
+.autoPlanSummary small {
+  flex-basis: 100%;
+  color: #36587d;
+}
+.autoPlanOwners,
+.autoPlanLoads div,
+.autoPlanStatus {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.autoPlanOwners {
+  margin-top: 4px;
+}
+.autoPlanOwners span,
+.autoPlanLoads span {
+  background: white;
+  border: 1px solid #dce6f5;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.autoPlanAssigned {
+  margin-top: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #305581;
+}
+.autoPlanLoads {
+  font-size: 13px;
+  color: #395470;
+}
+.autoPlanLoads summary {
+  cursor: pointer;
+  color: #1d52be;
+  padding: 8px 0;
+}
+.autoPlanFooter .autoPlanStatus {
+  flex: 1 0 auto;
+  gap: 3px;
+}
+.autoPlanStatus span {
+  margin-right: 8px;
+}
+.autoPlanFooter > button:first-of-type {
+  margin-right: auto;
+}
+.autoPlanFooter .autoPlanStatus button {
+  margin: 0;
+}
+@media (max-width: 610px) {
+  .autoPlanFooter .autoPlanStatus {
+    flex-basis: 100%;
+  }
+  .autoPlanStatus span {
+    margin-right: auto;
+  }
+  .autoPlanFooter {
+    row-gap: 4px;
+  }
+  .autoPlanFooter > button {
+    font-size: 14px;
+    padding-inline: 11px;
+  }
+}
+.autoPlanRows .autoPlanAdd {
+  padding: 7px 0;
+  min-height: 40px;
+  font-size: 14px;
+}
+.autoPickTitle {
+  flex-wrap: wrap;
+}
+
+.body .autoPlanInfo .autoPlanNeedsOwner {
+  color: #975000;
+  font-weight: 500;
+}
+@media (max-width: 610px) {
+  dialog .body.autoPlan {
+    gap: 10px;
+  }
+  .body.autoPlan .autoPlanInfo small {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .autoPlan .autoPickPanel {
+    padding: 10px;
+  }
+  .autoPlan .autoPickPanel p {
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
+}

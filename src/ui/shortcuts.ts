@@ -1,3 +1,23 @@
+function keysFor(platform: string) {
+  const apple = /Mac|iP(ad|hone|od)/i.test(platform);
+  const windows = /^Win/i.test(platform);
+  const undo = apple ? "Meta+Z" : "Control+Z";
+  const redo = apple
+    ? "Meta+Shift+Z"
+    : windows
+      ? "Control+Y"
+      : "Control+Shift+Z";
+  return {
+    apple,
+    windows,
+    undo,
+    redo,
+    undoLabel: apple ? "⌘Z" : "Ctrl+Z",
+    redoLabel: apple ? "⌘⇧Z" : redo.replace("Control", "Ctrl"),
+  };
+}
+export const historyKeys = keysFor(globalThis.navigator?.platform ?? "");
+
 export function undoShortcut(e: KeyboardEvent, editing: boolean) {
   return (
     !editing &&
@@ -10,19 +30,54 @@ export function undoShortcut(e: KeyboardEvent, editing: boolean) {
     e.key.toLowerCase() === "z"
   );
 }
-export function handleUndo(e: KeyboardEvent, undo: () => void) {
+export function redoShortcut(
+  e: KeyboardEvent,
+  editing: boolean,
+  platform: string,
+) {
+  if (editing || e.defaultPrevented || e.isComposing || e.repeat || e.altKey)
+    return false;
+  const key = e.key.toLowerCase();
+  const { apple, windows } = keysFor(platform);
+  if (apple) return !!(e.metaKey && !e.ctrlKey && e.shiftKey && key === "z");
+  if (!e.ctrlKey || e.metaKey) return false;
+  return windows ? !e.shiftKey && key === "y" : !!e.shiftKey && key === "z";
+}
+
+export function handleUndo(
+  e: KeyboardEvent,
+  undo?: () => void,
+  redo?: () => void,
+  root?: HTMLElement | null,
+) {
   const t = e.target;
+  if (!(t instanceof HTMLElement) || root === null) return;
+  const owner = root?.closest("dialog[open]") ?? null;
   if (
-    !undoShortcut(
-      e,
-      t instanceof HTMLElement &&
-        (t.isContentEditable ||
-          !!t.closest('input,textarea,select,[role="textbox"]')),
-    )
+    (owner !== t.closest("dialog[open]") &&
+      !(
+        owner &&
+        t === document.body &&
+        document.querySelectorAll("dialog[open]").length === 1
+      )) ||
+    root?.querySelector('[data-gesture-active="true"]') ||
+    (!owner && document.querySelector("dialog[open]")) ||
+    root?.closest("[hidden],[inert]")
   )
     return;
+  const editing =
+    t.isContentEditable ||
+    !!t.closest(
+      'textarea,[role="textbox"],input:not([type=range],[type=checkbox],[type=radio],[type=date],[type=month],[type=button],[type=submit])',
+    );
+  const action = undoShortcut(e, editing)
+    ? undo
+    : redoShortcut(e, editing, navigator.platform)
+      ? redo
+      : undefined;
+  if (!action) return;
   e.preventDefault();
-  undo();
+  action();
 }
 
 export function wheelAction(e: WheelEvent, directZoom: boolean) {

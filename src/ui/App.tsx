@@ -9,7 +9,7 @@ import {
 import { MyTasks } from "./MyTasks";
 import { ImpactDialog, type Review } from "./Impact";
 import { protectionError } from "../domain/protection";
-import { dependencyWarnings } from "../domain/dependencies";
+import { dependencyChanges } from "../domain/dependencies";
 import React, { useEffect, useState, useRef, useMemo } from "react";
 import {
   ChevronDown,
@@ -317,12 +317,12 @@ function ProjectHead() {
           {s.planning && p.id && (
             <button
               className="btn projectAction decisionTrigger"
-              aria-label="排期决策"
-              title="排期决策"
+              aria-label="排期工具"
+              title="排期工具"
               onClick={() => open("decisions")}
             >
               <Workflow />
-              <span>排期决策</span>
+              <span>排期工具</span>
             </button>
           )}
           {p.id && (
@@ -378,6 +378,43 @@ function ProjectHead() {
     </>
   );
 }
+type SavedStep = {
+  rev: number;
+  data: Data;
+  direction: "undo" | "redo";
+  canRepeat: boolean;
+};
+
+// A second save must never replay a grant change, a protected decision or
+// an execution event. Only ordinary plan edits may be repeated after undo.
+function protectedState(data: Data) {
+  return JSON.stringify([
+    data.people.map((person) => person.id),
+    data.projects.map((project) => [
+      project.id,
+      project.review,
+      project.freezeUntil,
+      containers(project).flatMap((feature) =>
+        feature.tasks
+          .filter(
+            (t) =>
+              t.locked ||
+              t.actual ||
+              t.delivery?.actual ||
+              t.delivery?.repairing,
+          )
+          .map((t) => [
+            t.id,
+            t.locked,
+            t.actual,
+            t.delivery?.actual,
+            t.delivery?.repairing,
+          ]),
+      ),
+    ]),
+  ]);
+}
+
 export default function App() {
   useSessionNavigation();
   const [s, setS] = useState<State | null>(null),
@@ -391,7 +428,7 @@ export default function App() {
     [saving, saveFlag] = useState(false),
     [offline, off] = useState(false),
     [live, setLive] = useState(false),
-    [previous, prev] = useState<{ rev: number; data: Data } | null>(null);
+    [previous, prev] = useState<SavedStep | null>(null);
   const [filter, setFilter] = useState<Filter>({}),
     [query, setQuery] = useState(""),
     [anchor, anchorAt] = useState(""),
@@ -482,8 +519,13 @@ export default function App() {
       setUpdates([]);
       tell("");
     }
-    if (now.current && now.current.me.id !== x.me.id) {
+    if (
+      now.current?.revision !== x.revision ||
+      now.current.id !== x.id ||
+      now.current.me.id !== x.me.id
+    )
       prev(null);
+    if (now.current && now.current.me.id !== x.me.id) {
       setModal({ kind: "" });
     }
     now.current = x;
@@ -566,7 +608,7 @@ export default function App() {
         joined[0]?.id;
       if (route.group && !joined.some((g) => g.id === route.group))
         throw new Error(
-          "工作组不存在或你尚未加入。请在工作组列表中确认访问权限。",
+          "工作组不存在或当前账号尚未加入。请在工作组列表中确认访问权限。",
         );
       if (id) await selectGroup(id, false, route);
       else setChoose(true);
@@ -580,7 +622,7 @@ export default function App() {
     if (!group) return;
     const path = routePath({
       group,
-      project: view === "我的任务" ? "" : p.id,
+      project: p.id,
       view,
     });
     if (location.pathname + location.search !== path) {
@@ -735,15 +777,20 @@ export default function App() {
         : undefined,
     );
   }, [group, s?.me.id]);
-  useUndo(
+  const step =
+    !calendarDirty &&
+    !saving &&
     !modal.kind &&
-      !choose &&
-      !saving &&
-      view !== "工作日历" &&
-      s &&
-      previous?.rev === s.revision
-      ? () => undo()
-      : undefined,
+    !choose &&
+    previous?.rev === s?.revision
+      ? previous
+      : null;
+  const undoable = step?.direction === "undo";
+  const redo = step?.direction === "redo" ? replay : undefined;
+  // The calendar owns both shortcuts until its local draft history is empty.
+  useUndo(
+    view !== "工作日历" && undoable ? replay : undefined,
+    view !== "工作日历" ? redo : undefined,
   );
   if (!s) {
     if (choose) return <Groups select={selectGroup} />;
@@ -848,7 +895,7 @@ export default function App() {
     action: string,
     mutate: (data: Data) => void,
     keep = false,
-    undoing: boolean | "publish" | "snapshot" | "restore" = false,
+    operation?: "undo" | "redo" | "publish" | "snapshot" | "restore",
   ) => {
     if (busy.current) return false;
     if (now.current !== s) {
@@ -862,21 +909,30 @@ export default function App() {
       const data = structuredClone(s.data);
       setSaveError("");
       mutate(data);
-      if (!undoing || undoing === "restore") {
-        const issues = dependencyWarnings(s.data, data);
-        if (issues.length) {
+      const checkImpact =
+        !operation || operation === "restore" || operation === "redo";
+      if (checkImpact) {
+        const { issues, overruns } = dependencyChanges(s.data, data);
+        if (issues.length || overruns.length) {
           const day = today();
           const selection = await new Promise<Map<string, string> | null>(
             (resolve) =>
-              showReview({ action, data, issues, day, decide: resolve }),
+              showReview({
+                action,
+                data,
+                issues,
+                overruns,
+                day,
+                decide: resolve,
+              }),
           );
           showReview(null);
           if (!selection) {
-            setSaveError("已返回调整，计划未变。");
+            setSaveError("已取消本次调整，原计划保持不变。");
             return false;
           }
           if (selection.size) {
-            if (day !== today()) throw Error("日期已变，请重新预演");
+            if (day !== today()) throw Error("日期已更新，请重新计算");
             for (const project of data.projects)
               for (const f of containers(project))
                 for (const task of f.tasks) {
@@ -892,19 +948,18 @@ export default function App() {
       if (!s.featureTree && (hasTreeData(data) || hasTreeData(s.data)))
         throw Error("当前服务版本无法保存多层特性，请升级服务后刷新");
       // A new protection can make it impossible to restore the original plan.
-      const irreversible =
-        (!undoing || undoing === "restore") && protectionError(data, s.data);
+      const irreversible = checkImpact && protectionError(data, s.data);
       if (
         irreversible &&
         !window.confirm(
           "本次保存会锁定排期或冻结投入，无法直接撤销。\n" +
             irreversible +
-            "。\n可以取消，先保存排期，再单独设置保护。仍要一起保存吗？",
+            "。\n如需保留撤销排期的选项，请取消本次操作，先保存排期，再单独设置保护。确认同时保存吗？",
         )
       )
         return false;
       const restoreDeleted =
-        undoing === true &&
+        operation === "undo" &&
         data.projects.some((p) => !s.data.projects.some((q) => q.id === p.id));
       // Date and calendar changes can redistribute reservations even when
       // their definitions stay unchanged. Keep drag-to-save uninterrupted.
@@ -935,14 +990,13 @@ export default function App() {
       }
       const record = { group: s.id, revision: s.revision, reason: action };
       const x =
-        undoing === "publish"
+        operation === "publish"
           ? await api("publish", { ...record, data })
-          : undoing === "snapshot"
+          : operation === "snapshot"
             ? await api("snapshot", record)
             : await api("save", {
-                ...(undoing === "restore"
-                  ? { restorePlan: true, viewer: s.me.id }
-                  : {}),
+                viewer: s.me.id,
+                ...(operation === "restore" ? { restorePlan: true } : {}),
                 ...(restoreDeleted ? { restoreDeleted: true } : {}),
                 group: s.id,
                 data,
@@ -958,15 +1012,27 @@ export default function App() {
           (p.review?.baseline && !before?.baseline)
         );
       });
-      prev(
-        undoing === true ||
-          undoing === "snapshot" ||
-          irreversible ||
-          lockedBaseline
-          ? null
-          : { data: s.data, rev: x.revision },
-      );
       receive(x);
+      const undoing = operation === "undo";
+      const remember =
+        x.id === s.id &&
+        x.me.id === s.me.id &&
+        operation !== "snapshot" &&
+        !irreversible &&
+        !lockedBaseline &&
+        (!undoing || previous?.canRepeat);
+      prev(
+        remember
+          ? {
+              rev: x.revision,
+              data: s.data,
+              direction: undoing ? "redo" : "undo",
+              canRepeat:
+                (!operation || operation === "redo") &&
+                protectedState(s.data) === protectedState(x.data),
+            }
+          : null,
+      );
       if (!keep) {
         document
           .querySelector("dialog [data-draft]")
@@ -992,7 +1058,7 @@ export default function App() {
       if (modal.kind)
         setSaveError(
           (["task", "feature"].includes(modal.kind)
-            ? "未能保存，草稿仍在。"
+            ? "保存失败，已保留当前草稿。"
             : "") + reason,
         );
       notify(reason);
@@ -1001,6 +1067,7 @@ export default function App() {
         "status" in e &&
         (e.status === 409 || e.status === 403)
       ) {
+        prev(null);
         // Keep mounted editor state while fetching the version it must reconcile.
         try {
           receive(await api("read", { group: s.id }));
@@ -1026,15 +1093,14 @@ export default function App() {
     const d = date || i.start || i.project.from;
     setAnchor(add(d, -((week(d) + 6) % 7)));
   }
-  const undoable = !calendarDirty && !saving && previous?.rev === s.revision;
-  function undo() {
-    if (undoable)
-      change(
-        "撤销上次修改",
-        (d) => Object.assign(d, previous!.data),
-        false,
-        true,
-      );
+  function replay() {
+    if (!step) return;
+    void change(
+      step.direction === "undo" ? "撤销上次修改" : "重做上次修改",
+      (d) => Object.assign(d, structuredClone(step.data)),
+      false,
+      step.direction,
+    );
   }
   const ctx: Ctx = {
     saveError,
@@ -1059,7 +1125,7 @@ export default function App() {
       localStorage.setItem("sx-unit", months ? "days" : "months");
       swap(!months);
     },
-    unit: months ? "人月" : "人天",
+    unit: months ? "人月" : "人日",
     amount: (n) => amount(n, months),
     filter,
     setFilter,
@@ -1076,8 +1142,9 @@ export default function App() {
     clearFocus,
     full,
     toggleFull: () => fuller(!full),
-    undo,
+    undo: replay,
     undoable,
+    redo,
   };
   return (
     <Context.Provider value={ctx}>
@@ -1115,7 +1182,7 @@ export default function App() {
               </>
             ) : (
               <div className="empty panel">
-                请用个人账号登录新版服务查看我的任务。
+                请使用个人账号登录新版服务，查看「我的任务」。
               </div>
             )
           ) : view === "人力管理" ? (
@@ -1128,10 +1195,10 @@ export default function App() {
               {!p.id ? (
                 <div className="empty panel">
                   <Layers3 size={36} />
-                  <h2>这个组还没有项目</h2>
+                  <h2>当前工作组暂无项目</h2>
                   <p>
                     {manager
-                      ? "先创建项目，再添加特性。"
+                      ? "创建项目后即可添加特性。"
                       : "请联系组管理者创建项目。"}
                   </p>
                 </div>
@@ -1151,14 +1218,14 @@ export default function App() {
       {msg && (
         <div className="toast" role="status" onClick={() => tell("")}>
           {msg}
-          {undoable && !modal.kind && (
+          {step && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                undo();
+                replay();
               }}
             >
-              撤销
+              {undoable ? "撤销" : "重做"}
             </button>
           )}
         </div>

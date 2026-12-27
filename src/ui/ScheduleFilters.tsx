@@ -134,7 +134,7 @@ export function ScheduleFilters({ rows, matched, total, change }: Props) {
                 )}
               </div>
               <p className="hint">
-                同组任选，跨组同时满足。数字已计入其他组的条件。
+                同一维度满足任一条件即可，不同维度须同时满足。各选项的数量已考虑其他维度的筛选条件。
               </p>
               {fields.map((field) => {
                 const values = [

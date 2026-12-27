@@ -1,0 +1,362 @@
+.phaseFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #dbe4f2;
+  background: white;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #243550;
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.phaseFields > * {
+  min-width: 0;
+}
+.phaseFields p {
+  font-size: 12px;
+  color: #546682;
+}
+.phaseFields p.red {
+  color: #b53024;
+}
+.phaseSummary,
+.summaryDependencies > summary .phaseSummary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0;
+  font-size: 13px;
+  color: #475f84;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 0;
+}
+button.phaseSummary {
+  padding: 9px 10px;
+  background: #f2f6ff;
+  color: #234ea7;
+  border-radius: 9px;
+  width: 100%;
+  margin-bottom: 12px;
+}
+button.phaseSummary:hover {
+  background: #e5efff;
+}
+.phaseSummary b {
+  flex: 1;
+  min-width: 0;
+  color: #194eae;
+}
+.bandHead,
+.bandHead strong,
+.bandChoice,
+.bandMore,
+.bandReplace,
+.phaseOffset,
+.phaseOffset > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.bandHead {
+  justify-content: space-between;
+}
+.bandHead strong {
+  font-size: 14px;
+  flex: none;
+}
+.bandHead svg,
+.phaseSummary svg {
+  color: #3064c5;
+}
+.bandHead .select {
+  max-width: 55%;
+  min-width: 0;
+}
+.bandHead .select select {
+  padding-block: 0;
+  height: 32px;
+  font-size: 13px;
+  border: 0;
+  background: #f1f5fc;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.phaseBand {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 106px), 1fr));
+  gap: 6px;
+  padding: 2px;
+  max-height: 236px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.phaseBand button {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  background: #f7f9fd;
+  color: #32445f;
+  border: 1px solid #dfe6f0;
+  border-radius: 9px;
+  padding: 11px 4px 8px;
+  font-size: 13px;
+  line-height: 1.35;
+  transition: none;
+}
+.phaseBand button::before {
+  content: "";
+  height: 3px;
+  position: absolute;
+  top: 0;
+  left: 18%;
+  right: 18%;
+  background: var(--accent);
+  border-radius: 0 0 4px 4px;
+}
+.phaseBand button span {
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.phaseBand button small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #576b87;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: normal;
+}
+.phaseBand button[aria-pressed="true"] {
+  color: #104ec4;
+  background: #edf4ff;
+  border-color: #3872ec;
+  box-shadow: inset 0 0 0 0.5px #3872ec;
+}
+.phaseBand button[aria-pressed="true"]::before {
+  background: #3872ec;
+}
+.phaseBand button[aria-pressed="true"] small {
+  color: #2255b3;
+}
+.phaseBand button svg {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: #2864dc;
+  color: white;
+  border-radius: 50%;
+  padding: 1px;
+  stroke-width: 3;
+}
+.phaseBand button:focus-visible,
+.bandMore:focus-visible {
+  outline: 2px solid #172f58;
+  outline-offset: 0;
+}
+.phaseBand button:disabled {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .phaseBand button:enabled:hover {
+    background: #eef4ff;
+    border-color: #85a5ec;
+  }
+}
+.bandChoice {
+  line-height: 1.5;
+  color: #526582;
+}
+.bandChoice strong {
+  flex: 1;
+  min-width: 0;
+  color: #174cb1;
+}
+.bandChoice button,
+.bandMore {
+  font-size: 13px;
+  color: #225acb;
+  border-radius: 6px;
+  min-height: 30px;
+  padding: 0 3px;
+  flex: none;
+}
+.bandMore {
+  gap: 3px;
+}
+.bandChoice button:hover,
+.bandMore:hover {
+  background: #f0f5ff;
+}
+.bandMore[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.bandStatus {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #f4f7fd;
+}
+.bandStatus div {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.bandStatus span {
+  font-size: 12px;
+  color: #536682;
+}
+.bandStatus b {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bandAdvanced,
+.bandLegacy {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.bandAdvanced {
+  justify-items: start;
+}
+.phaseOffset {
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.phaseOffset > div {
+  border: 1px solid #c9d5e8;
+  border-radius: 8px;
+  gap: 0;
+  overflow: hidden;
+}
+.phaseOffset input[type="number"] {
+  width: 46px;
+  min-width: 0;
+  height: 36px;
+  border-radius: 0;
+  border: 0;
+  border-inline: 1px solid #d8e0ee;
+  text-align: center;
+  padding: 0;
+  appearance: textfield;
+  font-size: 15px;
+  font-weight: 600;
+}
+.phaseOffset input::-webkit-inner-spin-button,
+.phaseOffset input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.phaseOffset button {
+  width: 36px;
+  height: 36px;
+  color: #235bbb;
+  background: #f7faff;
+}
+.phaseOffset button:enabled:hover {
+  background: #e3edff;
+}
+.phaseOffset :focus-visible {
+  outline: 2px solid #3872ec;
+  outline-offset: -2px;
+}
+.bandReplace {
+  flex-wrap: wrap;
+  padding: 10px;
+  background: #fff6e2;
+  border-radius: 8px;
+}
+.bandReplace p {
+  width: 100%;
+}
+.bandLegacy .select,
+.bandLegacy select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+@container (max-width:340px) {
+  .phaseBand {
+    gap: 5px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bandStatus {
+    padding: 9px 6px;
+    grid-template-columns: 1fr 1fr;
+    justify-items: center;
+    gap: 5px;
+  }
+  .bandStatus b {
+    font-size: 13px;
+  }
+  .bandStatus .bandMore {
+    grid-column: 1/-1;
+    min-height: 30px;
+    width: 100%;
+    border-top: 1px solid #dbe5f7;
+    border-radius: 0;
+    padding-top: 4px;
+  }
+  .phaseOffset {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .phaseOffset input[type="number"] {
+    width: 40px;
+  }
+  .phaseOffset button {
+    width: 34px;
+  }
+  .phaseOffset > div {
+    margin-left: auto;
+  }
+  .bandAdvanced {
+    justify-items: stretch;
+  }
+}
+@container (max-width:218px) {
+  .phaseOffset span:last-child {
+    display: none;
+  }
+  .phaseOffset span:first-child::after {
+    content: "（工作日）";
+  }
+  .phaseBand {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 680px) {
+  .phaseFields {
+    gap: 7px;
+    padding: 8px;
+  }
+  .phaseFields .phaseOffset input[type="number"] {
+    height: 40px;
+    font-size: 16px;
+  }
+  .phaseOffset button {
+    height: 40px;
+  }
+  .bandHead .select select,
+  .bandChoice button {
+    min-height: 36px;
+  }
+}

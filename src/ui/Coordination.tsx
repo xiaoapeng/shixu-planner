@@ -1,3 +1,4 @@
+import { historyKeys } from "./shortcuts";
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import { baselineComparison, ImpactList } from "./Impact";
 import { varianceLabel } from "../domain/timeline";
@@ -9,7 +10,15 @@ import React, {
   useEffect,
   useLayoutEffect,
 } from "react";
-import { ArrowUp, ArrowDown, Copy, LockKeyhole, RotateCcw } from "lucide-react";
+import {
+  ArrowUp,
+  ArrowDown,
+  Copy,
+  LockKeyhole,
+  RotateCcw,
+  Undo2,
+  Redo2,
+} from "lucide-react";
 import {
   analyze,
   forecastDue,
@@ -29,9 +38,18 @@ import {
   type Strategy,
 } from "../domain/scenarios";
 import { Dialog, Select, usePlan } from "./common";
+import { useDraftUndo } from "./useDraftUndo";
 
 function commitment(s: State, item: Item) {
   return baselineNode(projectBaseline(s, item.project), item.task.id);
+}
+const strategyLabels: Record<Strategy, string> = {
+  保交期: "优先保障交期",
+  少延期: "减少延期",
+  少调整: "减少调整",
+};
+function strategyName(strategy?: Strategy) {
+  return strategy ? strategyLabels[strategy] : "自定义";
 }
 type Choice = { linked?: boolean; ids: string[]; strategy?: Strategy };
 const letter = (i: number) => String.fromCharCode(i + 65);
@@ -125,6 +143,23 @@ export function Coordination({ owner }: { owner: string }) {
   );
   const stale =
     base.revision !== s.revision || base.id !== s.id || now !== today();
+  const root = useRef<HTMLDivElement>(null);
+  const history = useDraftUndo(
+    { choices, active, target, selectedDate },
+    (snapshot) => {
+      set(snapshot.choices);
+      pick(snapshot.active);
+      aim(snapshot.target);
+      due(snapshot.selectedDate);
+      explain(undefined);
+      fail("");
+    },
+    {
+      enabled: !busy && !review && !stale && !!s.planning,
+      scope: JSON.stringify([s.id, s.me.id, owner, base.revision, now]),
+      root,
+    },
+  );
   const items = [...m.items.values()].filter(
     (i) => i.task.owner === owner && i.end && !i.task.mode,
   );
@@ -250,6 +285,13 @@ export function Coordination({ owner }: { owner: string }) {
     return { dates: axis, from, to };
   }, [plans, m, owner, base, result]);
   function update(v: string[], strategy?: Strategy) {
+    if (
+      strategy === choice.strategy &&
+      v.length === ids.length &&
+      v.every((id, i) => id === ids[i])
+    )
+      return;
+    history.record(true);
     set(
       choices.map((x, i) =>
         i === active ? { ids: v, strategy, linked: x.linked } : x,
@@ -268,6 +310,7 @@ export function Coordination({ owner }: { owner: string }) {
     fail("");
   }
   function refresh() {
+    history.clear();
     const day = today();
     const latest = analyze(s.data);
     const removed = new Set<string>();
@@ -291,7 +334,7 @@ export function Coordination({ owner }: { owner: string }) {
     );
     inform(
       removed.size
-        ? "重新预演时已从方案中移除 " +
+        ? "重新计算时已从方案中移除 " +
             removed.size +
             " 项无法调整的任务，请核对剩余选择。"
         : "",
@@ -327,6 +370,7 @@ export function Coordination({ owner }: { owner: string }) {
       base.baselines,
     );
     if (best.error) return fail(best.error);
+    history.record(true);
     set([...choices, { ids: best.ids, strategy, linked: choice.linked }]);
     select(choices.length);
   }
@@ -352,7 +396,7 @@ export function Coordination({ owner }: { owner: string }) {
   async function publish() {
     if (blocked || !review || !reason.trim()) return;
     if (now !== today()) {
-      fail("日期已更新，请重新预演");
+      fail("日期已更新，请重新计算");
       return;
     }
     wait(true);
@@ -384,13 +428,13 @@ export function Coordination({ owner }: { owner: string }) {
       }}
       wide
     >
-      <div className="body trial" data-draft={dirty || undefined}>
+      <div className="body trial" ref={root} data-draft={dirty || undefined}>
         {stale ? (
           <div className="trialWarning" role="alert">
             计划版本或日期已更新（V{base.revision} → V{s.revision}
             ）。保留仍可调整的任务，重新核对后再发布。
             <button className="btn" onClick={refresh}>
-              重新预演
+              重新计算
             </button>
           </div>
         ) : !s.planning ? (
@@ -403,20 +447,46 @@ export function Coordination({ owner }: { owner: string }) {
               </strong>
               <small>
                 基于 V{base.revision} ·{" "}
-                {review ? "只提交以下变化" : "草稿仅本次可见"}
+                {review ? "只提交以下变化" : "草稿仅在当前窗口有效"}
               </small>
               {!review && (
-                <button
-                  className="btn push"
-                  disabled={choices.length >= 6}
-                  onClick={() => {
-                    set([...choices, { ids: [...ids], linked: choice.linked }]);
-                    select(choices.length);
-                  }}
-                >
-                  <Copy />
-                  复制方案
-                </button>
+                <div className="trialTools push">
+                  <button
+                    className="icon"
+                    aria-label="撤销试排调整"
+                    title={"撤销试排调整（" + historyKeys.undoLabel + "）"}
+                    aria-keyshortcuts={historyKeys.undo}
+                    disabled={!history.canUndo}
+                    onClick={history.undo}
+                  >
+                    <Undo2 />
+                  </button>
+                  <button
+                    className="icon"
+                    aria-label="重做试排调整"
+                    title={"重做试排调整（" + historyKeys.redoLabel + "）"}
+                    aria-keyshortcuts={historyKeys.redo}
+                    disabled={!history.canRedo}
+                    onClick={history.redo}
+                  >
+                    <Redo2 />
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={choices.length >= 6}
+                    onClick={() => {
+                      history.record(true);
+                      set([
+                        ...choices,
+                        { ids: [...ids], linked: choice.linked },
+                      ]);
+                      select(choices.length);
+                    }}
+                  >
+                    <Copy />
+                    复制方案
+                  </button>
+                </div>
               )}
             </div>
             {notice && !review && (
@@ -431,7 +501,7 @@ export function Coordination({ owner }: { owner: string }) {
                 ref={summary}
                 tabIndex={-1}
               >
-                <strong>将一起发布 {result.changes.size} 项调整</strong>
+                <strong>即将发布 {result.changes.size} 项调整</strong>
                 <p>
                   涉及 {new Set(visible.map((i) => i.project.id)).size} 个项目、
                   {
@@ -442,14 +512,12 @@ export function Coordination({ owner }: { owner: string }) {
                   {result.model.conflicts.length} 人次。
                 </p>
                 <p>
-                  只调整下方工作的日期或逐日投入，原负责人、工作量和基线不变。其他成员将看到新排期。
+                  仅调整以下任务的日期或逐日投入，原负责人、工作量和基线不变。其他成员将看到新排期。
                 </p>
               </div>
             )}
             {items.some((i) => i.overhead) && (
-              <p>
-                已预留公共投入，试排不会移动这些占用。可在「项目人力」中调整。
-              </p>
+              <p>试排保留公共投入。如需调整，请前往「项目人力」。</p>
             )}
             <div className="trialChoices" ref={cards}>
               <div>
@@ -465,7 +533,7 @@ export function Coordination({ owner }: { owner: string }) {
                   onClick={() => select(j)}
                 >
                   <strong>
-                    方案 {letter(j)} · {choices[j].strategy || "自定义"}
+                    方案 {letter(j)} · {strategyName(choices[j].strategy)}
                   </strong>
                   <span>
                     {v.error
@@ -476,7 +544,9 @@ export function Coordination({ owner }: { owner: string }) {
                     全组超载 {v.group} 次 · 合计延期 {v.delay} 日
                   </small>
                   {!v.error && (hasGoals || !!v.breaches) && (
-                    <small>基线延期新增或加重 {v.breaches} 个节点</small>
+                    <small>
+                      相对基线新增延期或延期加重 {v.breaches} 个节点
+                    </small>
                   )}
                 </button>
               ))}
@@ -484,7 +554,7 @@ export function Coordination({ owner }: { owner: string }) {
             {result.breaches > 0 && (
               <p className="trialWarning" role="status">
                 较原计划，{result.breaches}{" "}
-                个准出或交付节点的基线延期新增或加重，合计增加{" "}
+                个准出或交付节点相对基线新增延期或延期加重，合计增加{" "}
                 {result.breachDays} 工作日。按各项目的基线日历计算。
               </p>
             )}
@@ -496,6 +566,7 @@ export function Coordination({ owner }: { owner: string }) {
                       type="checkbox"
                       checked={!!choice.linked}
                       onChange={(e) => {
+                        history.record(true);
                         fail("");
                         set(
                           choices.map((x, i) =>
@@ -511,14 +582,15 @@ export function Coordination({ owner }: { owner: string }) {
                 )}
                 <div className="trialAim">
                   <Select
-                    aria-label="优先保护的任务"
+                    aria-label="优先保障的任务"
                     value={target}
                     onChange={(e) => {
+                      history.record(true);
                       aim(e.target.value);
                       due(undefined);
                     }}
                   >
-                    <option value="">选择要保的交期（可选）</option>
+                    <option value="">选择优先任务（可选）</option>
                     {items
                       .filter((i) => !i.task.actual && !i.overhead)
                       .map(({ task: t }) => (
@@ -534,7 +606,10 @@ export function Coordination({ owner }: { owner: string }) {
                       min="2000-01-01"
                       max="2099-12-31"
                       value={date}
-                      onChange={(e) => due(e.target.value)}
+                      onChange={(e) => {
+                        history.record();
+                        due(e.target.value);
+                      }}
                     />
                   )}
                 </div>
@@ -549,7 +624,10 @@ export function Coordination({ owner }: { owner: string }) {
                       <button
                         type="button"
                         className="plain blue"
-                        onClick={() => due(undefined)}
+                        onClick={() => {
+                          history.record(true);
+                          due(undefined);
+                        }}
                       >
                         恢复默认日期
                       </button>
@@ -558,7 +636,7 @@ export function Coordination({ owner }: { owner: string }) {
                 ) : (
                   hasGoals && (
                     <small>
-                      未指定优先交期时，「保交期」会兼顾各项目的准出和完整交付基线。
+                      未指定优先交期时，「优先保障交期」会兼顾各项目的准出和完整交付基线。
                     </small>
                   )
                 )}
@@ -583,16 +661,17 @@ export function Coordination({ owner }: { owner: string }) {
                     <button
                       className="plain"
                       onClick={() => {
+                        history.record(true);
                         set(choices.filter((_, j) => j !== active));
                         select(Math.max(0, active - 1));
                       }}
                     >
-                      移除本案
+                      移除方案
                     </button>
                   )}
                 </div>
                 <div className="trialTools">
-                  <small>用勾选项生成新方案</small>
+                  <small>根据所选任务生成方案</small>
                   {(["保交期", "少延期", "少调整"] as const).map((k) => (
                     <button
                       key={k}
@@ -604,7 +683,7 @@ export function Coordination({ owner }: { owner: string }) {
                       }
                       onClick={() => suggest(k)}
                     >
-                      {k}
+                      {strategyLabels[k]}
                     </button>
                   ))}
                 </div>
@@ -617,10 +696,10 @@ export function Coordination({ owner }: { owner: string }) {
                         : "减少新增或加重的基线延期节点"
                       : choice.strategy === "少延期"
                         ? hasGoals
-                          ? "减少基线延期增加的工作日，再比较原计划延期"
-                          : "减少合计延期工作日"
+                          ? "减少相对基线新增的延期天数，再比较相对原计划的延期天数"
+                          : "减少延期总天数"
                         : "减少变更任务数，保留原负责人"}
-                    。只比较勾选范围内的组合和顺序，大计划抽样比较。可放宽顺序或增加可调整项。
+                    。仅比较所选任务的组合与顺序。任务较多时采用抽样比较。
                   </small>
                 )}
               </div>
@@ -635,15 +714,15 @@ export function Coordination({ owner }: { owner: string }) {
               >
                 {goal.task.name} · 目标 {date} ·{" "}
                 {result.gap
-                  ? "尚差 " +
+                  ? "仍缺 " +
                     result.gap +
-                    " 人日，可调整范围或在「人选与倒排」查找支援"
+                    " 人日。请调整试排范围，或在执行项的「自动排期」中查找可用成员"
                   : overTarget
-                    ? "研发人日已排完，预计完整交付 " +
+                    ? "研发投入已安排，预计完整交付日为 " +
                       dueDate +
                       "，请核对准出与测试周期"
                     : unresolved
-                      ? "交期内仍有冲突，需先释放容量"
+                      ? "交期内仍有冲突，请先调整人力分配"
                       : "按当前投入可按期完成"}
               </div>
             )}
@@ -663,7 +742,7 @@ export function Coordination({ owner }: { owner: string }) {
             {!!result.cascade.size && (
               <div className="dependencyHint">
                 {result.error ? (
-                  "以下为模拟结果。有工作受阻，整批都不会发布。"
+                  "存在受阻任务。以下结果仅供预览，当前方案无法发布。"
                 ) : (
                   <>
                     本方案包含 {result.cascade.size}{" "}
@@ -694,10 +773,10 @@ export function Coordination({ owner }: { owner: string }) {
             </div>
             {!review && (
               <small>
-                前置优先，其余按勾选顺序分配余量。
+                优先安排前置任务，其余任务按勾选顺序分配可用人力。
                 {choice.linked
                   ? "允许必要的下游顺延，自动避让已安排的人力。"
-                  : "未勾选的任务不动。"}
+                  : "未选任务的排期保持不变。"}
                 保留历史及冻结投入。全组超载按每人每天一次计。
               </small>
             )}
@@ -712,6 +791,7 @@ export function Coordination({ owner }: { owner: string }) {
                   end = forecastDue(t, j.end);
                 const bases = baselineComparison(base, p, t, j.end, j.release);
                 const diff = compareDue(initial, end, base.data.calendar);
+                const deadline = risks.get(id)?.deadlines[0];
                 const mark = risks
                   .get(t.id)
                   ?.marks.slice()
@@ -749,7 +829,9 @@ export function Coordination({ owner }: { owner: string }) {
                               .get(id)
                               ?.rules.map(
                                 (r) =>
-                                  r.source.name +
+                                  (r.source.phase
+                                    ? r.source.path
+                                    : r.source.name) +
                                   (r.gate ? " · 准出 " : " ") +
                                   r.type +
                                   (r.lag ? " +" + r.lag + " 工作日" : ""),
@@ -809,6 +891,11 @@ export function Coordination({ owner }: { owner: string }) {
                         ))}
                       {end > p.to && (
                         <small className="red">超出项目结束日 {p.to}</small>
+                      )}
+                      {deadline && (
+                        <small className={end > deadline.date ? "red" : ""}>
+                          阶段截止「{deadline.name}」{deadline.date}
+                        </small>
                       )}
                       {mark && end > mark.date && (
                         <small className="red">
@@ -899,7 +986,7 @@ export function Coordination({ owner }: { owner: string }) {
                 发布原因
                 <input
                   ref={reasonField}
-                  placeholder="说明保住了哪次交付，受影响的项目如何协调"
+                  placeholder="请说明优先保障的交付目标及相关项目的调整安排"
                   maxLength={100}
                   value={reason}
                   onChange={(e) =>

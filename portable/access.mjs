@@ -109,30 +109,30 @@ function loginPage(res, mode, message = "", back = "") {
   page(
     res,
     `
-  <p>${setup ? "首位成功提交的人将设置超级管理员 admin 的密码。请妥善保管。" : register ? "从管理员获取一次性邀请码。注册后默认只读。" : "使用个人账号或超级管理员 admin 登录。"}</p>
+  <p>${setup ? "首次提交成功后，所设密码将成为超级管理员 admin 的登录密码。请妥善保管。" : register ? "从管理员获取一次性邀请码。注册后默认只读。" : "使用个人账号或超级管理员 admin 登录。"}</p>
   <form method="post" action="/member">
     <input type="hidden" name="mode" value="${mode}">
     <input type="hidden" name="back" value="${safe(encodeURIComponent(back))}">
     <label>账号<input name="name" autocomplete="username" required minlength="2" maxlength="32" ${setup ? 'value="admin" readonly' : ""}></label>
     <label>${setup ? "管理员密码" : "密码"}<input type="password" name="password" required minlength="9" maxlength="128" autocomplete="${newPassword ? "new-password" : "current-password"}" placeholder="至少 9 位"></label>
-    ${setup ? '<label>确认密码<input type="password" name="repeat" autocomplete="new-password" minlength="9" maxlength="128" required></label>' : register ? '<label>邀请码<input name="code" required></label>' : '<details><summary>用邀请码加入新组</summary><input name="code" aria-label="邀请码" placeholder="可选"></details>'}
+    ${setup ? '<label>确认密码<input type="password" name="repeat" autocomplete="new-password" minlength="9" maxlength="128" required></label>' : register ? '<label>邀请码<input name="code" required></label>' : '<details><summary>使用邀请码加入新工作组</summary><input name="code" aria-label="邀请码" placeholder="可选"></details>'}
     <strong role="alert" ${message.startsWith("密码已更新，请使用") ? 'style="color:#12744b"' : ""}>${safe(message)}</strong>
     <button>${setup ? "设置密码并登录" : register ? "注册并加入工作组" : "登录"}</button>
   </form>
-  ${setup ? "" : register ? '<a href="/login">已有账号，去登录</a>' : '<a href="/register">首次使用，凭邀请注册</a><details style="margin-top:18px"><summary>忘记密码？</summary><p>成员请联系超级管理员核实身份，领取 15 分钟内有效的一次性临时密码。在上方登录后设置新密码。</p><a href="/recover">使用离线恢复码找回 admin</a></details>'}`,
+  ${setup ? "" : register ? '<a href="/login">已有账号，返回登录</a>' : '<a href="/register">首次使用，凭邀请注册</a><details style="margin-top:18px"><summary>忘记密码？</summary><p>成员请联系超级管理员核实身份，领取 15 分钟内有效的一次性临时密码。在上方登录后设置新密码。</p><a href="/recover">使用离线恢复码找回 admin</a></details>'}`,
     setup ? "设置管理员密码" : register ? "受邀注册" : "成员登录",
   );
 }
 function recoveryPage(res, message = "") {
   return page(
     res,
-    `<p>仅适用于事先生成并保存过恢复码的 admin。没有恢复码时，不能在这里重设密码。请勿恢复出厂设置。</p>
+    `<p>重设 admin 密码需要预先保存的一次性恢复码。请勿通过恢复出厂设置找回密码，该操作会清空站点数据。</p>
  <form method="post" action="/member">
  <input type="hidden" name="mode" value="recoverAdmin">
  <label>一次性恢复码<input name="code" required type="password" maxlength="100" autocomplete="off" placeholder="粘贴完整恢复码，可含短横线"></label>
  <label>新密码<input name="next" type="password" autocomplete="new-password" minlength="9" maxlength="128" required placeholder="9–128 位"></label>
  <label>确认新密码<input name="repeat" type="password" autocomplete="new-password" minlength="9" maxlength="128" required></label>
- <p>重设后，admin 所有设备会退出，名下的 API 令牌和本次恢复码将失效。项目和成员账号保留。重新登录后请生成新的恢复码。</p>
+ <p>重设后，admin 将在所有设备上退出登录，该账号的 API 令牌和本次恢复码将失效。项目和成员账号保留。重新登录后请生成新的恢复码。</p>
  <strong role="alert">${safe(message)}</strong>
  <button>重设 admin 密码</button></form><a href="/login">返回登录</a>`,
     "找回管理员密码",

@@ -95,7 +95,7 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
         </div>
       </div>
       {!item.end ? (
-        <small>先排定日期，再确认准出。</small>
+        <small>请先排期，再确认准出。</small>
       ) : !step ? (
         <div className="wlButtons">
           {options.map((value, i) => (
@@ -126,14 +126,16 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
           <small>
             {
               {
-                release: "进入验收中。依赖开发准出的任务将按实际准出日核对。",
-                repair: "转为修复中。修复完成后请提交回归。",
-                regress: "回到验收中。回归未通过时可再次开始修复。",
-                withdraw: "回到开发阶段，清除当前准出日期。原记录仍保留。",
+                release:
+                  "状态将转为「验收中」。系统将按实际准出日期核对相关依赖。",
+                repair: "状态将转为「修复中」。修复完成后请提交回归。",
+                regress: "状态将恢复为「验收中」。回归未通过时可再次修复。",
+                withdraw:
+                  "任务将返回开发阶段并清除当前准出日期，保留历史记录。",
                 deliver:
                   "确认验收通过，登记完整交付日期。后续如有问题，可重新打开。",
                 reopen:
-                  "清除当前交付日期，回到修复中。已确认投入和交付历史保留。",
+                  "将清除当前交付日期，状态恢复为「修复中」。已确认的投入和交付历史将保留。",
               }[step]
             }{" "}
             当前反馈将清除，其他任务不会自动改期。
@@ -155,7 +157,7 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
                   disabled={disabled || saving}
                   onChange={(e) => release(e.target.checked)}
                 />
-                从明天起释放{step === "release" ? "开发" : "修复"}预留{" "}
+                从明日起释放{step === "release" ? "开发" : "修复"}预留{" "}
                 {available.days} 人日
               </label>
             ) : (
@@ -166,7 +168,7 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
             {releaseUnused && canRelease
               ? "保留计划总量，仅释放所选预留。"
               : "保留计划人力。"}
-            实际人日按台账统计，请单独确认。
+            实际投入按台账统计，请单独确认。
           </small>
           {day && day < item.start && (
             <small className="executionNotice">

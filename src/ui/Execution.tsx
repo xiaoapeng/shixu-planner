@@ -117,9 +117,9 @@ export function Execution() {
   const hasDraft = feedbackDraft || logging || flow;
   const invalid =
     status === "blocked" && !note.trim()
-      ? "请说明遇到了什么阻塞。"
+      ? "请填写阻塞原因。"
       : status === "review" && !item.end
-        ? "请先安排日期，再申请完成。"
+        ? "请先排期，再申请完成。"
         : "";
   async function reload() {
     if (hasDraft && !(await confirmDiscard("载入最新记录会覆盖未保存的反馈。")))
@@ -276,7 +276,7 @@ export function Execution() {
                 <p>早于计划开始日，请核实日期。</p>
               )}
               <small>
-                验收会登记实际完成日，保留原排期与计划投入。当前反馈将清除。
+                验收后将登记实际完成日期并清除当前反馈，原排期和计划投入保持不变。
               </small>
               {!!warnings.length && (
                 <div className="executionNotice" role="alert">
@@ -361,7 +361,7 @@ export function Execution() {
                       required={status === "blocked"}
                       placeholder={
                         status === "blocked"
-                          ? "请说明卡在哪里，需要谁协助"
+                          ? "请说明阻塞原因和所需协助"
                           : "可选，记录进展或验收说明"
                       }
                       value={note}
@@ -371,8 +371,8 @@ export function Execution() {
                   <small>
                     {invalid ||
                       (status === "review"
-                        ? "保存后进入待验收。项目编辑者验收后才会登记实际完成。"
-                        : "反馈仅本人和项目管理人员可见，不改变排期或人力。")}
+                        ? "保存后，任务将转为「待验收」。项目编辑者验收后，系统将登记实际完成日期。"
+                        : "仅本人和项目管理人员可查看反馈。提交反馈不会改变排期或人力安排。")}
                   </small>
                 </>
               )}
@@ -424,6 +424,19 @@ export function Execution() {
                 }}
               />
             </details>
+          )}
+          {risk?.deadlines[0] && (
+            <section className="executionRules">
+              <strong>阶段截止</strong>
+              {risk.deadlines.map((d) => (
+                <div key={d.target.id}>
+                  {d.source.project.name} / {d.name} · {d.date}
+                  {risk.due > d.date && (
+                    <small className="red">超出阶段截止日</small>
+                  )}
+                </div>
+              ))}
+            </section>
           )}
           {!!risk?.rules.length && (
             <section className="executionRules">
@@ -511,7 +524,7 @@ function HistoryRows({
         task,
         offset: rows.length,
       });
-      if (!events.length) throw Error("记录已变化，请重新打开任务。");
+      if (!events.length) throw Error("记录已更新，请重新打开任务。");
       setOlder(older.concat(events));
     } catch (e) {
       fail(e instanceof Error ? e.message : "读取失败，请重试。");

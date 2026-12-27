@@ -121,11 +121,11 @@ function PasswordForm({
         <div className="body passwordBody">
           <strong>已重置「{target?.name}」的密码</strong>
           <p className="hint">
-            请私下交给本人。临时密码只在这里显示一次，
+            请通过安全渠道交给账号本人。临时密码仅显示一次，
             {new Date(ticket.temporaryUntil).toLocaleTimeString("zh-CN", {
               hour12: false,
             })}{" "}
-            前可登录一次。关闭后如未记录，需重新生成。
+            前可登录一次。关闭窗口后如未保存，需重新生成。
           </p>
           <label>
             临时密码
@@ -203,7 +203,7 @@ function PasswordForm({
                   </Select>
                 </label>
                 <p className="hint">
-                  请先核实本人身份。生成后，
+                  请先核实成员身份。生成后，
                   {target ? "「" + target.name + "」" : "该成员"}
                   的旧密码立即失效，所有设备退出。成员需在 15
                   分钟内登录并设置新密码，工作组和权限保留。
@@ -351,10 +351,10 @@ function RecoveryDialog({ close }: { close: () => void }) {
     <Dialog title="管理员恢复码" close={cancel}>
       {code ? (
         <div className="body passwordBody">
-          <strong>请立即离线保存，只显示这一次</strong>
+          <strong>恢复码仅显示一次，请立即离线保存</strong>
           <p className="hint">
-            持有码的人可以重设 admin
-            密码。请存入可信的密码管理器或抄写后锁好，不要发到聊天或项目里。
+            持有恢复码即可重设 admin
+            密码。请使用可信的密码管理器或离线妥善保管，切勿在聊天或项目中分享。
           </p>
           <label>
             一次性恢复码
@@ -410,13 +410,14 @@ function RecoveryDialog({ close }: { close: () => void }) {
                     : "未启用 · 建议提前准备"}
                 </strong>
                 <p className="hint">
-                  忘记 admin 密码时，在登录页点「忘记密码？」使用恢复码。找回后
-                  admin 的所有会话和 API 令牌失效，成员账号及项目保留。
+                  忘记 admin
+                  密码时，在登录页点击「忘记密码？」使用恢复码。找回后 admin
+                  的所有会话和 API 令牌失效，成员账号及项目保留。
                 </p>
                 <p>
                   生成后只显示一次。
                   {status.enabled ? "重新生成或撤销会立即作废旧码。" : ""}
-                  主动修改 admin 密码后也要重新生成。
+                  主动修改 admin 密码后也需重新生成恢复码。
                 </p>
                 <label>
                   当前 admin 密码

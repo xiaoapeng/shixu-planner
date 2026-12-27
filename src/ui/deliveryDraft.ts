@@ -39,7 +39,13 @@ export function initialRepairs(task: Task, cal: Calendar) {
     Math.min(MAX_WORKDAYS, Math.ceil(d.repair), 3000),
     Math.max(1, Math.min(365, Math.floor(d.testDays))),
   );
-  const cents = Math.round(d.repair * 100);
+  return evenRepairs(d.repair, count);
+}
+
+// Work in hundredths, with the same cumulative rounding as parallel repairs.
+export function evenRepairs(budget: number, length: number) {
+  const count = Math.min(MAX_WORKDAYS, Math.max(1, length, Math.ceil(budget)));
+  const cents = Math.round(budget * 100);
   return Array.from(
     { length: count },
     (_, i) =>
@@ -49,11 +55,49 @@ export function initialRepairs(task: Task, cal: Calendar) {
   );
 }
 
+// Spread the difference over other active days, keeping pauses and the
+// selected day intact. Offer extra days explicitly when all reach capacity.
+export function balanceRepairs(
+  profile: number[],
+  budget: number,
+  selected: number,
+) {
+  const values = profile.map((v) => Math.round(v * 100));
+  const target = Math.round(budget * 100);
+  if (
+    !Number.isSafeInteger(target) ||
+    target < 0 ||
+    target > 300000 ||
+    values[selected] > target
+  )
+    return null;
+  let delta = target - values.reduce((a, b) => a + b, 0);
+  let active = values.flatMap((v, i) => (v > 0 && i !== selected ? [i] : []));
+  while (delta && active.length) {
+    const amount = delta;
+    active.forEach((i, j) => {
+      const share =
+        Math.round(((j + 1) * amount) / active.length) -
+        Math.round((j * amount) / active.length);
+      const next = Math.max(0, Math.min(100, values[i] + share));
+      delta -= next - values[i];
+      values[i] = next;
+    });
+    active = active.filter((i) =>
+      delta > 0 ? values[i] < 100 : values[i] > 0,
+    );
+  }
+  if (delta < 0 || values.length + Math.ceil(delta / 100) > MAX_WORKDAYS)
+    return null;
+  for (; delta > 0; delta -= 100) values.push(Math.min(100, delta));
+  return values.map((n) => n / 100);
+}
+
 export function repairBalance(d: Delivery) {
   return fmt(d.repair - (d.profile ?? []).reduce((sum, v) => sum + v, 0));
 }
 
-export function deliveryWarning(task: Task) {
+export function deliveryWarning(task: Task, checkBalance = true) {
   const d = task.delivery;
   if (!d) return "";
   if (d.repair < 0 || d.repair >= task.days)
@@ -61,7 +105,7 @@ export function deliveryWarning(task: Task) {
   if (d.testDays < 1 || d.testDays > 365 || !Number.isInteger(d.testDays))
     return "请设置 1–365 天的测试周期。";
   const diff = repairBalance(d);
-  if (d.strategy === "custom" && diff)
+  if (checkBalance && d.strategy === "custom" && diff)
     return (
       "修复曲线" +
       (diff > 0 ? "还差 " : "超出 ") +

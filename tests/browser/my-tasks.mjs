@@ -58,7 +58,7 @@ try {
     await signIn(page, server);
     await page.goto(url + "/?group=demo&project=alpha&view=mine");
     if (width === 320) {
-      await page.getByText("尚未绑定排期成员").waitFor();
+      await page.getByText("账号尚未关联成员").waitFor();
       const state = await api("read");
       await api("bind", {
         revision: state.revision,

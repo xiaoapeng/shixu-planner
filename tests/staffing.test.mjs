@@ -223,6 +223,9 @@ test("关键任务占用与并行项目参与排序，重新指派后旧投入�
     ...project,
     id: "key",
     to: day(4),
+    // This one-day project cannot reuse the original project's dates or IDs.
+    phases: [{ ...project.phases[0], id: "key-phase" }],
+    marks: [],
     rootTasks: [
       { ...task, id: "critical", owner: "p0", days: 0.5, start: day(4) },
     ],

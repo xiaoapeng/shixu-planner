@@ -1,6 +1,8 @@
-import { AdminRecovery, Passwords } from "./Passwords";
+import { historyKeys } from "./shortcuts";
+import { AdminConsole } from "./AdminConsole";
+import { Passwords } from "./Passwords";
 import { Binding } from "./Binding";
-import { FactoryReset, SignOut } from "./SignOut";
+import { SignOut } from "./SignOut";
 import { ReviewDialog } from "./ProjectReview";
 import { Execution } from "./Execution";
 import { OverheadEditor } from "./OverheadEditor";
@@ -11,12 +13,10 @@ import {
   KeyRound,
   ShieldCheck,
   Download,
-  Upload,
   Copy,
   Building2,
   BookOpen,
   HelpCircle,
-  LogOut,
 } from "lucide-react";
 import {
   usePlan,
@@ -24,8 +24,8 @@ import {
   api,
   Select,
   ErrorLine,
-  Avatar,
   download,
+  FileButton,
 } from "./common";
 import { Coordination } from "./Coordination";
 import { AddChild, HierarchyDialog } from "./Hierarchy";
@@ -34,7 +34,8 @@ import { RiskDialog } from "./Dependencies";
 import { Baselines } from "./Baselines";
 import { FeaturePeekProvider } from "./FeaturePeek";
 import { Editor } from "./Editors";
-import { projectConflicts, key, type Member, type Data } from "../domain/plan";
+import type { Data } from "../domain/plan";
+import { ConflictCards } from "./ConflictCards";
 function ReadmeLink() {
   if (process.env.NEXT_PUBLIC_PORTABLE !== "true") return null;
   return (
@@ -63,22 +64,38 @@ export function Groups({
       [],
     ),
     [err, E] = useState("");
+  const [reload, load] = useState(0);
   useEffect(() => {
+    let active = true;
     api("list")
       .then((v) => {
+        if (!active) return;
+        E("");
         G(v.groups);
         setMobile(v.mobile);
         setLocal(!!v.localAccounts);
       })
-      .catch((e) => E(e.message));
-  }, []);
+      .catch((e) => {
+        if (active) E(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reload]);
   const content = (
     <div className="body">
       <p className="hint">
-        工作组共享项目与人力池。首次加入默认只读，由管理员分配编辑权限。
+        {mobile === "member"
+          ? "管理员可将当前账号添加至工作组。添加后请刷新列表。"
+          : "工作组共享项目与人力池。首次加入默认只读，由管理员分配编辑权限。"}
       </p>
       {mobile === "member" && (
-        <a href="/login">使用邀请码加入其他组或切换账号</a>
+        <div className="flex wrap">
+          <button className="btn" onClick={() => load((n) => n + 1)}>
+            刷新工作组
+          </button>
+          <a href="/login">使用邀请码加入其他工作组或切换账号</a>
+        </div>
       )}
       {(mobile || local) && (
         <>
@@ -129,257 +146,6 @@ export function Groups({
     </div>
   );
 }
-function Invite() {
-  const { s } = usePlan();
-  type Ticket = { inviteVersion: string; expiry: number; code?: string };
-  const [ticket, setTicket] = useState<Ticket | null>(null);
-  const [note, show] = useState("");
-  const [busy, setBusy] = useState(false);
-  const group = s.id;
-  const code = ticket?.code;
-  useEffect(() => {
-    let active = true;
-    api("inviteStatus", { group })
-      .then((status) => {
-        if (active) setTicket(status);
-      })
-      .catch((e) => {
-        if (active) show(e.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [group]);
-  async function issue(op: "invite" | "cancelInvite" | "inviteStatus") {
-    setBusy(true);
-    show("");
-    try {
-      const args = {
-        group,
-        revision: s.revision,
-        inviteVersion: ticket?.inviteVersion,
-      };
-      if (op === "cancelInvite") {
-        await api("cancelInvite", args);
-        setTicket({ inviteVersion: "", expiry: 0 });
-        show("本组待使用的邀请码已撤销");
-      } else if (op === "inviteStatus") {
-        setTicket(await api("inviteStatus", { group }));
-      } else {
-        setTicket(await api("invite", args));
-      }
-    } catch (e) {
-      if (e instanceof Error && "status" in e && e.status === 409)
-        setTicket(null);
-      show(e instanceof Error ? e.message : "操作失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="grant">
-      <strong>邀请成员加入「{s.name}」</strong>
-      <small>
-        每组保留一个待使用的邀请码，24
-        小时内有效。生成新码会替换旧码。注册后可查看本组全部项目，编辑权限需单独授予。
-      </small>
-      <div className="flex wrap">
-        <button
-          className="btn"
-          disabled={busy || !ticket}
-          onClick={() => issue("invite")}
-        >
-          {ticket?.inviteVersion ? "重新生成" : "生成邀请码"}
-        </button>
-        <button
-          className="plain"
-          disabled={busy || !ticket?.inviteVersion}
-          onClick={() => issue("cancelInvite")}
-        >
-          撤销邀请码
-        </button>
-        {!ticket && note && (
-          <button
-            className="plain"
-            disabled={busy}
-            onClick={() => issue("inviteStatus")}
-          >
-            刷新邀请状态
-          </button>
-        )}
-      </div>
-      {ticket?.inviteVersion && (
-        <small>
-          待使用 · {new Date(ticket.expiry).toLocaleString("zh-CN")}{" "}
-          到期（本地时间）
-        </small>
-      )}
-      {code && (
-        <>
-          <div className="flex">
-            <input
-              aria-label="本组邀请码"
-              readOnly
-              value={code}
-              onFocus={(e) => e.target.select()}
-            />
-            <button
-              className="btn"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(code);
-                  show("已复制，请私下交给受邀人");
-                } catch {
-                  show("请选中邀请码手动复制");
-                }
-              }}
-            >
-              复制
-            </button>
-          </div>
-          <small>
-            请受邀人在局域网登录页点「凭邀请注册」，已有账号可在登录时填写邀请码。关闭窗口后不再显示此码。
-          </small>
-        </>
-      )}
-      {note && <small role="status">{note}</small>}
-    </div>
-  );
-}
-function Grant({ user }: { user: Member }) {
-  const { s, refresh } = usePlan();
-  type Draft = {
-    revision: number;
-    manager: boolean;
-    projects: string[];
-    options: Data["projects"];
-  };
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [remove, confirm] = useState<Draft | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [msg, S] = useState("");
-  const current = remove ??
-    draft ?? {
-      revision: s.revision,
-      manager: user.manager,
-      projects: user.projects,
-      options: s.data.projects,
-    };
-  const { manager, projects, options } = current;
-  const conflict = current.revision !== s.revision;
-  function edit(next: Pick<Member, "manager" | "projects">) {
-    S("");
-    setDraft(
-      next.manager === user.manager &&
-        next.projects.length === user.projects.length &&
-        next.projects.every((id) => user.projects.includes(id))
-        ? null
-        : { ...current, ...next },
-    );
-  }
-  async function submit() {
-    if (busy || conflict) return;
-    setBusy(true);
-    S("");
-    try {
-      await api("grant", {
-        group: s.id,
-        id: user.id,
-        revision: current.revision,
-        ...(remove !== null ? { remove: true } : { manager, projects }),
-      });
-      setDraft(null);
-      confirm(null);
-      await refresh();
-      S("已保存");
-    } catch (e) {
-      S(e instanceof Error ? e.message : "操作失败");
-      if (e instanceof Error && "status" in e && e.status === 409)
-        await refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="grant">
-      <strong>{user.name}</strong>
-      <small> · {user.id.slice(-8)}</small>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={manager}
-          disabled={busy || conflict || remove !== null}
-          onChange={(e) => edit({ manager: e.target.checked, projects })}
-        />
-        组管理者（全部项目、人力池和日历）
-      </label>
-      {!manager && (
-        <div className="chips">
-          {options.map((p) => (
-            <label className="check" key={p.id}>
-              <input
-                type="checkbox"
-                checked={projects.includes(p.id)}
-                disabled={busy || conflict || remove !== null}
-                onChange={(e) =>
-                  edit({
-                    manager,
-                    projects: e.target.checked
-                      ? [...projects, p.id]
-                      : projects.filter((id) => id !== p.id),
-                  })
-                }
-              />
-              {p.name}
-            </label>
-          ))}
-        </div>
-      )}
-      {conflict && (
-        <small role="alert">
-          工作组已更新，当前显示旧权限。请核对最新权限后再操作。
-        </small>
-      )}
-      <div className="flex wrap">
-        <button
-          className="btn"
-          disabled={!draft || busy || conflict || remove !== null}
-          onClick={submit}
-        >
-          应用权限
-        </button>
-        {s.localAccounts && user.id.startsWith("member-") && (
-          <button
-            className="plain red"
-            disabled={busy || conflict || !!draft}
-            onClick={() => {
-              if (remove === null) {
-                S("");
-                confirm(current);
-              } else void submit();
-            }}
-          >
-            {remove !== null ? "确认移出本组" : "移除成员"}
-          </button>
-        )}
-        {(remove !== null || draft) && (
-          <button
-            className="plain"
-            disabled={busy}
-            onClick={() => {
-              setDraft(null);
-              confirm(null);
-              S("");
-            }}
-          >
-            {conflict ? "放弃并查看最新权限" : "取消"}
-          </button>
-        )}
-        <small>{msg}</small>
-      </div>
-    </div>
-  );
-}
 function Tokens() {
   const { s } = usePlan();
   const [items, I] = useState<
@@ -401,12 +167,12 @@ function Tokens() {
   return (
     <div className="body">
       <p className="hint">
-        供 AI Skill 调用项目接口。读写权限跟随你的组内授权，管理员 Token
-        还可管理组与授权。托管私有站点另需平台访问凭据。
+        供 AI Skill 调用项目接口。读写范围受当前账号的组内权限限制，管理员 Token
+        还可管理工作组与权限。托管私有站点另需平台访问凭据。
       </p>
       {secret ? (
         <div className="note">
-          <strong>请立即保存，只显示一次</strong>
+          <strong>仅显示一次，请立即保存</strong>
           <textarea
             readOnly
             value={secret}
@@ -520,19 +286,14 @@ export function Modals() {
   const fileRead = React.useRef(0);
   const {
     s,
-    p,
-    m,
-    modal: { kind, id, at, sub },
-    amount,
+    modal: { kind, id },
     open,
-    jump,
     selectGroup,
     manager,
     change,
     refresh,
   } = usePlan();
   const [err, E] = useState(""),
-    [name, N] = useState(""),
     [pending, setPending] = useState<{
       data: Data;
       sourceRevision: number;
@@ -571,97 +332,15 @@ export function Modals() {
         select={selectGroup}
         active={s.id}
         close={close}
-        admin={s.mobile ? undefined : () => open(s.admin ? "admin" : "unlock")}
+        admin={
+          s.mobile
+            ? undefined
+            : () => open(s.admin ? "admin" : "unlock", "groups")
+        }
       />
     );
-  if (["conflicts", "allConflicts", "cell"].includes(kind)) {
-    const cells =
-      kind === "cell"
-        ? [m.cells.get(key(id!, at!))!].filter(Boolean)
-        : kind === "allConflicts"
-          ? m.conflicts
-          : id
-            ? m.errors.get(id) || []
-            : projectConflicts(m, p.id, sub === "features");
-    return (
-      <Dialog
-        title={
-          kind === "cell"
-            ? "当日投入明细"
-            : "人力冲突 · " + cells.length + " 人次"
-        }
-        close={close}
-        wide
-      >
-        <div className="body">
-          {!cells.length && <p>没有超载记录。</p>}
-          {cells.map((c) => (
-            <section className="conflict" key={c.person.id + c.day}>
-              <div className="flex wrap">
-                <Avatar p={c.person} />
-                <strong>{c.person.name}</strong>
-                {c.day}
-                {c.used > c.limit &&
-                  c.items.some(
-                    (x) => !x.item.overhead && !x.item.task.actual,
-                  ) && (
-                    <button
-                      type="button"
-                      className="plain blue"
-                      onClick={() => open("coordinate", c.person.id)}
-                    >
-                      协调排期
-                    </button>
-                  )}
-                <strong className={"push " + (c.used > c.limit ? "red" : "")}>
-                  {c.used} / {c.limit} 人天
-                </strong>
-              </div>
-              {c.used > c.limit && c.items.every((x) => x.item.overhead) && (
-                <p>
-                  公共投入已超过可用量。点选下方明细调整范围、负责人或投入。
-                </p>
-              )}
-              {kind === "conflicts" &&
-                c.items.some((x) => x.item.task.actual) && (
-                  <p className="hint">
-                    含已完成项的原计划投入{" "}
-                    {amount(
-                      c.items.reduce(
-                        (sum, x) => sum + (x.item.task.actual ? x.load : 0),
-                        0,
-                      ),
-                    )}
-                    ，仅计入占用。
-                  </p>
-                )}
-              {c.items
-                .filter(({ item }) => kind !== "conflicts" || !item.task.actual)
-                .map(({ item, load }) => (
-                  <button
-                    className="listRow"
-                    key={item.task.id}
-                    onClick={() =>
-                      item.overhead
-                        ? open("overhead", item.task.id, item.project.id)
-                        : jump(item.task.id, c.day)
-                    }
-                  >
-                    <span className={"chip c" + item.feature.color}>
-                      {item.project.name}
-                    </span>
-                    {item.overhead && "公共投入 · "}
-                    {item.task.name}
-                    <small className="push">{load} 人天</small>
-                    <ChevronRight />
-                  </button>
-                ))}
-            </section>
-          ))}
-        </div>
-      </Dialog>
-    );
-  }
+  if (["conflicts", "allConflicts", "cell"].includes(kind))
+    return <ConflictCards />;
   if (kind === "tokens")
     return (
       <Dialog title="AI 接入 · 个人 Token" close={close}>
@@ -682,7 +361,7 @@ export function Modals() {
                 password: String(d.get("password") ?? ""),
               });
               await refresh();
-              open("admin");
+              open("admin", id);
             } catch (e) {
               E(e instanceof Error ? e.message : "操作失败");
             }
@@ -692,7 +371,7 @@ export function Modals() {
             <p className="hint">
               {s.setup
                 ? "首次启用，请设置站点级管理员密码并妥善保存。"
-                : "验证后可管理组与项目授权，会话有效期为 30 分钟。"}
+                : "验证后可管理工作组与项目权限，会话有效期为 30 分钟。"}
             </p>
             <input
               required
@@ -722,94 +401,14 @@ export function Modals() {
       </Dialog>
     );
   if (kind === "admin")
-    return (
-      <Dialog title="管理员系统" close={close} wide>
-        <div className="body">
-          <div
-            className="flex"
-            style={{ flexWrap: "wrap", overflowWrap: "anywhere" }}
-          >
-            <strong>{s.name}</strong>
-            <button className="plain blue" onClick={() => open("groups")}>
-              切换组
-            </button>
-            {s.localAccounts ? (
-              <SignOut />
-            ) : (
-              <button
-                className="plain push"
-                onClick={async () => {
-                  await api("logout");
-                  await refresh();
-                  close();
-                }}
-              >
-                <LogOut />
-                退出管理
-              </button>
-            )}
-          </div>
-          <form
-            className="flex"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                const v = await api("create", { name });
-                N("");
-                if (await selectGroup(v.id)) open("admin");
-                else E("新组已创建，尚未切换。可在工作组列表中进入。");
-              } catch (e) {
-                E(e instanceof Error ? e.message : "操作失败");
-              }
-            }}
-          >
-            <input
-              required
-              value={name}
-              onChange={(e) => N(e.target.value)}
-              placeholder="新组名称"
-            />
-            <button className="btn">
-              <Plus />
-              创建组
-            </button>
-          </form>
-          <ErrorLine text={err} />
-          {s.localAccounts && (
-            <>
-              <AdminRecovery />
-              <Passwords reset />
-              <Invite key={s.id} />
-            </>
-          )}
-          <strong>用户编辑权限</strong>
-          <small>
-            未勾选的项目仅允许查看。组管理者可以调整本组全部项目、人力池及日历。站点管理权限需另行授权。
-          </small>
-          {s.members.map((x) => (
-            <Grant key={JSON.stringify([s.id, x.id])} user={x} />
-          ))}
-          <button className="plain blue" onClick={() => open("tokens")}>
-            <KeyRound />
-            管理 AI Token
-          </button>
-          {s.localAccounts && <FactoryReset />}
-          {process.env.NEXT_PUBLIC_PORTABLE !== "true" && (
-            <a className="plain blue" href="/api/source" download>
-              <Download />
-              下载移植源码与文档
-            </a>
-          )}
-        </div>
-      </Dialog>
-    );
+    return <AdminConsole key={s.id} startGroups={id === "groups"} />;
   if (kind === "history")
     return (
       <Dialog title="变更记录" close={close}>
         <div className="body">
           {s.planning && (
             <button className="btn" onClick={() => open("versions")}>
-              版本对比与快照
+              查看历史版本
             </button>
           )}
           {!s.history.length && <p>尚无变更</p>}
@@ -856,7 +455,7 @@ export function Modals() {
           {s.mobile === "member" ? (
             <>
               <p className="hint">
-                独立账号 · 只能查看受邀组，授权由站点管理员分配。
+                独立账号 · 仅可访问已加入的工作组，权限由站点管理员分配。
               </p>
             </>
           ) : s.mobile ? (
@@ -894,42 +493,35 @@ export function Modals() {
             导出组数据（JSON）
           </button>
           {manager && s.mobile !== "edit" && (
-            <label className="listRow">
-              <Upload />从 JSON 恢复组数据
-              <input
-                type="file"
-                hidden
-                accept=".json"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  const request = ++fileRead.current;
-                  e.target.value = "";
-                  setPending(null);
-                  E("");
-                  if (file)
-                    try {
-                      const v = JSON.parse(await file.text());
-                      if (request !== fileRead.current) return;
-                      if (
-                        v.version !== 1 ||
-                        !Array.isArray(v.data?.projects) ||
-                        !Array.isArray(v.data.people) ||
-                        !v.data.calendar ||
-                        typeof v.data.calendar !== "object" ||
-                        Array.isArray(v.data.calendar) ||
-                        Object.keys(v.data).some(
-                          (k) =>
-                            !["calendar", "projects", "people"].includes(k),
-                        )
-                      )
-                        throw Error();
-                      setPending({ data: v.data, sourceRevision: s.revision });
-                    } catch {
-                      if (request === fileRead.current) E("无效的时序数据文件");
-                    }
-                }}
-              />
-            </label>
+            <FileButton
+              className="listRow"
+              label="从 JSON 恢复组数据"
+              accept=".json"
+              onFile={async (file) => {
+                const request = ++fileRead.current;
+                setPending(null);
+                E("");
+                try {
+                  const v = JSON.parse(await file.text());
+                  if (request !== fileRead.current) return;
+                  if (
+                    v.version !== 1 ||
+                    !Array.isArray(v.data?.projects) ||
+                    !Array.isArray(v.data.people) ||
+                    !v.data.calendar ||
+                    typeof v.data.calendar !== "object" ||
+                    Array.isArray(v.data.calendar) ||
+                    Object.keys(v.data).some(
+                      (k) => !["calendar", "projects", "people"].includes(k),
+                    )
+                  )
+                    throw Error();
+                  setPending({ data: v.data, sourceRevision: s.revision });
+                } catch {
+                  if (request === fileRead.current) E("无效的时序数据文件");
+                }
+              }}
+            />
           )}
           {pending && (
             <div className="note">
@@ -940,7 +532,7 @@ export function Modals() {
                 {s.projectUndo
                   ? "若排期保护允许撤销，立即撤销可一并恢复授权。"
                   : "当前服务版本无法撤销授权清理。"}
-                请先备份数据库。组 JSON
+                请先备份数据库。工作组 JSON 文件
                 不含账号关联、执行反馈、流转历史及实际投入。覆盖后请重新选择本组项目基线。
               </p>
               {s.work?.accounts?.some((a) => a.person) && (
@@ -980,20 +572,20 @@ export function Modals() {
       <div className="body help">
         <ReadmeLink />
         <p className="mobileOnly">
-          从底部切换项目、人力、日历和我的任务。单指横滑平移，双指缩放，轻点特性查看。长按约半秒，看到「已选中」再拖动改期，松手保存。想取消时加第二根手指。点「视图」可回到今天、显示休息日或限制项目周期。
+          通过底部导航切换页面。在时间轴上单指左右滑动可平移，双指捏合或展开可缩放。轻触特性查看详情。长按约半秒，待「已选中」提示出现后左右拖动，松手保存。拖动时用另一根手指轻触屏幕可取消改期。点击「视图」可回到今天、显示休息日或限定项目周期。
         </p>
-        <strong>从工作组开始</strong>
+        <strong>工作组与项目</strong>
         <p>
-          示例组包含三个虚构项目。点顶部盾牌设置管理员密码，创建正式组，再到人力管理添加成员。点击项目名可新建和切换项目。
+          示例工作组包含三个演示项目。管理员可在「管理员系统」中创建工作组，在「人力管理」中添加成员。点击项目名称可新建或切换项目。
         </p>
-        <strong>整理特性树</strong>
+        <strong>特性树与层级</strong>
         <p>
-          类型和层级可以分别设置。拖动特性树左侧手柄，放在行中间成为子项，放在上下边缘调整顺序，放在表头移到项目根。点手柄也可选上级、拆分任务或批量改期。只有执行项参与排期，汇总节点按全部下级合计。
+          特性类型与层级可分别设置。将左侧手柄拖至目标行中部可设为子项，拖至行的上、下边缘可调整顺序，拖至表头可移至项目根层级。点击手柄也可选择上级、拆分任务或批量改期。仅叶子执行项参与排期，汇总节点根据下级执行项计算人力和交期。
         </p>
         <strong>特性描述与交付</strong>
         <p>
           汇总节点和执行项都支持 Markdown
-          描述。点时间轴「基线」选择立项快照，获批变更后再更新批准版本。方框表示基线，圆点为当前预计，勾号为实际完成。交期偏差按所选快照的日历计算。登记完成后保留计划人力，清除完成日期后可重新拖动。
+          描述。点击时间轴上的「基线」选择立项快照。变更获批后，可更新批准版本。方框、圆点和勾号分别表示基线日期、预计日期和实际完成日期。交期偏差按所选快照的日历计算。登记完成后保留计划人力，清除完成日期后可重新拖动。
         </p>
         <strong>收藏项目</strong>
         <p>
@@ -1002,26 +594,25 @@ export function Modals() {
         </p>
         <strong>时间轴与交期</strong>
         <p>
-          缩小到全局后自动停止。勾选「仅项目周期」可将视图限制在项目起止日内，取消后可查看周期外的排期。时间轴太密时，点合并项放大，再拖动改期。
+          全局视图为最小缩放级别。勾选「仅项目周期」可将视图限制在项目起止日内，取消后可查看周期外的排期。任务合并显示时，点击合并项可放大视图，再拖动任务改期。
         </p>
         <p>
-          拖动日期平移，表头直接滚轮缩放，图中按 Ctrl 或 ⌘
-          加滚轮缩放。也可聚焦表头使用方向键和加减键。双击表头回到项目全局或人力整月。
+          点击日期添加阶段或里程碑。在名称栏按 Enter
+          键可连续添加，也可粘贴多行名称。拖动日期可平移时间轴。在表头滚动滚轮可缩放，在图内缩放需同时按住
+          Ctrl 或 ⌘
+          键。表头获得焦点后，也可使用方向键平移、加减键缩放。双击表头可返回项目全局视图或人力月视图。
         </p>
         <p>
-          默认仅显示工作日。勾选「显示休息日」可把里程碑和阶段拖到休息日。标题下是预计交期，汇总节点须等所有下级执行项排齐。过期后仍需确认实际交付。
+          默认仅显示工作日。勾选「显示休息日」可把里程碑和阶段拖到休息日。标题下方显示预计交期。所有下级执行项均已排期时，汇总节点才显示预计交期。到期后仍需确认实际交付。
         </p>
         <p>
-          ⌘Z 或 Ctrl+Z
-          可撤销当前版本最近一次保存。编辑投入或日历时可撤回一步草稿调整。输入框保留文字撤销。
+          按 {historyKeys.undoLabel} 撤销，按 {historyKeys.redoLabel}{" "}
+          重做。特性、公共投入、日历和试排草稿支持连续撤销。编辑文字时，快捷键仅作用于当前输入框。计划保存后仅可撤销最近一次修改。
         </p>
         <p>
           人力管理可切换双周、月度、波形和热力图。蓝线为全组已安排投入，绿虚线为可用量，红色为超载，点击日期可查看项目明细。
         </p>
-        <strong>特性树与排期</strong>
-        <p>
-          只有叶子执行项能排期。汇总节点按下级执行项合计人力和交期。拖动六点手柄到行中间成为下级，到上下边缘调整顺序，到表头移回项目根。点手柄可移动、拆分或批量改期。
-        </p>
+        <strong>调整排期</strong>
         <p>
           拖动色条改期，也可从左侧拖特性名至日期。点击色条编辑，方向键逐工作日移动。双击空白行按日期新建。工具栏的行排列按钮可合并不重叠的任务。
         </p>
@@ -1037,9 +628,9 @@ export function Modals() {
             </p>
           </>
         )}
-        <strong>先排期，再分配</strong>
+        <strong>未指派任务与公共投入</strong>
         <p>
-          可以先填日期和需求角色。未指派的工作会计入项目需求，指定成员后才占用个人时间。零投入可选「事件」或「等待」，暂时不清楚工作量请选「待估算」。
+          未指定负责人时，可先填写日期和所需角色。未指派任务计入项目需求，指派后才占用成员人力。零投入任务可选「事件」或「等待」，工作量尚未确定时请选择「待估算」。
         </p>
         <p>
           在「项目人力 →
@@ -1047,25 +638,25 @@ export function Modals() {
         </p>
         <strong>逐日投入与自动避让</strong>
         <p>
-          点击执行项，在方波图上上下拖动或按上下键调整，点击日期可精确输入。蓝线表示本项投入，绿虚线是剩余可用量，红色斜纹是超出部分。0
+          点击执行项，在波形图上纵向拖动或按上下方向键调整每日投入，点击日期可精确输入。蓝线表示本项投入，绿虚线是剩余可用量，红色斜纹是超出部分。0
           表示暂停。拖动排期后仍按工作日顺序保留投入。
         </p>
         <p>
           自动避让只调整本项。若其他特性已超载，从人力冲突打开协调排期，勾选可以调整的特性并排列优先级，核对交期后保存。
         </p>
-        <strong>排期决策</strong>
+        <strong>排期工具</strong>
         <p>
-          点项目设置旁的排期决策图标。复制方案可比较改期代价，填写原因后再发布。项目设置可冻结近期投入。在执行项的「依赖」里关联前置、里程碑或锁定排期，点「交付风险」预览连锁影响。「人选与倒排」可按技能与可用量比较最晚开工日。
+          在「排期工具」中点击「设置自动排期」，按优先顺序勾选执行项。未排期项可先安排日期，或选择候选成员同时指派负责人。「已排期未指派」需另外勾选，只匹配能按原排期投入的成员。点击「预览排期」核对依赖、交期和逐日投入，确认后整批保存。编辑单个执行项时，可在「依赖」中设置前置项，再到「自动排期」安排日期或匹配负责人。
         </p>
         <strong>工作量与冲突</strong>
         <p>
-          3 人天 ÷ 0.5 每日投入 = 6
-          个工作日。超载不阻止保存，点击冲突查看具体日期和项目。点底部人天切换人月，1
-          人月折合 21.75 人天。
+          例如，工作量为 3 人日，每个工作日投入 0.5 人日，预计需要 6
+          个工作日。人力超载时仍可保存，点击冲突可查看具体日期和项目。点击底部的单位可切换人日与人月，1
+          人月折合 21.75 人日。
         </p>
         <strong>协作与 AI</strong>
         <p>
-          成员加入组后默认只读。独立版保存后实时通知同组在线页面，托管版或推送断开时每
+          通过邀请加入工作组的成员默认只有读取权限。独立版保存后实时通知同组在线页面，托管版或推送断开时每
           2.5
           秒检查一次。未保存的描述仅自己可见。多人修改同一项时，先核对差异再保存。
         </p>

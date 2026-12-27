@@ -99,7 +99,7 @@ try {
   await impact.getByRole("radio", { name: /仅保存原修改/ }).check();
   assert.match(await impact.innerText(), /预览 · 不会写入/);
   await button("保留风险并保存", impact).waitFor();
-  await impact.getByRole("radio", { name: /一起顺延/ }).check();
+  await impact.getByRole("radio", { name: /同时顺延/ }).check();
   assert.equal(await impact.locator(".impactStep").count(), 3);
   assert.match(await impact.innerText(), /路线规划算法.*2027-01-20/);
   for (const width of [320, 390]) {
@@ -123,7 +123,7 @@ try {
   await dialog.getByLabel("登录与鉴权依赖类型").selectOption("FF");
   await dialog.getByLabel("登录与鉴权间隔工作日").fill("4");
   await save(submit);
-  await button("排期决策").click();
+  await button("排期工具").click();
   await page.getByLabel("试排成员").selectOption("p2");
   await button("开始试排").click();
   await dialog
@@ -297,8 +297,8 @@ try {
     .locator(".dependencyLines path")
     .first()
     .waitFor({ state: "detached" });
-  await button("排期决策").click();
-  await button("查看交付风险").click();
+  await button("排期工具").click();
+  await button("查看风险").click();
   await dialog
     .locator(".riskLinks")
     .getByRole("button", { name: /在「车辆控制」修改.*设备管理/ })
@@ -312,7 +312,7 @@ try {
   assert.match(await impact.innerText(), /未排期/);
   await button("保留风险并保存", impact).click();
   await related.waitFor({ state: "hidden" });
-  await button("重新预演", dialog).click();
+  await button("重新计算", dialog).click();
   await dialog
     .getByText(/开始后完成（SF）/)
     .first()

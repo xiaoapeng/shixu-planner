@@ -75,6 +75,7 @@ export function personalWork(
             risks.push("超周期");
           compare(node?.due, due, "晚于基线");
           if (risk?.violations.length) risks.push("前置冲突");
+          if (risk?.deadlines.some((d) => due > d.date)) risks.push("阶段超期");
           if (risk?.marks.some((m) => due > m.date)) risks.push("超出里程碑");
         }
       }

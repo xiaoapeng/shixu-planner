@@ -160,60 +160,6 @@
 .dualOptions .modeWarning {
   color: #874600;
 }
-.repairCurve {
-  background: #fff9f0;
-  color: #80430c;
-  border-radius: 10px;
-  padding: 10px;
-  display: grid;
-  gap: 10px;
-}
-.repairDays {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
-}
-.repairDays button {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-  border-radius: 5px;
-  padding: 4px 0;
-  min-width: 0;
-  grid-template-columns: 100%;
-  overflow: hidden;
-}
-.repairDays button[aria-pressed="true"] {
-  outline: 1px solid #d97a14;
-  background: white;
-}
-.repairDays i {
-  width: 100%;
-  height: 50px;
-  display: flex;
-  align-items: flex-end;
-  border-bottom: 1px solid #ddb78b;
-}
-.repairDays b {
-  width: 100%;
-  background: #e8993b;
-}
-.repairControls {
-  grid-template-columns: 90px minmax(40px, 1fr) auto auto;
-  gap: 7px;
-}
-.repairControls input[type="range"] {
-  accent-color: #cc6d13;
-  padding: 0;
-}
-.repairControls button.plain {
-  font-size: 12px;
-  padding: 0;
-  min-height: 38px;
-}
-.repairCurve .plain {
-  font-size: 12px;
-}
 .waveDay.repairDay .waveFill {
   background: linear-gradient(#efa23abf, #ffdb9d8a);
 }
@@ -273,12 +219,6 @@
   .dualGates strong {
     font-size: 15px;
   }
-  .repairControls {
-    grid-template-columns: 100px minmax(0, 1fr);
-  }
-  .repairDays button {
-    font-size: 11px;
-  }
 }
 .waveDay.freedDay .waveFill {
   background: repeating-linear-gradient(
@@ -319,4 +259,270 @@
 .taskLayout .two input[readonly] {
   background: #f5f7fb;
   color: #51617a;
+}
+
+.repairCurve {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  color: #704016;
+  border: 1px solid #efdbc2;
+  border-radius: 12px;
+  background: #fffbf5;
+  padding: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.repairHead,
+.repairPager,
+.repairControls,
+.repairActions,
+.repairFix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.repairHead strong {
+  font-size: 14px;
+}
+.repairHead span {
+  color: #96500b;
+}
+.repairHead .plain {
+  margin-left: auto;
+  gap: 3px;
+  display: inline-flex;
+  align-items: center;
+  color: #80430c;
+  padding: 4px;
+  font-size: 12px;
+}
+.repairPager {
+  justify-content: space-between;
+}
+.repairDays {
+  display: grid;
+  gap: 4px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.repairDayBox {
+  display: grid;
+  justify-items: stretch;
+  text-align: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding-top: 5px;
+  background: white;
+}
+.repairDayBox.chosen {
+  border-color: #edab57;
+  background: #fff1d8;
+}
+.repairDayBox.moving {
+  box-shadow: 0 0 0 2px #df8a24;
+}
+.repairDayBox > span {
+  font-size: 13px;
+  font-weight: 600;
+}
+.repairDayBox.hot {
+  color: #b6301d;
+}
+.repairDayBox button[role="slider"] {
+  height: 98px;
+  margin: 0 4px;
+  min-width: 0;
+  padding: 0;
+  position: relative;
+  cursor: ns-resize;
+  border-radius: 0;
+  background: linear-gradient(
+    transparent 49.5%,
+    #eddac0 49.5% 50.5%,
+    transparent 50.5%
+  );
+  box-shadow:
+    inset 0 -1px #ebd3b1,
+    inset 0 1px #ebd3b1;
+}
+.repairDayBox button[role="slider"]:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.repairDayBox button[role="slider"]:focus-visible {
+  outline: 2px solid #985518;
+  outline-offset: 2px;
+}
+.repairDayBox i,
+.repairDayBox b {
+  position: absolute;
+  inset: auto 0 0;
+  pointer-events: none;
+}
+.repairDayBox i {
+  background: linear-gradient(#f4ae51, #ffdb9e);
+  border-radius: 3px 3px 0 0;
+}
+.repairDayBox.chosen i {
+  background: linear-gradient(#e78014, #ffc67f);
+}
+.repairDayBox.hot i {
+  background: repeating-linear-gradient(120deg, #faaa85 0 4px, #f27752 4px 7px);
+}
+.repairDayBox i:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 2px;
+  background: #b6610b;
+}
+.repairDayBox i:after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  background: white;
+  border: 2px solid #bb6008;
+  border-radius: 6px;
+  width: 12px;
+  height: 6px;
+  z-index: 1;
+}
+.repairDayBox b {
+  border-top: 1.5px dashed #138064;
+}
+.repairDayBox .repairDate {
+  padding: 0 0 5px;
+  font-size: 12px;
+  min-width: 0;
+  min-height: 24px;
+  color: inherit;
+}
+.repairCurve .repairControls input {
+  width: 86px;
+  padding: 6px 8px;
+  min-height: 36px;
+}
+.repairControls input:invalid {
+  border-color: #c4311c;
+}
+.repairQuick {
+  display: flex;
+  gap: 3px;
+  flex: 1;
+  min-width: min(218px, 100%);
+}
+.repairCurve :is(.repairQuick, .repairActions, .repairFix) button {
+  background: white;
+  border: 1px solid #ead7be;
+  border-radius: 7px;
+  color: #734114;
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.repairCurve .repairQuick button {
+  flex: 1;
+  padding-inline: 1px;
+}
+.repairCurve .repairQuick button[aria-pressed="true"],
+.repairCurve :is(.repairActions, .repairQuick) button:enabled:hover {
+  background: #ffedcd;
+  border-color: #edab57;
+  color: #8c4004;
+}
+.repairCapacity b {
+  color: #ba361e;
+}
+.repairActions {
+  justify-content: flex-end;
+}
+.repairActions button:first-child {
+  margin-right: auto;
+}
+.repairFix {
+  padding: 8px 10px;
+  background: #fff0d9;
+  border-radius: 8px;
+}
+.repairFix strong {
+  margin-right: auto;
+  color: #a93c11;
+}
+.repairFix span {
+  flex-basis: 100%;
+  line-height: 1.5;
+}
+.repairCurve .repairFix button:not(.plain) {
+  background: #914507;
+  color: white;
+  border-color: #914507;
+  font-weight: 600;
+}
+.repairCurve .repairFix button.plain {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #205fb3;
+  text-align: left;
+}
+@container (max-width:390px) {
+  .repairDayBox .repairDate {
+    font-size: 11px;
+  }
+  .repairDayBox > span {
+    font-size: 12px;
+  }
+  .repairCurve .repairActions button {
+    padding-inline: 5px;
+  }
+  .repairQuick {
+    flex-basis: 100%;
+  }
+  .repairCurve :is(.repairQuick, .repairActions, .repairFix) button {
+    min-height: 39px;
+  }
+}
+
+.repairDayBox button[aria-readonly="true"] {
+  cursor: pointer;
+}
+.repairDayBox button[aria-readonly="true"] i:after {
+  display: none;
+}
+@container (max-width:390px) {
+  .repairDayBox button[role="slider"] {
+    height: 88px;
+  }
+  .repairDayBox {
+    gap: 6px;
+  }
+  .repairFix {
+    padding: 6px 8px;
+    gap: 3px;
+  }
+  .repairCurve .repairFix button.plain {
+    min-height: 30px;
+  }
+  .repairCurve .repairHint {
+    line-height: 1.4;
+  }
+}
+@media (max-width: 680px) {
+  .repairCurve {
+    gap: 7px;
+    padding: 10px;
+    scroll-margin-top: 60px;
+  }
 }

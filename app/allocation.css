@@ -556,3 +556,23 @@ dialog.planner {
   font-size: 12px;
   font-weight: 500;
 }
+
+.draftHistory {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.draftHistory .icon {
+  width: 36px;
+  min-width: 0;
+  padding: 4px;
+}
+@media (max-width: 440px) {
+  dialog footer:has(.draftHistory) {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  dialog footer:has(.draftHistory) > button {
+    padding-inline: 8px;
+  }
+}

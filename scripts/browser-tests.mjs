@@ -10,6 +10,7 @@ const suites = readdirSync(directory)
   .filter((name) => name.endsWith(".mjs") && !helpers.has(name))
   .sort();
 if (!suites.length) throw Error("未找到浏览器验收脚本");
+suites.push("../qa/handoff.mjs");
 const failed = [];
 for (const name of suites) {
   console.log("\n▶", name);

@@ -29,6 +29,26 @@ const screenshots = new Set([
 const read = (file, encoding = "utf8") =>
   readFileSync(new URL("../" + file, import.meta.url), encoding);
 
+// Preserve bookmarks to chapters whose display titles have changed.
+const oldAnchors = new Map([
+  ["docs/rules.md#月度与季度缺口趋势", "月度与季度增援趋势"],
+  ["docs/guide.md#3-拆分需求与安排执行项", "3-把需求拆成能算出交期的工作"],
+  ["docs/guide.md#未指派负责人的排期", "先定日期后定人"],
+  ["docs/guide.md#依赖关系与联动顺延", "调了接口交期联调要跟着动吗"],
+  ["docs/guide.md#自动排期", "先排日期稍后再选人"],
+  ["docs/guide.md#协调排期与其他工具", "其他排期工具"],
+  [
+    "docs/roadmap.md#第二阶段-延期影响与交付风险",
+    "第二阶段-哪些延期会影响交付",
+  ],
+  [
+    "docs/roadmap.md#第三阶段-负责人推荐与最晚开工日",
+    "第三阶段-谁能接最晚何时开始",
+  ],
+  ["docs/roadmap.md#第四阶段-计划偏差与项目复盘", "第四阶段-为什么偏离原计划"],
+  ["docs/roadmap.md#第五阶段-工单与周报协作", "第五阶段-工单和周报如何协作"],
+]);
+
 function reader() {
   const md = new MarkdownIt({ html: false });
   const escape = md.utils.escapeHtml;
@@ -41,7 +61,9 @@ function reader() {
       .trim()
       .replace(/\s+/g, "-");
     tokens[i].attrSet("id", id);
-    return renderer.renderToken(tokens, i, options);
+    const anchor = oldAnchors.get(env.file + "#" + id);
+    const alias = anchor ? `<span id="${escape(anchor)}"></span>` : "";
+    return alias + renderer.renderToken(tokens, i, options);
   };
   md.renderer.rules.image = (tokens, i) => {
     const token = tokens[i];

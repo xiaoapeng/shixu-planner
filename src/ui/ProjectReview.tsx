@@ -17,14 +17,14 @@ import {
   type Period,
   type Retrospective,
 } from "../domain/retrospective";
-import { api, Dialog, Select, usePlan } from "./common";
+import { api, Dialog, Select, monthValue, usePlan } from "./common";
 import type { Revision } from "./api";
 import { WorkLedger } from "./WorkLedger";
 import "./ProjectReview.css";
 
 const amount = (n: number | null | undefined) =>
   n == null ? "—" : n + " 人日";
-const both = (n: number) => fmt(n, true) + " 人月 · " + amount(n);
+const both = (n: number) => monthValue(n) + " 人月 · " + amount(n);
 const signed = (n: number) => (n > 0 ? "+" : "") + n;
 const comparison = (n: number) =>
   n === 0 ? "持平" : (n < 0 ? "少用 " : "多用 ") + Math.abs(n) + " 人日";
@@ -167,10 +167,10 @@ export function HistoryPicker({ close }: { close: () => void }) {
             <span>承诺交付 {result.project.to}</span>
             <span>研发预算 {both(result.days)}</span>
             <span>
-              可比较承诺 {preview.compared} 项 · 延期 {preview.late} 项 ·
+              可对比的交付承诺 {preview.compared} 项 · 延期 {preview.late} 项 ·
               基线后新增 {additions} 项
             </span>
-            {active === ref && <small>当前已在使用这个版本。</small>}
+            {active === ref && <small>当前基线已采用此版本。</small>}
             {!!result.unknown && (
               <span>另有 {result.unknown} 项待估算，暂不计算投入偏差。</span>
             )}
@@ -179,7 +179,7 @@ export function HistoryPicker({ close }: { close: () => void }) {
           <p role="status">{snapshot?.error || error || "读取快照中…"}</p>
         )}
         <small>
-          时间轴、智能排期和复盘将采用这份快照的交期与日历。开发准出和完整交付分别对比，当前排期、实际完成和投入台账保持不变。
+          时间轴、自动排期和项目复盘将采用所选快照的交期与日历，分别对比开发准出和完整交付日期。当前排期、实际完成日期和投入台账保持不变。
         </small>
         {error && result && <p role="alert">{error}</p>}
         {stale && <p role="alert">项目已更新，请关闭后重新核对。</p>}
@@ -248,9 +248,7 @@ export function ReviewDialog() {
     return (
       <Dialog title="核对实际投入" close={close}>
         <div className="reviewForm">
-          <p>
-            请核对每个阶段和每位研发成员的投入是否已报齐。同一阶段有记录，仍可能漏填其他日期。
-          </p>
+          <p>请按阶段和成员核对每日投入，确认没有遗漏。</p>
           <div className="rvNote">
             {report.stages.map((stage) => (
               <span key={stage.key}>
@@ -259,10 +257,12 @@ export function ReviewDialog() {
             ))}
             <b>共 {both(report.actual ?? 0)}</b>
             {report.outside > 0 && (
-              <span>含已移出工作 {amount(report.outside)}</span>
+              <span>其中，已移出项的投入为 {amount(report.outside)}</span>
             )}
           </div>
-          <small>确认后显示投入偏差。修改台账或重新流转后需要再次核对。</small>
+          <small>
+            确认后可对比实际投入与基线预算。台账或交付状态变更后，请重新核对。
+          </small>
           {stale && <p role="alert">项目已更新，请关闭后重新核对。</p>}
           <div className="rvTools">
             <button className="btn" onClick={close}>
@@ -275,7 +275,7 @@ export function ReviewDialog() {
                 workAction({ op: "verifyEffort", project: p.id, revision })
               }
             >
-              确认已报齐
+              确认登记完整
             </button>
           </div>
         </div>
@@ -319,20 +319,22 @@ export function ReviewDialog() {
             已登记 {report.actual === null ? "—" : both(report.actual)}
           </span>
           {!!report.missing && (
-            <span>{report.missing} 笔阶段投入尚未登记，暂不计算节省。</span>
+            <span>{report.missing} 笔阶段投入尚未登记，暂不计算投入偏差。</span>
           )}
           {report.delivered.done < report.delivered.count && (
             <span>
               仍有 {report.delivered.count - report.delivered.done}{" "}
-              项未完成。请确认它们不影响本次交付。
+              项未完成，请确认是否影响本次交付。
             </span>
           )}
           {report.forecast && date < report.forecast && (
-            <span>所选日期早于末项交期 {report.forecast}，请核对。</span>
+            <span>
+              所选日期早于最后一项的预计交期 {report.forecast}，请核对。
+            </span>
           )}
         </div>
         <small>
-          此日期用于项目交期复盘。确认后，各特性的状态、资源占用和实际投入均保持原样。
+          该日期用于项目交期复盘。确认后，各特性的状态、资源占用和实际投入保持不变。
         </small>
         {stale && <p role="alert">项目已更新，请重新核对。</p>}
         <div className="rvTools">
@@ -484,9 +486,9 @@ function Trend({
             </div>
           )}
           <small>
-            仅列有排期或登记的时段，周一为每周起点。未排期{" "}
+            仅显示有排期或实际投入记录的时段，每周从周一开始。未排期工作量{" "}
             {amount(report.current.unscheduled)} 另计。
-            {visible && "已登记只累计确认过的记录。"}
+            {visible && "「已登记」仅统计已确认的投入。"}
           </small>
         </>
       ) : (
@@ -568,7 +570,7 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
                 checked={missing}
                 onChange={(e) => filter(e.target.checked)}
               />
-              只看缺报
+              仅看待补录
             </label>
           )}
           <label className="rvSearch">
@@ -586,7 +588,7 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
       {r.base && (
         <p className="rvScope">
           相对基线新增 {amount(r.added)} · 移出 {amount(r.removed)} ·
-          保留项估算变化{" "}
+          保留项的估算变化{" "}
           {signed(fmt(r.current.days - r.base.days - r.added + r.removed))} 人日
         </p>
       )}
@@ -639,7 +641,7 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
                     ? "未登记"
                     : "实际 " + amount(row.actual)}
                   {row.pending.length > 0 && (
-                    <small>待补 {row.pending.join("、")}</small>
+                    <small>待补录 {row.pending.join("、")}</small>
                   )}
                 </span>
               )}
@@ -816,7 +818,7 @@ export function ProjectReview() {
             <span>当前研发计划</span>
             <b>{amount(current.days)}</b>
             <small>
-              {fmt(current.days, true)} 人月
+              {monthValue(current.days)} 人月
               {current.unknown
                 ? " · 另有 " + current.unknown + " 项待估算"
                 : ""}
@@ -829,7 +831,7 @@ export function ProjectReview() {
               {visible
                 ? actual === null
                   ? "尚无确认记录"
-                  : fmt(actual, true) + " 人月"
+                  : monthValue(actual) + " 人月"
                 : "项目编辑者可查看汇总"}
             </small>
           </div>
@@ -840,11 +842,11 @@ export function ProjectReview() {
             </b>
             <small>
               {!visible
-                ? "实际投入受限"
+                ? "无权查看实际投入"
                 : !base
                   ? "请选择基线"
                   : r.missing
-                    ? r.missing + " 项阶段投入待补"
+                    ? r.missing + " 项阶段投入待补录"
                     : !deliveredOn
                       ? "待确认项目交付"
                       : variance === null
@@ -852,15 +854,15 @@ export function ProjectReview() {
                           ? "请核对实际投入"
                           : "请核对估算与交付进度"
                         : base.days
-                          ? "按已登记对比基线 " +
+                          ? "已登记投入较基线 " +
                             signed(fmt((variance * 100) / base.days)) +
                             "%"
                           : "基线为 0 人日"}
             </small>
           </div>
           <div>
-            <span>{deliveredOn ? "实际交付" : "预计末项交期"}</span>
-            <b>{deliveredOn ?? r.forecast ?? "待排齐"}</b>
+            <span>{deliveredOn ? "实际交付" : "最后一项预计交期"}</span>
+            <b>{deliveredOn ?? r.forecast ?? "暂无法预计"}</b>
             <small className={(eta.delta ?? 0) > 0 ? "rvLate" : ""}>
               {eta.delta !== null
                 ? (deliveredOn ? "" : "预计") + varianceLabel(eta, "个工作日")
@@ -876,7 +878,7 @@ export function ProjectReview() {
             </small>
           ) : (
             <div className="rvHead rvScope">
-              <span>各阶段已有记录。核对是否报齐后，查看投入偏差。</span>
+              <span>各阶段均有记录。确认投入登记完整后，可查看投入偏差。</span>
               {canChange && (
                 <button
                   className="btn"
@@ -894,13 +896,13 @@ export function ProjectReview() {
             </summary>
             <p>
               {r.estimate === null
-                ? "存在待估算项或已结束阶段缺报，补齐后显示预测。"
+                ? "仍有工作量待估算，或已结束的阶段缺少投入记录。补充完整后可查看预测。"
                 : "已登记 " +
                   amount(actual ?? 0) +
                   " ＋ 预计剩余 " +
                   amount(r.remaining) +
                   "。"}
-              剩余优先取成员反馈，缺少反馈时按各阶段预算扣除对应的已登记投入。预测不调整排期。
+              剩余工作量优先采用成员反馈。未反馈时，以各阶段预算减去该阶段已登记的投入估算。预测不调整排期。
             </p>
           </details>
         )}
@@ -969,7 +971,7 @@ export function ProjectReview() {
         <small>
           单阶段工作计入开发，测试等待不计研发人力。
           {visible
-            ? "已登记为当前台账合计，未登记显示为「—」。请核对是否已报齐。"
+            ? "「已登记」为当前台账合计，未登记显示为「—」。请核对投入记录是否完整。"
             : "当前权限仅展示计划。"}
         </small>
       </section>

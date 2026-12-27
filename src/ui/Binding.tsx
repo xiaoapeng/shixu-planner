@@ -12,15 +12,7 @@ export function canSeeExecution(s: State, task: Task, edit: boolean) {
   return !!s.work && (edit || (!!task.owner && task.owner === s.work.person));
 }
 
-export function duplicateNames(people: User[]) {
-  const seen = new Set<string>();
-  const duplicates = new Set<string>();
-  for (const { name } of people) {
-    if (seen.has(name)) duplicates.add(name);
-    seen.add(name);
-  }
-  return duplicates;
-}
+export { duplicateNames } from "../domain/names";
 
 const identity = (user: User) => user.name + " · " + user.id;
 
@@ -107,7 +99,7 @@ export function Binding() {
           <div className="flex">
             <Avatar p={person} size={36} />
             <div>
-              <strong>{person.name}</strong> · {person.role || "未填岗位"}
+              <strong>{person.name}</strong> · {person.role || "未设置岗位"}
               <p className="hint">成员编号 {person.id}</p>
             </div>
           </div>
@@ -120,7 +112,7 @@ export function Binding() {
                 已关联账号 <strong>{identity(linked)}</strong>
               </p>
               <p className="modeWarning">
-                解除后，该账号无法再为此成员反馈进度，已有执行反馈会失效。任务指派、排期和实际完成日期保留。
+                解除关联后，该账号将无法为此成员反馈进度，已有执行反馈将失效。任务指派、排期和实际完成日期保持不变。
               </p>
               <small>如需更换账号，请先解除关联，再选择新账号。</small>
             </>
@@ -157,10 +149,10 @@ export function Binding() {
                 </p>
               )}
               <small>
-                每个账号在本组只能关联一位成员。若已占用，请先到原成员处解除关联。
+                同一账号在每个工作组内只能关联一位成员。若已关联其他成员，请先解除原关联。
               </small>
               <p>
-                关联后，账号可以在「我的任务」查看此成员的任务并反馈进度。项目编辑权和组管理权保持不变。
+                关联后，该账号可在「我的任务」中查看此成员的任务并反馈进度。项目编辑权限和工作组管理权限保持不变。
               </p>
             </>
           )}

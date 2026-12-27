@@ -1,3 +1,4 @@
+import { historyKeys } from "./shortcuts";
 import {
   projectBaseline,
   baselineNode,
@@ -36,6 +37,7 @@ import {
   Rows3,
   Rows2,
   Undo2,
+  Redo2,
   Flag,
   Layers3,
   GripVertical,
@@ -49,7 +51,14 @@ import {
   GitCompareArrows,
 } from "lucide-react";
 import { trackDrag } from "./drag";
-import { usePlan, Avatar, Unit, type Filter, type Scale } from "./common";
+import {
+  usePlan,
+  Avatar,
+  Dialog,
+  Unit,
+  type Filter,
+  type Scale,
+} from "./common";
 import {
   add,
   diff,
@@ -80,7 +89,7 @@ import {
 } from "../domain/scheduleFilters";
 type MarkerKind = "phase" | "mark";
 type Source =
-  | { kind: "task"; item: Task; fromLeft?: boolean }
+  | { kind: "task"; item: Task; handle?: "title" | "placeholder" }
   | { kind: MarkerKind; item: Mark };
 type Drag = {
   kind: Source["kind"];
@@ -345,6 +354,7 @@ export function Schedule() {
     notify,
     undo,
     undoable,
+    redo,
   } = usePlan();
   const progress = useMemo(
     () => new Map(s.work?.progress.map((entry) => [entry.task, entry])),
@@ -361,9 +371,19 @@ export function Schedule() {
     ),
     [toolsOpen, setToolsOpen] = useState(false),
     [drag, preview] = useState<Drag | null>(null),
-    [held, setHeld] = useState<{ x: number; y: number; name: string } | null>(
-      null,
-    ),
+    [picking, setPicking] = useState<{
+      task: Task;
+      date: string;
+      revision: number;
+      group: string;
+      project: string;
+    }>(),
+    [held, setHeld] = useState<{
+      x: number;
+      y: number;
+      name: string;
+      placing: boolean;
+    } | null>(null),
     [w, width] = useState(1100);
   const [fold, foldSet] =
     query.trim() || Object.keys(filter).length
@@ -473,6 +493,8 @@ export function Schedule() {
   const risks = relations?.rows;
   function warning(t: Task) {
     const row = risks?.get(t.id);
+    if (!t.actual && row?.deadlines[0] && row.due > row.deadlines[0].date)
+      return "阶段超期";
     return row?.violations.some((x) => x.days !== null)
       ? "前置冲突"
       : row?.violation === null
@@ -640,7 +662,7 @@ export function Schedule() {
     )
       return;
     if (!task.owner && !s.resources) {
-      notify("请先点击特性指定负责人，再拖动排期");
+      notify("请先在特性详情中指定负责人，再拖动排期");
       return;
     }
     if (d === item.start) return;
@@ -658,7 +680,7 @@ export function Schedule() {
             m.people.get(task.owner)?.name +
             " 有 " +
             n +
-            " 个工作日超载，点击人力冲突查看",
+            " 个工作日超载，点击「人力冲突」查看详情",
         );
       if (ok && (result.start > right || result.end < first))
         navigate(
@@ -714,7 +736,9 @@ export function Schedule() {
       side = left.current!,
       origin = e.clientX,
       offset = track.scrollLeft,
-      fromLeft = source.kind === "task" && source.fromLeft,
+      centerColumn = Math.floor(columns / 2),
+      titleTouch = touch && source.kind === "task" && source.handle === "title",
+      placeByColumn = source.kind === "task" && !!source.handle && !titleTouch,
       actual =
         source.kind === "task"
           ? m.items.get(source.item.id)!.start
@@ -728,9 +752,10 @@ export function Schedule() {
       lastY = NaN,
       lastOffset = NaN;
     function position(x: number, y: number, l: number): Drag | null {
-      if (fromLeft && x < l) return null;
+      if (!touch && placeByColumn && x < l) return null;
       const dx = x - origin + track.scrollLeft - offset;
-      const delta = shift + Math.round(dx / size);
+      const steps = Math.round(dx / size);
+      const delta = shift + steps;
       const column = Math.floor((x - l + track.scrollLeft) / size);
       const base = {
         kind: source.kind,
@@ -744,11 +769,16 @@ export function Schedule() {
         const start = markerDate(source.kind, source.item, target);
         return { ...base, start, end: "", errors: 0 };
       }
-      const target = fromLeft
-        ? win.at(shift + Math.max(0, Math.min(columns - 1, column)))
-        : win.step(actual, delta);
+      // A thumb on the fixed name column may never enter the date grid.
+      // For first placement give it room to move in either direction.
+      const startingColumn =
+        titleTouch && !actual ? centerColumn + steps : column;
+      const target =
+        placeByColumn || !actual
+          ? win.at(shift + Math.max(0, Math.min(columns - 1, startingColumn)))
+          : win.step(actual, delta);
       let d = target;
-      if (delta < 0 && !fromLeft && !usesCalendarDays(source.item))
+      if (delta < 0 && !placeByColumn && !usesCalendarDays(source.item))
         while (!work(d, cal) && diff(target, d) < 370) d = add(d, -1);
       const q = schedule({ ...source.item, start: d }, cal);
       return {
@@ -768,7 +798,11 @@ export function Schedule() {
       const edge = track.getBoundingClientRect(),
         l = edge.left + side.offsetWidth;
       const direction =
-        px > edge.right - 30 ? 1 : px < l + 22 && px >= l - 12 ? -1 : 0;
+        px > edge.right - 30
+          ? 1
+          : !titleTouch && px < l + 22 && px >= l - 12
+            ? -1
+            : 0;
       if (direction) {
         const previous = track.scrollLeft;
         track.scrollLeft += direction * 11;
@@ -822,7 +856,20 @@ export function Schedule() {
       axis.touch(e, {
         hold: () => {
           pannedAt = performance.now();
-          setHeld({ x: origin, y: py, name: source.item.name });
+          const start =
+            !actual &&
+            position(
+              origin,
+              py,
+              track.getBoundingClientRect().left + side.offsetWidth,
+            )?.start;
+          setHeld({
+            placing: !actual,
+            x: origin,
+            y: py,
+            name:
+              source.item.name + (start ? " · 从 " + md(start) + " 起选" : ""),
+          });
         },
         move: onMove,
         drop: onDrop,
@@ -1032,7 +1079,7 @@ export function Schedule() {
           ? "公共投入"
           : i.variable
             ? "逐日投入"
-            : t.rate + " 人天/工作日",
+            : t.rate + " 人日/工作日",
       "计划 " + a + " 至 " + b,
       !i.overhead && versionLabel,
       !i.overhead && comparisonNote(baselineNode(baseline, t.id)),
@@ -1055,26 +1102,52 @@ export function Schedule() {
       .filter(Boolean)
       .join(" · ");
     if (!columns) return null;
-    if (!a)
-      return (
+    // Native touch events keep targeting the element under the initial
+    // contact. Preserve that button while its preview moves across the lane.
+    const canPlace = draggable && !i.overhead && (s.resources || t.owner);
+    const placement = !i.start && (
+      <div
+        key="placement"
+        className="pendingPlacement"
+        style={ghost ? { visibility: "hidden" } : undefined}
+      >
         <button
-          key={t.id}
           className="unscheduled"
           onPointerDown={(e) =>
-            pointer(e, { kind: "task", item: t, fromLeft: true })
+            pointer(e, { kind: "task", item: t, handle: "placeholder" })
           }
           onClick={showTask}
         >
-          {draggable && <GripVertical />}
+          {canPlace && <GripVertical />}
           {t.mode === "unknown"
             ? "待估算"
             : i.overhead
               ? "无工作日"
-              : draggable && (s.resources || t.owner)
+              : canPlace
                 ? "拖动排期"
                 : "未排期"}
         </button>
-      );
+        {canPlace && (
+          <button
+            className="pickStart"
+            aria-label={"点选日期 · " + t.name}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() =>
+              setPicking({
+                task: t,
+                date: win.at(Math.floor(columns / 2)),
+                revision: s.revision,
+                group: s.id,
+                project: p.id,
+              })
+            }
+          >
+            选日
+          </button>
+        )}
+      </div>
+    );
+    if (!a) return <React.Fragment key={t.id}>{placement}</React.Fragment>;
     if (!ghost && (a > right || b < first))
       return (
         <button
@@ -1103,6 +1176,7 @@ export function Schedule() {
       room = next - endPx - 10;
     return (
       <React.Fragment key={t.id}>
+        {placement}
         <button
           title={tip}
           aria-label={tip}
@@ -1382,9 +1456,11 @@ export function Schedule() {
             {badge(node)}
             <PlanLabel
               risk={
-                node.leaves.some((t) => warning(t) === "前置冲突")
-                  ? "前置冲突"
-                  : undefined
+                node.leaves.some((t) => warning(t) === "阶段超期")
+                  ? "阶段超期"
+                  : node.leaves.some((t) => warning(t) === "前置冲突")
+                    ? "前置冲突"
+                    : undefined
               }
               name={f.name}
               comparisonNote={note}
@@ -1432,7 +1508,7 @@ export function Schedule() {
               {finish
                 ? (group.actual ? "实际完成 " : "预计完成 ") + finish
                 : all.length
-                  ? "尚未排齐"
+                  ? "排期不完整"
                   : "暂无执行项"}{" "}
               ·
             </span>{" "}
@@ -1547,7 +1623,7 @@ export function Schedule() {
               onClick={() => open("task", t.id, f.id)}
               onPointerDown={(e) => {
                 if (!tree)
-                  pointer(e, { kind: "task", item: t, fromLeft: true });
+                  pointer(e, { kind: "task", item: t, handle: "title" });
               }}
             >
               {!tree && <span className="branch" />}
@@ -1562,6 +1638,7 @@ export function Schedule() {
                       : undefined) ??
                   (risks?.get(t.id)?.rules.length ||
                   risks?.get(t.id)?.marks.length ||
+                  risks?.get(t.id)?.deadlines.length ||
                   risks?.get(t.id)?.status === "关键"
                     ? risks?.get(t.id)?.status
                     : undefined)
@@ -1693,6 +1770,19 @@ export function Schedule() {
     );
   }
   const moving = drag?.kind === "task" && displayItems.get(drag.id);
+  const stale =
+    picking &&
+    (!edit ||
+      picking.revision !== s.revision ||
+      picking.group !== s.id ||
+      picking.project !== p.id);
+  const proposal =
+    picking && !stale && validDate(picking.date)
+      ? schedule({ ...picking.task, start: picking.date }, cal)
+      : undefined;
+  const conflicts =
+    picking && proposal ? overloads(picking.task, m, proposal.slots).length : 0;
+  const closePicker = () => setPicking(undefined);
   return (
     <section className="panel sheet">
       {tree && controls.hint}
@@ -1783,11 +1873,11 @@ export function Schedule() {
             </div>
             {toolsOpen && (
               <small className="mobileOnly gestureHint">
-                横滑平移 · 双指缩放
+                横向滑动平移 · 双指缩放
                 {edit
                   ? overview
                     ? " · 放大后长按改期"
-                    : " · 长按后拖动改期"
+                    : " · 点击日期添加 · 长按改期"
                   : " · 只读"}
               </small>
             )}
@@ -1807,7 +1897,9 @@ export function Schedule() {
         )}
         {tree && <strong>特性树 · {hierarchy.rows.length} 项</strong>}
         {tree && edit && s.featureTree && (
-          <small className="treeHelp">拖手柄调整层级 · 点手柄拆分或移动</small>
+          <small className="treeHelp">
+            拖动手柄调整层级 · 点击手柄拆分或移动
+          </small>
         )}
         <div className="push" />
         <button
@@ -1823,7 +1915,7 @@ export function Schedule() {
           <select
             className="baselineChoice"
             aria-label="时间轴对比基线"
-            title="仅切换当前对比视角，智能排期仍采用批准基线"
+            title="仅切换当前对比基线，自动排期仍采用批准基线"
             value={showingOriginal ? "original" : "approved"}
             onChange={(e) =>
               showOriginalFor(e.target.value === "original" ? sourceKey : "")
@@ -1877,13 +1969,17 @@ export function Schedule() {
         )}
         <button
           className="icon hideSmall undoButton"
-          onClick={undo}
-          title="撤销上次修改（⌘Z / Ctrl+Z）"
-          aria-label="撤销上次修改"
-          aria-keyshortcuts="Meta+Z Control+Z"
-          disabled={!undoable}
+          onClick={redo ?? undo}
+          title={
+            redo
+              ? "重做上次修改（" + historyKeys.redoLabel + "）"
+              : "撤销上次修改（" + historyKeys.undoLabel + "）"
+          }
+          aria-label={redo ? "重做上次修改" : "撤销上次修改"}
+          aria-keyshortcuts={redo ? historyKeys.redo : historyKeys.undo}
+          disabled={!undoable && !redo}
         >
-          <Undo2 />
+          {redo ? <Redo2 /> : <Undo2 />}
         </button>
         <span className="divider" />
         <button
@@ -1982,6 +2078,7 @@ export function Schedule() {
                 </div>
               ) : (
                 <TimeRuler
+                  markers={dragEnabled}
                   layout={layout}
                   axis={axis}
                   calendar={cal}
@@ -1998,7 +2095,21 @@ export function Schedule() {
                     {edit && (
                       <button
                         className="icon tiny push"
-                        onClick={() => open("phase")}
+                        title="添加阶段，也可点击上方日期指定阶段开始日"
+                        aria-label="添加阶段"
+                        onClick={() =>
+                          open(
+                            "phase",
+                            undefined,
+                            undefined,
+                            win.dates.find(
+                              (d) =>
+                                d >= p.from &&
+                                d <= p.to &&
+                                !p.phases.some((v) => v.date === d),
+                            ),
+                          )
+                        }
                       >
                         <Plus />
                       </button>
@@ -2040,6 +2151,7 @@ export function Schedule() {
                           return (
                             <React.Fragment key={v.id}>
                               <button
+                                data-rel-phase={v.id}
                                 aria-label={v.name + " · " + v.date}
                                 title={v.name + " · " + v.date}
                                 onClick={() => open("phase", v.id)}
@@ -2100,7 +2212,11 @@ export function Schedule() {
                     {edit && (
                       <button
                         className="icon tiny push"
-                        onClick={() => open("mark")}
+                        title="添加里程碑，也可点击上方日期直接添加"
+                        aria-label="添加里程碑"
+                        onClick={() =>
+                          open("mark", undefined, undefined, win.dates[0])
+                        }
                       >
                         <Plus />
                       </button>
@@ -2111,6 +2227,25 @@ export function Schedule() {
                       "lane" + (markerRows.length > 3 ? " denseMarks" : "")
                     }
                     onPointerDown={axis.background}
+                    title={
+                      dragEnabled ? "轻点空白处添加里程碑，拖动平移" : undefined
+                    }
+                    onClick={(e) => {
+                      if (
+                        !dragEnabled ||
+                        e.target !== e.currentTarget ||
+                        e.detail > 1
+                      )
+                        return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const day =
+                        win.dates[
+                          Math.floor(
+                            ((e.clientX - rect.left) * columns) / rect.width,
+                          )
+                        ];
+                      if (day) open("mark", undefined, undefined, day);
+                    }}
                   >
                     {markGroup
                       ? cluster(
@@ -2148,17 +2283,9 @@ export function Schedule() {
           </div>
           {!tree && !drag && !compact && !!relations?.graph.incoming.size && (
             <DependencyLines
-              key={[
-                first,
-                count,
-                total,
-                showRest,
-                query,
-                JSON.stringify(filter),
-                fold,
-                focus,
-              ].join("|")}
               plan={relations}
+              first={first}
+              last={right}
               visibleDay={win.visible}
               x={x}
               size={size}
@@ -2240,7 +2367,7 @@ export function Schedule() {
           )}
           {!visible.length && !reservations.length && (
             <div className="noRows">
-              {!hierarchy.rows.length ? "尚未添加特性" : "没有匹配的特性"}
+              {!hierarchy.rows.length ? "尚未添加特性" : "暂无匹配的特性"}
               {edit && !hierarchy.rows.length ? (
                 <button
                   title="新建根汇总"
@@ -2291,8 +2418,12 @@ export function Schedule() {
               </span>
             )}
             <span className="axisHelp">
-              {overview ? "概览 · 放大后可拖动改期" : "拖动日期平移"} · Ctrl +
-              滚轮缩放
+              {overview
+                ? "概览 · 放大后可拖动改期"
+                : edit
+                  ? "点击日期添加 · 拖动平移"
+                  : "拖动日期平移"}{" "}
+              · Ctrl + 滚轮缩放
             </span>
             {showRest && layout.unit === "day" && (
               <span className="legend">
@@ -2309,6 +2440,65 @@ export function Schedule() {
         )}
         <Unit />
       </footer>
+      {picking && (
+        <Dialog title={"点选排期 · " + picking.task.name} close={closePicker}>
+          <div className="body">
+            <label>
+              开始日期
+              <input
+                type="date"
+                min="2000-01-01"
+                max="2099-12-31"
+                value={picking.date}
+                disabled={stale}
+                onChange={(e) =>
+                  setPicking({ ...picking, date: e.target.value })
+                }
+              />
+            </label>
+            <div role="status" className="hint">
+              {stale ? (
+                "计划或权限已变更，请关闭后重新选择日期。"
+              ) : proposal?.end ? (
+                <>
+                  {proposal.start !== picking.date && (
+                    <div>已按工作日历顺延至 {proposal.start} 开始</div>
+                  )}
+                  {proposal.release && <div>开发准出 {proposal.release}</div>}
+                  <div>
+                    预计完成 <strong>{proposal.end}</strong>
+                  </div>
+                  {!picking.task.owner && !picking.task.mode && (
+                    <div>未指派 · 不占用人力</div>
+                  )}
+                  {conflicts > 0 && (
+                    <div>有 {conflicts} 个工作日超载，仍可排期</div>
+                  )}
+                </>
+              ) : (
+                "请选择有效的开始日期。"
+              )}
+            </div>
+          </div>
+          <footer>
+            <div className="push" />
+            <button className="btn" onClick={closePicker}>
+              取消
+            </button>
+            <button
+              className="primary"
+              disabled={!proposal?.end}
+              onClick={() => {
+                if (!proposal?.end) return;
+                closePicker();
+                update(picking.task, proposal.start);
+              }}
+            >
+              确认排期
+            </button>
+          </footer>
+        </Dialog>
+      )}
       {held && !drag && (
         <div
           className="dragTip"
@@ -2318,7 +2508,7 @@ export function Schedule() {
             top: Math.max(8, held.y - 96),
           }}
         >
-          已选中 · 左右拖动改期
+          已选中 · 左右拖动{held.placing ? "排期" : "改期"}
           <br />
           {held.name}
         </div>
@@ -2366,7 +2556,7 @@ export function Schedule() {
             <div>待分配 · 不占用人力</div>
           )}
           {!!drag.errors && <div>超载 {drag.errors} 天 · 仍可排期</div>}
-          {held && <div>松手保存 · 上下移出取消</div>}
+          {held && <div>松开保存 · 上下移出取消</div>}
         </div>
       )}
     </section>

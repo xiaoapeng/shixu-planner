@@ -1,0 +1,175 @@
+.adminDirectory {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.directorySearch,
+.directoryActions,
+.directoryName,
+.directoryRow,
+.directoryRoles,
+.directoryProjects {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.directorySearch label:first-child {
+  position: relative;
+  flex: 1 1 180px;
+}
+.directorySearch svg {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  color: var(--muted);
+}
+.directorySearch input[type="search"]:not([hidden]) {
+  padding-left: 35px;
+}
+.directorySearch .check,
+.directoryForm .check {
+  min-height: 36px;
+  min-width: 0;
+  font-size: 0.87rem;
+  cursor: pointer;
+}
+.directorySearch .check input,
+.directoryForm .check input {
+  flex: none;
+  margin: 0;
+}
+.directoryRow {
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  padding-block: 14px;
+}
+.directoryInfo {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.directoryName {
+  gap: 4px 8px;
+}
+.directoryName span {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #ecf3ff;
+  color: #265ccc;
+}
+.directoryName .directoryPending {
+  color: #864715;
+  background: #fff3de;
+}
+.directoryName small {
+  font-size: 12px;
+}
+.directoryEmpty,
+.directoryResult:not(:empty) {
+  padding: 12px;
+  margin-top: 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.directoryResult:not(:empty) {
+  color: #11634d;
+  background: #edf9f4;
+}
+.directoryForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  scroll-margin-block: 68px 12px;
+}
+.directoryForm .select {
+  min-width: 0;
+}
+.directoryForm legend {
+  padding: 0 0 6px;
+  font-weight: 550;
+}
+.directoryForm .directoryRoles,
+.directoryForm .directoryProjects {
+  flex-direction: row;
+  gap: 4px 8px;
+}
+.directoryRoles .check {
+  flex: 1 1 98px;
+  justify-content: center;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+.directoryRoles .check:has(:checked) {
+  color: #1c54c5;
+  background: #edf4ff;
+  border-color: #8aaffd;
+}
+.directoryRoles .check:has(:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.directoryRoles .check input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--blue);
+}
+.directoryProjects .check {
+  max-width: 100%;
+  padding-right: 10px;
+}
+.directoryNotice {
+  color: #33517d;
+  padding: 12px;
+  font-size: 0.88rem;
+  line-height: 1.65;
+  background: #f0f5ff;
+  border-radius: 8px;
+}
+.directoryNotice strong {
+  display: block;
+  margin-bottom: 3px;
+}
+.directoryForm .directoryActions {
+  justify-content: flex-end;
+}
+@container (max-width: 390px) {
+  .directorySearch {
+    gap: 4px;
+  }
+  .directoryRow {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .directoryInfo {
+    flex: auto;
+  }
+  .directoryActions {
+    gap: 6px 10px;
+  }
+  .adminDirectory button.btn,
+  .adminDirectory button.primary,
+  .adminDirectory button.plain {
+    min-height: 40px;
+  }
+  .adminDirectory button.btn,
+  .adminDirectory button.primary {
+    padding-inline: 10px;
+  }
+  .directoryForm {
+    padding: 12px;
+  }
+  .directoryRoles .check {
+    justify-content: flex-start;
+    flex-basis: 100%;
+    min-height: 40px;
+  }
+}

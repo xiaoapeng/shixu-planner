@@ -40,7 +40,7 @@ export async function resolveBaselines(
     for (const [ref, frozen] of batch) {
       for (const p of refs.get(ref)!) {
         const project = frozen.data.projects.find((x) => x.id === p.id);
-        check(project, "所选版本没有这个项目，请重新选择基线");
+        check(project, "所选版本不包含当前项目，请重新选择基线");
         const key = p.review?.original === ref ? "original" : "approved";
         (result[p.id] ??= {})[key] = deriveBaseline(
           frozen.data,

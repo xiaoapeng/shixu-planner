@@ -47,8 +47,8 @@ export function SignOut() {
     const dirty = !!document.querySelector("[data-draft]");
     if (
       !window.confirm(
-        (dirty ? "此页还有未保存的修改。\n" : "") +
-          "退出当前浏览器的所有时序标签页并返回登录页？未保存的修改会丢失。",
+        (dirty ? "当前页面有未保存的修改。\n" : "") +
+          "确认退出登录并返回登录页吗？当前浏览器中的所有时序标签页都将退出登录，未保存的修改将丢失。",
       )
     )
       return;
@@ -191,7 +191,7 @@ export function FactoryReset() {
           }}
         >
           <strong className="red">
-            此操作将清空整个站点，无法在页面上撤销
+            此操作将清空整个站点，无法在页面中撤销
           </strong>
           <p>
             将删除全部 {preview.groups}{" "}
@@ -199,7 +199,7 @@ export function FactoryReset() {
             个成员账号、admin 密码、权限、邀请码、会话和 Token。
           </p>
           <p>
-            服务器先将完整数据库备份到数据库同目录的 factory-backups
+            服务器将先备份完整数据库。备份位于数据库所在目录下的 factory-backups
             文件夹，校验失败时停止清除。备份含敏感数据，请限制访问。
           </p>
           <p className="red">

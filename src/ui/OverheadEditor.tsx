@@ -1,6 +1,8 @@
+import { historyKeys } from "./shortcuts";
 import { confirmDiscard } from "./discard";
-import React, { useState } from "react";
-import { Trash2 } from "lucide-react";
+import React, { useState, useRef } from "react";
+import { useDraftUndo } from "./useDraftUndo";
+import { Trash2, Undo2, Redo2 } from "lucide-react";
 import { diff, fmt, overloads, validDate, type Project } from "../domain/plan";
 import { uid } from "../runtime";
 import {
@@ -9,7 +11,7 @@ import {
   phaseRate,
   type Overhead,
 } from "../domain/overhead";
-import { Dialog, usePlan } from "./common";
+import { Dialog, monthValue, usePlan } from "./common";
 import { OverheadWave, type Selection } from "./OverheadWave";
 
 function initialDraft(p: Project, item?: Overhead) {
@@ -25,6 +27,7 @@ function initialDraft(p: Project, item?: Overhead) {
     mode: item?.mode ?? "rate",
     days: String(item?.days ?? 1),
     rate: String(Math.round((item?.rate ?? 0.1) * 100)),
+    remembered: {} as Record<string, string>,
     rates: Object.fromEntries(
       p.phases.map((ph) => [
         ph.id,
@@ -117,6 +120,26 @@ export function OverheadEditor() {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { project } = base;
+  const root = useRef<HTMLFormElement>(null);
+  const missing = !current || (!!modal.id && !item);
+  const stale = s.revision !== base.revision;
+  const editable =
+    s.resources && (manager || s.me.projects.includes(projectId));
+  const disabled = missing || stale || !editable || saving;
+  const { record, undo, redo, clear, canUndo, canRedo } = useDraftUndo<
+    Draft | undefined
+  >(
+    draft,
+    (previous) => {
+      select(undefined);
+      update(previous);
+    },
+    {
+      enabled: !!draft && !disabled && !deleting && !selection,
+      scope: base.revision,
+      root,
+    },
+  );
   const close = () => {
     if (!saving) open();
   };
@@ -126,17 +149,33 @@ export function OverheadEditor() {
         <div className="body">项目已移除</div>
       </Dialog>
     );
-  const missing = !current || (!!modal.id && !item);
-  const stale = s.revision !== base.revision;
   const dirty =
     JSON.stringify(reservation(draft)) !==
     JSON.stringify(reservation(base.initial));
-  const editable =
-    s.resources && (manager || s.me.projects.includes(projectId));
-  const disabled = missing || stale || !editable || saving;
-  const patch = (delta: Partial<Draft>) => {
+  const patch = (delta: Partial<Draft>, discrete = false) => {
+    if (disabled || deleting) return;
     select(undefined);
-    update({ ...draft, ...delta });
+    const next = { ...draft, ...delta };
+    if (JSON.stringify(next) === JSON.stringify(draft)) return;
+    record(discrete);
+    update(next);
+  };
+  // Restoring a previous draft also restores which rate the next toggle will use.
+  const togglePhase = (id: string) => {
+    const currentRate = Object.hasOwn(draft.rates, id) ? draft.rates[id] : "0";
+    const enabled = Number(currentRate) > 0;
+    const previous = Object.hasOwn(draft.remembered, id)
+      ? draft.remembered[id]
+      : "10";
+    patch(
+      {
+        rates: { ...draft.rates, [id]: enabled ? "0" : previous },
+        ...(enabled && {
+          remembered: { ...draft.remembered, [id]: currentRate },
+        }),
+      },
+      true,
+    );
   };
   const d = reservation(draft);
   const span = overheadRange(d, project);
@@ -158,7 +197,7 @@ export function OverheadEditor() {
       : d.mode === "phases" && !Object.values(d.rates!).some((n) => n > 0)
         ? "请至少为一个阶段设置投入率。"
         : d.mode === "fixed" && !count
-          ? "所选日期没有工作日，无法分摊固定人日。"
+          ? "所选时段内没有工作日，无法分摊固定工作量。"
           : "";
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -201,6 +240,7 @@ export function OverheadEditor() {
     >
       <form
         className="overheadEditor"
+        ref={root}
         onSubmit={save}
         data-draft={dirty ? "true" : undefined}
       >
@@ -220,11 +260,11 @@ export function OverheadEditor() {
           </div>
           {missing ? (
             <p className="error" role="alert">
-              项目或公共投入已移除，不能再保存。草稿仍保留在此窗口。
+              项目或公共投入已移除，无法保存。草稿仍保留在当前窗口。
             </p>
           ) : stale && current ? (
             <div role="alert" className="overheadNotice">
-              组版本已更新，请核对最新计划。
+              工作组版本已更新，请核对最新计划。
               {dirty && "未保存的内容仍保留在此窗口。"}
               <button
                 className="plain blue"
@@ -240,6 +280,7 @@ export function OverheadEditor() {
                     return;
                   const initial = initialDraft(current, item);
                   select(undefined);
+                  clear();
                   reset({ revision: s.revision, project: current, initial });
                   update(initial);
                   setDeleting(false);
@@ -353,10 +394,8 @@ export function OverheadEditor() {
               disabled={disabled || deleting}
               selection={disabled ? undefined : selection}
               select={select}
-              onRange={patch}
-              onRate={(id, value) =>
-                patch({ rates: { ...draft.rates, [id]: value } })
-              }
+              onRange={(delta) => patch(delta, true)}
+              onToggle={togglePhase}
             />
             {d.scope === "phase" && (
               <label>
@@ -467,36 +506,36 @@ export function OverheadEditor() {
                 {from} 至 {to} · {count} 个工作日
               </small>
               <strong>
-                {days} 人日 · {fmt(days, true)} 人月
+                {days} 人日 · {monthValue(days)} 人月
               </strong>
               {d.mode === "fixed" && count > 0 && (
                 <span>均摊至工作日，日均 {fmt(days / count)} 人日</span>
               )}
               {d.mode === "fixed" && days > count && (
                 <p className="red">
-                  超过单人每天 1 人日的上限，至少缺 {fmt(days - count)}{" "}
-                  人日。可延长范围或拆给其他成员。
+                  单人每日最多投入 1 人日，当前缺口至少为 {fmt(days - count)}{" "}
+                  人日。可延长投入周期，或将部分工作分配给其他成员。
                 </p>
               )}
               {conflicts.length > 0 && (
                 <p className="red">
-                  按全组占用核对，{conflicts.length} 个工作日超载，首日为{" "}
-                  {conflicts[0].day}。
+                  按工作组全部项目的投入计算，有 {conflicts.length}{" "}
+                  个工作日超载，首次超载日期为 {conflicts[0].day}。
                 </p>
               )}
               {!d.owner && <span>待分配，仅计入需求，暂不占用成员人力。</span>}
               {(from < project.from || to > project.to) && (
                 <span>日期超出项目周期，仍计入需求。</span>
               )}
-              {!count && <span>所选范围没有工作日。</span>}
+              {!count && <span>所选时段内无工作日。</span>}
               {count > 0 && d.mode === "phases" && !days && (
-                <span>有投入的阶段内没有工作日，当前需求为 0 人日。</span>
+                <span>已设置投入的阶段内无工作日，当前需求为 0 人日。</span>
               )}
             </div>
           )}
           {deleting && (
             <p className="error" role="alert">
-              确认删除「{item?.name}」并释放这项公共投入？
+              确认删除「{item?.name}」并释放其占用的人力？
             </p>
           )}
         </div>
@@ -514,6 +553,38 @@ export function OverheadEditor() {
               <Trash2 />
               {deleting ? "取消删除" : "删除"}
             </button>
+          )}
+          {editable && !deleting && (
+            <div
+              className="overheadHistory"
+              role="group"
+              aria-label="公共投入草稿"
+            >
+              <button
+                className="plain blue"
+                type="button"
+                disabled={!canUndo}
+                aria-label="撤销公共投入调整"
+                title={"撤销调整（" + historyKeys.undoLabel + "）"}
+                aria-keyshortcuts={historyKeys.undo}
+                onClick={undo}
+              >
+                <Undo2 />
+                <span>撤销</span>
+              </button>
+              <button
+                className="plain blue"
+                type="button"
+                disabled={!canRedo}
+                aria-label="重做公共投入调整"
+                title={"重做调整（" + historyKeys.redoLabel + "）"}
+                aria-keyshortcuts={historyKeys.redo}
+                onClick={redo}
+              >
+                <Redo2 />
+                <span>重做</span>
+              </button>
+            </div>
           )}
           <div className="push" />
           <button

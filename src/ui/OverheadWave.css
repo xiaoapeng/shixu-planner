@@ -172,3 +172,30 @@
 .reservationError {
   min-height: 100px;
 }
+
+.overheadHistory {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.overheadHistory button.plain {
+  min-height: 38px;
+  min-width: 38px;
+  padding: 4px 8px;
+  gap: 4px;
+}
+@media (max-width: 460px) {
+  .overheadHistory span {
+    display: none;
+  }
+  .overheadEditor footer {
+    gap: 4px;
+  }
+  .overheadEditor footer > .plain {
+    padding-inline: 2px;
+    gap: 3px;
+  }
+  .overheadEditor footer :is(.btn, .primary) {
+    padding-inline: 10px;
+  }
+}

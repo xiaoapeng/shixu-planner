@@ -344,7 +344,7 @@ export function delivery(
       ? "未指派"
       : items.every((i) => !i.start)
         ? "未排期"
-        : "未排齐";
+        : "排期不完整";
     return { ...dates, label, tone: "waiting" };
   }
   if (conflict) return { ...dates, label: "有冲突", tone: "risk" };

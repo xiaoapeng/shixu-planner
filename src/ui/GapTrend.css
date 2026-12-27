@@ -1,0 +1,243 @@
+.gapTrend {
+  min-width: 0;
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: 0.89rem;
+  color: #344c71;
+}
+.gapTrend h3,
+.trendHighlights,
+.gapTrend .trendHighlights small {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.gapTrend h3 {
+  color: var(--ink);
+  font-size: 1rem;
+}
+.gapTrend h3 svg {
+  color: var(--blue);
+}
+.trendHighlights button {
+  color: #1f55b0;
+  background: #f1f6ff;
+  border-radius: 7px;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: normal;
+}
+.trendHighlights button:nth-child(2) {
+  background: #fff3ee;
+  color: #963420;
+}
+.trendHighlights button:hover {
+  text-decoration: underline;
+}
+.gapTrend .trendHighlights small {
+  margin-left: auto;
+  gap: 6px;
+}
+.gapTrend .trendPending {
+  background: var(--short);
+}
+.gapTrend .over {
+  background: var(--over);
+}
+.trendHighlights i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.trendHighlights .trendPending {
+  margin-left: 7px;
+}
+.gapTrend .waveScroll {
+  padding: 0;
+  background: repeating-linear-gradient(
+      to top,
+      #e6ecf6 0 1px,
+      transparent 1px 25px
+    )
+    left bottom 49px / 100% 101px no-repeat;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+.gapTrend .waveScroll button {
+  min-width: 82px;
+  max-width: none;
+  padding: 25px 0 6px;
+  flex: 1 0 82px;
+  line-height: 18px;
+}
+.gapTrend .waveScroll button[aria-pressed="true"] {
+  box-shadow: inset 0 -3px #2a62d6;
+  font-weight: 600;
+}
+.gapTrend .monthlyPlot {
+  height: 100px;
+}
+.gapTrend .waveStack {
+  opacity: 0.8;
+}
+.gapTrend [aria-pressed="true"] .waveStack {
+  opacity: 1;
+}
+.trendCaption {
+  background: #f6f9fd;
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.trendCaption > div:first-child {
+  display: grid;
+  gap: 6px;
+}
+.trendCaption strong {
+  color: var(--ink);
+  font-size: 1rem;
+}
+.trendCaption b {
+  color: #1b478f;
+}
+.trendDaily {
+  flex: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 9px;
+}
+.trendAxis {
+  display: flex;
+  flex-direction: column;
+  align-items: end;
+  justify-content: space-between;
+  margin-block: -9px;
+}
+.trendPlot {
+  height: 78px;
+  position: relative;
+  background: linear-gradient(#dce5f2, #dce5f2) center / 100% 1px no-repeat;
+  border-block: 1px solid #cfdbee;
+}
+.trendStep {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+}
+.trendTicks {
+  grid-column: 2;
+}
+.gapTrend .trendTicks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.trendSources > summary {
+  width: fit-content;
+  color: #2156ba;
+  cursor: pointer;
+  padding-block: 6px;
+}
+.trendMode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+.trendMode button {
+  min-height: 40px;
+}
+@container (max-width:720px) {
+  .trendCaption {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .gapTrend .trendHighlights small {
+    margin-left: 0;
+  }
+  .gapTrend .segments button {
+    min-height: 36px;
+    padding-inline: 10px;
+  }
+  .trendSources > summary {
+    padding-block: 11px;
+  }
+  .trendHighlights button {
+    min-height: 40px;
+  }
+}
+@container (max-width:410px) {
+  .trendHighlights button {
+    width: 100%;
+    font-size: 0.84rem;
+  }
+  .gapTrend .waveScroll button {
+    min-width: 74px;
+    flex-basis: 74px;
+    font-size: 12px;
+  }
+  .trendCaption {
+    padding: 10px;
+  }
+}
+.gapTrend .waveScroll small {
+  font-size: 0.76rem;
+  height: 20px;
+}
+.trendPlot input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  appearance: none;
+  opacity: 0;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.trendPlot input::-webkit-slider-thumb {
+  appearance: none;
+  width: 1px;
+  height: 100%;
+}
+.trendPlot input::-moz-range-thumb {
+  width: 1px;
+  border: 0;
+}
+.trendPlot:focus-within {
+  outline: 2px solid #6898ed;
+  outline-offset: 3px;
+}
+.trendCursor {
+  position: absolute;
+  inset-block: -4px 0;
+  border-left: 2px solid #193f80;
+  box-shadow: 0 0 0 1px #ffffffb5;
+  transform: translateX(-50%);
+}
+.trendCursor::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #193f80;
+}
+.gapTrend .trendReadout {
+  grid-column: 1/-1;
+  color: #244675;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

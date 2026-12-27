@@ -176,7 +176,7 @@ try {
     if (width === 320) {
       assert.match(await page.locator(".rvCards").innerText(), /待核对/);
       await button("核对实际投入").click();
-      await button("确认已报齐").click();
+      await button("确认登记完整").click();
       await page.getByText("少用 2 人日", { exact: true }).waitFor();
       const { members } = await db.one(
         "SELECT members FROM teams WHERE id='demo'",

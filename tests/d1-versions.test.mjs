@@ -57,4 +57,20 @@ test("D1 适配器按语句迁移，创建、评审和并发写入均按组版�
   );
   assert.deepEqual((await call("version", { revision: 2 })).data, review.data);
   assert.deepEqual((await call("version", { revision: 3 })).data, args.data);
+  const next = structuredClone(args.data);
+  next.projects[0].features[0].phaseDeadline = { id: "betas3", advance: 1 };
+  const deadline = await call("save", {
+    revision: 3,
+    data: next,
+    phaseDeadlines: true,
+    planning: true,
+    dependencyTree: true,
+  });
+  assert.equal(deadline.status, 200);
+  assert.equal(deadline.phaseDeadlines, true);
+  const legacy = await call("save", { ...args, revision: 4, planning: true });
+  assert.equal(legacy.status, 409);
+  assert.match(legacy.error, /阶段截止/);
+  assert.deepEqual((await call("version", { revision: 3 })).data, args.data);
+  assert.deepEqual((await call("version", { revision: 4 })).data, next);
 });

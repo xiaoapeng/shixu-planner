@@ -1,9 +1,10 @@
 import { baselineComparison } from "./Impact";
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import React, { useId, useMemo, useState } from "react";
-import { Plus, X } from "lucide-react";
-import { schedule, type Skill, type Task } from "../domain/plan";
+import { CalendarCheck, Plus, X } from "lucide-react";
+import { schedule, validDate, type Skill, type Task } from "../domain/plan";
 import { today } from "../runtime";
+import { proposeDate } from "../domain/autoSchedule";
 import { draftRisk } from "../domain/dependencies";
 import { criticalTasks, recommend } from "../domain/staffing";
 import { Avatar, Select, usePlan } from "./common";
@@ -129,7 +130,7 @@ export function SkillFields({
       {duplicate ? (
         <small className="red">已添加该技能，可直接调整等级。</small>
       ) : name ? (
-        <small>点「添加」将技能加入草稿。</small>
+        <small>点击「添加」将技能加入草稿。</small>
       ) : (
         !skills.length && (
           <small>{required ? "不限技能" : "尚未登记技能"}</small>
@@ -214,7 +215,7 @@ function Preview({
               ? "保留负责人"
               : "指派给 " +
                 s.data.people.find((person) => person.id === patch.owner)?.name}
-            ，替换可调整的逐日投入。点保存后生效。
+            ，将替换可调整的逐日投入，保存后生效。
           </p>
           {can && (
             <button type="button" className="btn" onClick={apply}>
@@ -229,12 +230,14 @@ function Preview({
 
 export function Staffing({
   active,
+  checkDependencies,
   parent,
   task,
   update,
   can,
 }: {
   active: boolean;
+  checkDependencies: () => void;
   task: Task;
   update: (task: Task) => void;
   parent?: string;
@@ -244,20 +247,21 @@ export function Staffing({
   const now = today();
   const entry = useSkillEntry();
   const roles = useId();
-  const milestone = useMemo(
-    () =>
-      active
-        ? draftRisk(s.data, p, task, parent)?.marks.sort((a, b) =>
-            a.date.localeCompare(b.date),
-          )[0]
-        : undefined,
+  const risk = useMemo(
+    () => (active ? draftRisk(s.data, p, task, parent) : undefined),
     [active, s.data, p, task, parent],
   );
+  const milestone = risk?.marks
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date))[0];
+  const deadline = risk?.deadlines[0];
   const [targetDate, setTarget] = useState<string>();
   const base = projectBaseline(s, p);
   const node = baselineNode(base, task.id);
   const useMilestone = !!milestone && (!node?.due || milestone.date < node.due);
-  const defaultDate = useMilestone ? milestone.date : node?.due || p.to;
+  const originalTarget = useMilestone ? milestone.date : node?.due || p.to;
+  const useStage = !!deadline && deadline.date <= originalTarget;
+  const defaultDate = useStage ? deadline.date : originalTarget;
   const target = targetDate ?? defaultDate;
   const [relaxRelease, relax] = useState(false);
   const releaseTarget =
@@ -268,7 +272,19 @@ export function Staffing({
       base.revision
     : "";
   const [fromDate, setFrom] = useState<string>();
-  const from = fromDate ?? (task.start || p.from);
+  const unassigned = s.resources && !task.owner && !task.mode;
+  const earliest = unassigned && now > p.from ? now : p.from;
+  const from = fromDate ?? (unassigned ? earliest : task.start || p.from);
+  const staffFrom =
+    unassigned && validDate(from) && from < p.from ? p.from : from;
+  const [expired, setExpired] = useState(false);
+  const dates = useMemo(
+    () =>
+      active && unassigned
+        ? proposeDate(s.data, p, task, { today: now, from, parent })
+        : null,
+    [active, unassigned, s.data, p, task, now, from, parent],
+  );
   const [continuous, setContinuous] = useState(false);
   const [applied, setApplied] = useState<Task>();
   const critical = useMemo(
@@ -283,7 +299,14 @@ export function Staffing({
             m,
             p,
             task,
-            { today: now, from, target, releaseTarget, continuous, parent },
+            {
+              today: now,
+              from: staffFrom,
+              target,
+              releaseTarget,
+              continuous,
+              parent,
+            },
             critical,
           )
         : null,
@@ -293,7 +316,7 @@ export function Staffing({
       p,
       task,
       now,
-      from,
+      staffFrom,
       target,
       releaseTarget,
       continuous,
@@ -304,8 +327,194 @@ export function Staffing({
   if (!result) return null;
   const { candidates, blocked, first, release, fixed, remaining } = result;
   const feasible = candidates.filter((c) => c.latest);
+  // The quick choice uses the same feasibility checks and ranking as
+  // the full comparison. Never silently replace an existing assignee.
+  const pick = task.owner
+    ? feasible.find((c) => c.person.id === task.owner)
+    : feasible[0];
+  const suggestion =
+    pick?.earliest &&
+    pick.earliest.end <= result.target &&
+    (!releaseTarget ||
+      (pick.earliest.release && pick.earliest.release <= releaseTarget))
+      ? pick.earliest
+      : pick?.latest;
+  const alreadyChosen =
+    suggestion &&
+    task.owner === suggestion.patch.owner &&
+    task.start === suggestion.patch.start &&
+    JSON.stringify(task.profile ?? []) ===
+      JSON.stringify(suggestion.patch.profile ?? []);
+  function apply(patch: Partial<Task>) {
+    if (today() !== now) {
+      setExpired(true);
+      return;
+    }
+    setExpired(false);
+    const next = { ...task, ...patch };
+    update(next);
+    setApplied(next);
+  }
   return (
     <div className="staffing">
+      {expired && (
+        <p className="red" role="alert">
+          日期已变，已重新计算。请核对后再次应用。
+        </p>
+      )}
+      {dates && (
+        <section className="autoDates" aria-label="仅安排日期">
+          <div className="dateHeading">
+            <CalendarCheck />
+            <strong>仅安排日期，保留未指派状态</strong>
+          </div>
+          <div role="status">
+            {dates.blocked ? (
+              <p>{dates.blocked}</p>
+            ) : (
+              <>
+                <div className="dateProposal">
+                  <span>
+                    开始<b>{dates.start}</b>
+                  </span>
+                  {dates.release && (
+                    <span>
+                      开发准出<b>{dates.release}</b>
+                    </span>
+                  )}
+                  <span>
+                    {dates.release ? "完整交付" : "预计完成"}
+                    <b>{dates.end}</b>
+                  </span>
+                </div>
+                <p>{dates.reason}</p>
+                {dates.warnings.map((text, i) => (
+                  <p className="red" key={i}>
+                    {text}
+                  </p>
+                ))}
+                {baselineComparison(
+                  s,
+                  p,
+                  task,
+                  dates.end,
+                  dates.release || "",
+                ).map(
+                  ({ text, laterDate }) =>
+                    laterDate && (
+                      <p key={text} className="red">
+                        {text}
+                      </p>
+                    ),
+                )}
+                {targetDate && dates.end > target && (
+                  <p className="red">晚于试算目标 {target}</p>
+                )}
+                <small>保留 {task.days} 人日和投入曲线，不占用成员人力。</small>
+              </>
+            )}
+          </div>
+          {dates.blocked ? (
+            dates.blocked.includes("阶段截止") ? (
+              <button type="button" className="btn" onClick={checkDependencies}>
+                检查项目阶段
+              </button>
+            ) : (
+              /前置|依赖/.test(dates.blocked) && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={checkDependencies}
+                >
+                  检查前置依赖
+                </button>
+              )
+            )
+          ) : !can ? (
+            <small>仅预览，当前不可应用。</small>
+          ) : task.start === dates.start ? (
+            <b role="status">
+              {applied === task
+                ? "已应用到草稿，保存后生效。"
+                : "与当前开始日期一致"}
+            </b>
+          ) : (
+            <button
+              className="primary"
+              type="button"
+              onClick={() => apply({ start: dates.start })}
+            >
+              应用日期到草稿
+            </button>
+          )}
+        </section>
+      )}
+      {!task.mode && (
+        <>
+          <div className="staffDates">
+            <label>
+              最早开始日期
+              <input
+                type="date"
+                min="2000-01-01"
+                max="2099-12-31"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </label>
+            <label>
+              目标交期
+              <input
+                type="date"
+                min="2000-01-01"
+                max="2099-12-31"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              />
+            </label>
+          </div>
+
+          {applied === task && task.owner && (
+            <strong className="earlier" role="status">
+              已应用到草稿 · {m.people.get(task.owner)?.name} · 保存后生效
+            </strong>
+          )}
+          {pick && suggestion && !dates?.blocked && !alreadyChosen && (
+            <div className="quickStaff">
+              <strong>
+                {task.owner ? "按当前负责人排期" : "同时选择负责人"}
+              </strong>
+              <p>
+                {pick.person.name} · {pick.person.role || "未设角色"}
+                {!pick.roleMatch && "（角色不同）"}
+              </p>
+              <p>
+                {suggestion.start} 至 {suggestion.end}
+                {suggestion.release && " · 准出 " + suggestion.release}
+              </p>
+              {!task.role && !task.skills?.length && !task.owner && (
+                <small>未限定角色和技能，建议先核对候选人。</small>
+              )}
+              {(suggestion.start < p.from || suggestion.end > p.to) && (
+                <p className="red">
+                  超出项目周期 {p.from} 至 {p.to}
+                </p>
+              )}
+              <small>根据全组可用时间重新分配逐日投入，保存后占用人力。</small>
+              {can && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => apply(suggestion.patch)}
+                >
+                  {task.owner ? "应用负责人排期" : "采用推荐人选和日期"}
+                </button>
+              )}
+            </div>
+          )}
+          <strong className="staffCompare">按技能和可用时间匹配成员</strong>
+        </>
+      )}
       {s.resources && (
         <label>
           所需角色（优先匹配）
@@ -342,44 +551,30 @@ export function Staffing({
       {task.mode ? (
         <p role="status">
           {task.mode === "unknown"
-            ? "可先填写角色与技能。补充工作量后再匹配人选和倒排。"
-            : "此项不占用人力，无需倒排。可在负责人栏指定跟进人。"}
+            ? "可先填写角色与技能。补充工作量后即可自动排期。"
+            : "此项不占用人力，请在「投入排期」设置日期和跟进人。"}
         </p>
       ) : (
         <>
-          <div className="staffDates">
-            <label>
-              起算日
-              <input
-                type="date"
-                min="2000-01-01"
-                max="2099-12-31"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-              />
-            </label>
-            <label>
-              目标交期
-              <input
-                type="date"
-                min="2000-01-01"
-                max="2099-12-31"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-              />
-            </label>
-          </div>
           <small>
             默认交期取
-            {useMilestone
-              ? "里程碑「" + milestone.name + "」"
-              : node?.due
-                ? label
-                : "项目结束日"}{" "}
+            {useStage
+              ? "阶段截止「" + deadline.name + "」"
+              : useMilestone
+                ? "里程碑「" + milestone.name + "」"
+                : node?.due
+                  ? label
+                  : "项目结束日"}{" "}
             {defaultDate}。
-            {useMilestone &&
+            {!useStage &&
+              useMilestone &&
               node?.due &&
               "该里程碑早于" + label + " 的交付日 " + node.due + "。"}
+            {deadline && target > deadline.date && (
+              <span className="red">
+                目标晚于阶段截止日，按 {deadline.date} 核对完整交付。
+              </span>
+            )}
             {node?.relation === "added" && "此项为基线后新增。"}
             {targetDate !== undefined && (
               <button
@@ -407,7 +602,7 @@ export function Staffing({
               checked={continuous}
               onChange={(e) => setContinuous(e.target.checked)}
             />
-            {task.delivery && "开发阶段"}连续投入（除末日外每天按默认投入排满）
+            {task.delivery && "开发阶段"}连续投入（最后一天按剩余工作量计算）
           </label>
           {blocked ? (
             <p role="status" className="red">
@@ -428,17 +623,17 @@ export function Staffing({
                       : "按完整交付核对目标日期，保留测试周期和修复曲线。")}
                   {result.frozenThrough >= from &&
                     "保留 " + result.frozenThrough + " 及之前的投入。"}
-                  {release && "前置限制至 " + release + " 才能开工。"}
+                  {release && "最早可于 " + release + " 开工。"}
                   {result.finish && "完成日不能早于 " + result.finish + "。"}
                   {fixed > 0 &&
-                    "已保留 " + fixed + " 人日，仅重排原负责人余量。"}
-                  {target < first && "目标交期早于可开工日期。"}
+                    "已保留 " + fixed + " 人日，仅调整原负责人的剩余工作量。"}
+                  {result.target < first && "目标交期早于可开工日期。"}
                 </p>
-                {applied === task && <b>已应用到草稿，尚未保存。</b>}
+
                 {!can && <b>只读 · 可试算</b>}
               </div>
               <small>
-                优先显示可按期承接的人选，再按技能达标、缺口小、角色匹配、熟练度高、关键任务占用少、并行项目少、可投入量大依次排序。按工作日扣除全组其他任务。
+                优先显示可按期承接的成员，再依次比较技能达标情况、人力缺口、角色匹配度、熟练度、关键任务投入、并行项目数和可投入量。可用人力已按工作日扣除全组其他任务的投入。
                 {continuous
                   ? "可投入量取最长连续投入。"
                   : "允许暂停，按每日余量分配。"}
@@ -492,7 +687,7 @@ export function Staffing({
                   c.earliest.release > releaseTarget ? (
                     <p className="red">
                       最早准出 {c.earliest.release}，晚于基线 {releaseTarget}
-                      。可取消兼顾准出后再试算。
+                      。可取消勾选「兼顾开发准出」后重新计算。
                     </p>
                   ) : (
                     !c.latest &&
@@ -501,10 +696,10 @@ export function Staffing({
                         {result.finish &&
                           "前置要求最早 " + result.finish + " 完成。"}
                         {task.delivery
-                          ? "可用总量够，但无法在目标日前排完开发、测试和修复。请核对测试周期、修复安排或调整目标日。"
+                          ? "可用人力总量充足，但开发、测试和修复无法在目标交期内完成。请核对测试周期和修复安排，或调整目标交期。"
                           : continuous
                             ? "连续投入无法在允许的日期内完成，可尝试取消连续投入或延后交期。"
-                            : "从这天到目标日都没有空闲人力，请换人或延后交期。"}
+                            : "从最早开始日到目标交期均无可用人力。请选择其他成员或延后目标交期。"}
                       </p>
                     )
                   )}
@@ -519,7 +714,7 @@ export function Staffing({
                     {c.latest?.start || "—"}
                   </p>
                   {!c.earliest && !c.missing.length && (
-                    <small>在工期和日期上限内无法排完。</small>
+                    <small>无法在允许的工期和日期范围内完成排期。</small>
                   )}
                   {(["latest", "earliest"] as const).map((key) => {
                     const option = c[key];
@@ -529,13 +724,9 @@ export function Staffing({
                         key={key + s.revision + target + from + continuous}
                         task={task}
                         option={option}
-                        label={key === "latest" ? "倒排" : "尽早开工"}
+                        label={key === "latest" ? "最晚开工" : "尽早开工"}
                         can={can}
-                        apply={() => {
-                          const next = { ...task, ...option.patch };
-                          update(next);
-                          setApplied(next);
-                        }}
+                        apply={() => apply(option.patch)}
                       />
                     );
                   })}

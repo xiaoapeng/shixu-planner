@@ -5,6 +5,9 @@ import {
   assertDependencies,
   previewCascade,
   dependencyRisks,
+  dependencyWarnings,
+  allocationOrder,
+  reviewCascade,
 } from "../src/domain/dependencies.ts";
 import { splitNode, moveNode } from "../src/domain/tree.ts";
 import { makeLeaf } from "../src/domain/treeActions.ts";
@@ -318,4 +321,91 @@ test("连锁顺延解释哪条限制起作用，实际交付在周末时不能�
   assert.equal(row.cause.rule.source.name, "平台");
   assert.equal(row.cause.event, day(9));
   assert.equal(row.cause.date, day(9));
+});
+
+function phaseCase(type = "FS") {
+  const f = setup();
+  f.p.phases = [
+    { id: "test", name: "验证", date: day(11) },
+    { id: "design", name: "设计", date: day(5) },
+  ];
+  f.dest.predecessors = [edge("design", type)];
+  return f;
+}
+test("阶段起止约束可跨项目继承，试排与顺延共用日期，阶段不占人力", () => {
+  for (const [type, date, start] of [
+    ["SS", 5, 5],
+    ["FS", 11, 11],
+    ["FF", 10, 8],
+    ["SF", 5, 4],
+  ]) {
+    const { p, data } = phaseCase(type);
+    const r = previewCascade(data, p, opts);
+    assert.equal(r.rows.size, 3);
+    assert.equal(r.graph.nodes.has("design"), false);
+    assert.equal(r.dates.get("test").due, day(29));
+    const k = type[1] === "S" ? "start" : "finish";
+    const limits = allocationOrder(["c"], r.rows, {}).limits("c", new Map());
+    assert.equal(limits[k], day(date), type);
+    assert.equal(r.changes.get("c") ?? day(4), day(start), type);
+    assert.equal(r.rows.get("c").inScope, true);
+  }
+});
+test("后续阶段移动改变上一阶段结束，顺延遵守休息日、只读和锁定，撤销可还原", () => {
+  const { data, p, q, c } = phaseCase();
+  c.start = day(11);
+  const before = structuredClone(data);
+  p.phases[0].date = day(12);
+  assert.match(dependencyWarnings(before, data)[0], /设计/);
+  const run = (editable) =>
+    reviewCascade(before, data, day(1), false, editable);
+  assert.equal(run().changes.get("c"), day(12));
+  assert.match(run([p.id]).rows.get("c").blocked, /只读/);
+  c.locked = true;
+  assert.equal(run().changes.size, 0);
+  delete c.locked;
+  q.features[0].predecessors[0].lag = 3;
+  assert.equal(run().changes.get("c"), day(15));
+  assert.equal(reviewCascade(data, before, day(1), false).changes.size, 0);
+  assert.equal(c.start, day(11));
+});
+test("阶段不允许开发准出、重复、引用已删除阶段", () => {
+  const { data, p, dest } = phaseCase();
+  const verify = () => assertDependencies(data.projects);
+  dest.predecessors[0].gate = "release";
+  assert.throws(verify, /阶段.*准出/);
+  delete dest.predecessors[0].gate;
+  dest.predecessors.push(edge("design", "SS"));
+  assert.throws(verify, /重复/);
+  dest.predecessors.pop();
+  p.phases = [];
+  assert.throws(verify, /解除依赖/);
+});
+
+test("组内项目不能复用阶段编号，也不能与特性重号", () => {
+  const { data, p, q } = phaseCase();
+  q.phases = [{ ...p.phases[0] }];
+  assert.throws(() => assertDependencies(data.projects), /编号重复/);
+  q.phases[0].id = "a";
+  assert.throws(() => assertDependencies(data.projects), /编号重复/);
+});
+
+test("阶段前置在人选推荐和协调试排中使用同一工作日历，阶段本身保持不动", async () => {
+  const { trial } = await import("../src/domain/scenarios.ts");
+  const { data, p, q, c, src } = phaseCase();
+  src.tasks = [task("a", 4, 2)];
+  data.calendar[day(11)] = false;
+  const model = analyze(data);
+  const person = recommend(data, model, q, c, {
+    from: day(4),
+    today: day(1),
+    target: day(13),
+  }).candidates[0];
+  assert.equal(person.earliest.start, day(12));
+  assert.equal(person.latest.end, day(13));
+  const plan = trial(data, model, "dev", ["c"], day(1));
+  assert.equal(plan.error, "");
+  assert.equal(plan.model.items.get("c").slots[0].day, day(12));
+  assert.deepEqual(plan.data.projects[0].phases, p.phases);
+  assertPublishedChange(data, plan.data, day(1));
 });

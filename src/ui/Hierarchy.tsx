@@ -88,7 +88,7 @@ export function useHierarchy(tree: TreeIndex, expand: (id: string) => void) {
           return {
             target,
             placement,
-            label: "将「" + name + "」转为汇总并移入，松手后确认",
+            label: "将「" + name + "」转为汇总并移入，松开后确认",
             valid: true,
           };
         }
@@ -126,7 +126,7 @@ export function useHierarchy(tree: TreeIndex, expand: (id: string) => void) {
           ...(drop ?? {
             target: "",
             placement: "inside",
-            label: "移回列表选择位置，松手取消",
+            label: "移至列表内选择位置，在列表外松开可取消",
             valid: false,
           }),
         });
@@ -452,7 +452,7 @@ export function HierarchyDialog() {
               </Select>
             </label>
             <p className="hint">
-              也可拖动六点手柄，到行中间成为下级，到上下边缘排序，到表头移回项目根。移动保留子树、类型、排期和工作量。
+              拖动六点手柄至目标行中部可设为其子项，拖至行的上、下边缘可调整顺序，拖至表头可移至项目根。移动后保留下级结构、类型、排期和工作量。
             </p>
             <button
               className="primary"
@@ -475,7 +475,7 @@ export function HierarchyDialog() {
           <>
             <p>
               「{target.name}」当前为 {target.task && taskMeasure(target.task)}
-              。移入后它将成为汇总节点，原工作量、负责人和排期由一个新子任务完整继承。
+              。移入后，目标节点将转为汇总节点。新建的子任务将继承原工作量、负责人和排期。
             </p>
             <p className="hint">
               「{node.name}」作为另一子项移入，不增加项目总人力。
@@ -497,7 +497,7 @@ export function HierarchyDialog() {
         {mode === "split" && task && (
           <>
             <p>
-              当前节点改为汇总下级工作量。子项保留原负责人，拆分前的基线预算只计一次。
+              当前节点将转为汇总节点。子项保留原负责人，拆分前的基线预算只计一次。
             </p>
             <label className="check">
               <input
@@ -510,7 +510,7 @@ export function HierarchyDialog() {
             </label>
             {task.delivery && (
               <small>
-                双阶段交付保留在同一个子项上，不能分摊两个交付节点。
+                双阶段交付的开发准出和完整交付须保留在同一子项中。
               </small>
             )}
             {two ? (
@@ -553,7 +553,7 @@ export function HierarchyDialog() {
             {children.length ? (
               <p>
                 合并唯一的子任务「{children[0].name}
-                」。保留父项编号和名称，交期对比沿用项目快照中的承诺。沿用子任务负责人、工作量、排期和完成记录。两项描述合并，子任务编号将移除。
+                」。保留父项编号和名称，继承子任务的负责人、工作量、排期和完成记录。合并两项描述并移除子任务编号。交期仍按项目快照中的承诺对比。
               </p>
             ) : (
               <label>
@@ -593,7 +593,7 @@ export function HierarchyDialog() {
               />
             </label>
             <p className="hint">
-              只移动已排期且未完成的执行项。逐日投入和基线保持不变。
+              仅调整已排期且未完成的执行项。逐日投入和基线保持不变。
             </p>
             {shift.error ? (
               <p className="error">{shift.error}</p>
@@ -638,10 +638,10 @@ function shiftPreview(
 ) {
   try {
     if (!Number.isInteger(days) || !days || Math.abs(days) > 3653)
-      throw Error("请输入非零的整数工作日，最多 3653 天");
+      throw Error("请输入非零整数，提前或推迟的天数不得超过 3653 个工作日");
     const q = structuredClone(p);
     if (!shiftSubtree(q, id, days, data.calendar))
-      throw Error("没有可以移动的已排期执行项");
+      throw Error("暂无可调整的已排期执行项");
     const before = indexTree(p);
     const rows = indexTree(q)
       .byId.get(id)!
@@ -740,10 +740,10 @@ export function AddChild({ id }: { id: string }) {
                 />
               </label>
               <p>
-                新子项直接继承原负责人、工作量和投入曲线，合计人日不变。此后只在叶子节点调整执行人和排期。
+                新子项直接继承原负责人、工作量和投入曲线，合计人日不变。此后仅可在叶子节点调整负责人和排期。
               </p>
               <small>
-                原编号和依赖保留在汇总节点。再次点汇总节点的「＋」即可添加其他工作。
+                汇总节点保留原编号和依赖关系。点击该节点的「＋」可继续添加子项。
               </small>
             </>
           )}

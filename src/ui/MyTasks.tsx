@@ -40,7 +40,7 @@ function WorkList({
   if (!rows.length)
     return (
       <p className="mineEmpty">
-        {team ? "可编辑项目中暂无相应反馈" : "当前范围内没有任务"}
+        {team ? "可编辑项目中暂无相应反馈" : "当前范围内暂无任务"}
       </p>
     );
   return (
@@ -177,7 +177,7 @@ function PersonalSchedule({ person, now }: { person: Person; now: string }) {
     风险: "未完成任务的风险与公共投入超载",
     待排: "未排期或待估算的任务",
     已完成: "已记录实际完成日的任务，未释放的预留仍计入负荷",
-    全部: "本组所有项目的任务与公共投入",
+    全部: "当前工作组内分配给本人的任务与公共投入",
   }[tab];
   return (
     <div className="mineLayout">
@@ -335,7 +335,7 @@ function PersonalSchedule({ person, now }: { person: Person; now: string }) {
               </span>
             </button>
           ))}
-          {!tracks.length && <small>这七天没有安排</small>}
+          {!tracks.length && <small>所选时段暂无安排</small>}
         </div>
       </section>
       <section className="panel mineWork" aria-label="个人任务清单">
@@ -454,14 +454,14 @@ export function MyTasks() {
       ) : (
         <section className="panel mineUnbound">
           <UserRoundPlus size={32} />
-          <h2>尚未绑定排期成员</h2>
+          <h2>账号尚未关联成员</h2>
           <p>
             {manager
-              ? "请到「人力管理 → 人力池」选择成员并绑定登录账号。"
-              : "请联系本组管理者，将你的登录账号绑定到人力池中的成员。"}
+              ? "请在「人力管理 → 人力池」中选择成员，点击「关联账号」并选择当前账号。"
+              : "请联系工作组管理员，将当前账号与人力池中的成员关联。"}
           </p>
           <p>
-            绑定后，这名成员在本组各项目中的已有任务和后续安排会自动显示在这里。
+            关联后，「我的任务」将自动显示该成员在当前工作组中的现有任务和后续安排。
           </p>
           {manager && (
             <button className="primary" onClick={() => setView("人力管理")}>

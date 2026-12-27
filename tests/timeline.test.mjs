@@ -145,7 +145,7 @@ test("人力首屏优先展示当前双周，有空档时定位下一次投入�
   assert.equal(loadStart([{ day: "2027-01-04" }], "2026-12-26"), "2027-01-04");
   assert.equal(loadStart([{ day: "2027-01-02" }], "2027-01-08"), "2027-01-01");
 });
-test("标题交期按完整范围汇总，不把到期当成交付，未排齐不虚报交期", () => {
+test("标题交期按完整范围汇总，不把到期当成交付，排期不完整不虚报交期", () => {
   const item = (id, start, end, owner = "a") => ({
     task: { id, owner },
     start,
@@ -164,7 +164,7 @@ test("标题交期按完整范围汇总，不把到期当成交付，未排齐�
   assert.equal(summary([a], "2027-01-06").label, "今日到期");
   assert.equal(summary([a, b], a.start, true).label, "有冲突");
   assert.equal(summary([a, item("c", "", "")]).due, "");
-  assert.equal(summary([a, item("c", "", "")]).label, "未排齐");
+  assert.equal(summary([a, item("c", "", "")]).label, "排期不完整");
   assert.equal(summary([item("d", "", "", "")]).label, "未指派");
   assert.equal(summary([item("e", a.start, "2027-02-01")]).label, "超周期");
   assert.equal(summary([]).due, "");
@@ -335,5 +335,36 @@ test("双指按距离比例缩放，保留指间工作日，支持缩回原位�
       assert.deepEqual(win.zoom(-1, anchor, 31, period, 0.1), period);
       assert.deepEqual(win.zoom(1, anchor, 31, period, 1), span);
     }
+  }
+});
+
+test("重做支持 Mac 和 Windows，原生文本、输入法、重复或已有处理器时不接管", async () => {
+  const { redoShortcut } = await import("../src/ui/shortcuts.ts");
+  const redo = { key: "Z", metaKey: true, shiftKey: true };
+  assert.ok(redoShortcut(redo, false, "MacIntel"));
+  assert.ok(redoShortcut({ key: "y", ctrlKey: true }, false, "Win32"));
+  assert.ok(
+    redoShortcut(
+      { key: "z", ctrlKey: true, shiftKey: true },
+      false,
+      "Linux x86_64",
+    ),
+  );
+  assert.equal(redoShortcut(redo, true, "MacIntel"), false);
+  const ctrlShiftZ = { key: "z", ctrlKey: true, shiftKey: true };
+  const ctrlY = { key: "y", ctrlKey: true };
+  assert.equal(redoShortcut(ctrlShiftZ, false, "Win32"), false);
+  assert.equal(redoShortcut(ctrlShiftZ, false, "MacIntel"), false);
+  assert.equal(redoShortcut(ctrlY, false, "MacIntel"), false);
+  assert.equal(redoShortcut(ctrlY, false, "Linux x86_64"), false);
+  for (const extra of [
+    { key: "y" },
+    { isComposing: true },
+    { defaultPrevented: true },
+    { altKey: true },
+    { repeat: true },
+    { shiftKey: false },
+  ]) {
+    assert.equal(redoShortcut({ ...redo, ...extra }, false, "MacIntel"), false);
   }
 });

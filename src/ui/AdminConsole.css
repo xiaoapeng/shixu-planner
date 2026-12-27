@@ -1,0 +1,182 @@
+dialog:has(.adminNav) {
+  scroll-padding-top: 132px;
+}
+.plannerHead:has(.adminNav) {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: white;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+.plannerHead:has(.adminNav) header {
+  position: static;
+  border: 0;
+  padding-bottom: 4px;
+}
+.adminNav {
+  display: flex;
+  gap: 4px;
+  padding: 0 22px;
+  justify-content: space-between;
+}
+.adminNav button {
+  flex: 1;
+  min-width: 0;
+  padding: 13px 0 11px;
+  color: #54657e;
+  border-radius: 0;
+  font-size: 14px;
+  border-bottom: 3px solid transparent;
+}
+.adminNav button[aria-pressed="true"] {
+  color: #2357ce;
+  border-color: currentColor;
+  font-weight: 650;
+}
+.adminPanel {
+  gap: 16px;
+  min-height: 340px;
+}
+.adminPanel:has(.directoryForm) :is(.createTeam, .directoryTitle) {
+  display: none;
+}
+.adminTitle,
+.memberFilter,
+.createTeam,
+.adminGrant summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.adminPanel h3 {
+  font-size: 17px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.adminTitle > div,
+.adminGrant summary > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.adminTitle .primary,
+.createTeam button {
+  padding-inline: 12px;
+}
+.memberFilter input,
+.createTeam input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+}
+.memberFilter .select {
+  width: 134px;
+  flex-shrink: 0;
+}
+.adminGrant[hidden] {
+  display: none;
+}
+.adminGrant {
+  display: block;
+  padding: 0;
+}
+.adminGrant summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 14px 0;
+  min-height: 48px;
+}
+.adminGrant summary::-webkit-details-marker {
+  display: none;
+}
+.adminGrant[open] summary svg {
+  transform: rotate(180deg);
+}
+.adminGrant summary svg {
+  flex-shrink: 0;
+}
+.adminGrant summary strong {
+  font-size: 15px;
+}
+.adminGrant .accessBadge {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: #315991;
+  background: #eef4ff;
+  font-size: 12px;
+}
+.adminGrant[data-draft] .accessBadge {
+  color: #94570c;
+  background: #fff4dd;
+}
+.grantEditor,
+.adminDanger {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f6f8fc;
+  margin-bottom: 12px;
+}
+.grantEditor .check {
+  align-items: center;
+  min-height: 32px;
+  font-size: 14px;
+  min-width: 0;
+}
+.grantEditor .chips {
+  flex-wrap: wrap;
+}
+.grantEditor input {
+  flex-shrink: 0;
+}
+.grantEditor .btn:not(:disabled) {
+  color: var(--blue);
+}
+.adminPanel .adminInvite {
+  background: #f6f8fc;
+  border-radius: 12px;
+  padding: 14px;
+  border: none;
+}
+.adminInvite input {
+  min-width: 0;
+}
+.adminDanger {
+  background: #fff6f4;
+  border: 1px solid #f4d7d1;
+}
+@media (max-width: 520px) {
+  .adminNav {
+    padding-inline: 10px;
+    gap: 0;
+  }
+  .adminNav button {
+    font-size: clamp(12px, 3.65vw, 14px);
+    padding: 11px 0;
+  }
+  .adminPanel {
+    padding: 15px 14px calc(18px + env(safe-area-inset-bottom));
+  }
+  .memberFilter .select {
+    width: 118px;
+  }
+  .adminGrant summary {
+    gap: 6px;
+  }
+  .adminGrant summary small {
+    display: block;
+  }
+  .grantEditor .check {
+    min-height: 40px;
+  }
+  .adminPanel .adminTitle .primary {
+    padding-inline: 9px;
+  }
+  .adminPanel .adminInvite {
+    padding: 12px;
+  }
+}

@@ -3,6 +3,7 @@ import {
   add,
   availability,
   frozenProposal,
+  phaseLimitLabel,
   trimProfile,
   validDate,
   workingDays,
@@ -81,15 +82,29 @@ export function recommend(
     blocked = "请先填写工作量和每日投入。";
   else if (need <= 0) blocked = "冻结投入已覆盖全部工作量。";
   const risk = blocked ? undefined : draftRisk(data, project, task, parent);
+  const deadline = risk?.deadlines[0];
+  if (deadline && deadline.date < target) target = deadline.date;
   const release = risk ? risk.minStart : null;
   const finish = risk?.minFinish || "";
   if (!blocked && (!risk || risk.earliest === null))
-    blocked = "前置任务未排齐或依赖关系无效，无法确定开工日。";
+    blocked = "前置任务排期不完整或依赖关系无效，无法确定开工日。";
+  if (!blocked && deadline && finish > deadline.date)
+    blocked =
+      phaseLimitLabel(deadline) +
+      "，前置依赖要求最早 " +
+      finish +
+      " 交付。请核对依赖或阶段设置。";
   if (!blocked && finish > target)
     blocked = "前置约束要求最早 " + finish + " 完成，请调整目标日。";
   if (release && fixed.some((s) => s.load > 0 && s.day < release))
     blocked = "受保护的投入早于前置允许开工日，请先核对依赖。";
   const first = [from, add(frozenThrough, 1), release || ""].sort().at(-1)!;
+  if (!blocked && deadline && first > deadline.date)
+    blocked =
+      phaseLimitLabel(deadline) +
+      "，最早可投入日期为 " +
+      first +
+      "。请核对起算日或前置依赖。";
   const dates: string[] = [];
   if (!blocked) {
     // Frozen profiles retain their original workday indices, including pauses.
@@ -97,7 +112,13 @@ export function recommend(
       fixed.length ? original!.task.start : first,
       calendar,
     );
-    for (const day of days) if (day > frozenThrough) dates.push(day);
+    for (const day of days) {
+      if (day <= frozenThrough) continue;
+      dates.push(day);
+      // One extra working day distinguishes a weekend deadline from
+      // hitting the end of the supported calendar.
+      if (deadline && day > deadline.date) break;
+    }
     if (
       !dates.length ||
       dates.at(-1)! < first ||
@@ -142,6 +163,7 @@ export function recommend(
         : null;
       for (let i = start; i < dates.length; i++) {
         const day = dates[i];
+        if (deadline && day > deadline.date) break;
         const a = availability(draft, model, day);
         const value = Math.min(rate, cents(a.free));
         free[i] = value;
@@ -166,7 +188,7 @@ export function recommend(
           // The candidate is a development end. Confirm the entire
           // downstream reservation before advertising a delivery date.
           const due = forecast ? forecast(i) : day;
-          if (due && due >= finish) {
+          if (due && due >= finish && (!deadline || due <= deadline.date)) {
             deadlines.set(i, due);
             if (earliestEnd === -1) earliestEnd = i;
             if (
@@ -254,6 +276,8 @@ export function recommend(
   );
   return {
     blocked,
+    deadline,
+    target,
     first,
     release,
     finish,

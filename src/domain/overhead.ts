@@ -20,17 +20,23 @@ export function phaseRate(input: Overhead, phaseId: string): number {
   return rates && Object.hasOwn(rates, phaseId) ? rates[phaseId] : 0;
 }
 
+export function phaseRanges(project: Project) {
+  const stages = [...(project.phases ?? [])].sort((a, b) =>
+    a.date.localeCompare(b.date),
+  );
+  return stages.map((stage, i) => ({
+    ...stage,
+    from: stage.date,
+    to: stages[i + 1] ? add(stages[i + 1].date, -1) : project.to,
+  }));
+}
+
 export function overheadRange(input: Overhead, project: Project) {
   if (input.scope === "custom")
     return { from: input.from ?? "", to: input.to ?? "" };
   if (input.scope === "phase") {
-    const from = project.phases.find((p) => p.id === input.phaseId)?.date ?? "";
-    if (!from) return { from: "", to: "" };
-    const next = project.phases
-      .filter((p) => p.date > from)
-      .map((p) => p.date)
-      .sort()[0];
-    return { from, to: next ? add(next, -1) : project.to };
+    const phase = phaseRanges(project).find((p) => p.id === input.phaseId);
+    return { from: phase?.from ?? "", to: phase?.to ?? "" };
   }
   return { from: project.from, to: project.to };
 }

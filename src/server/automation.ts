@@ -50,6 +50,7 @@ function optionalField(path: string[], key: string) {
       "baseline",
       "parentId",
       "predecessors",
+      "phaseDeadline",
       "milestoneId",
     ].includes(key);
   const task =
@@ -72,6 +73,7 @@ function optionalField(path: string[], key: string) {
       "skills",
       "locked",
       "predecessors",
+      "phaseDeadline",
       "milestoneId",
     ].includes(key)
   );
@@ -134,7 +136,8 @@ export function batch(data: Data, ops: unknown, protectDetails = false) {
         const list = Reflect.get(obj, idx);
         check(Array.isArray(list), "目标并非列表");
         check("value" in op && op.value !== undefined, "请提供追加的对象");
-        list.push(op.value);
+        // Later operations can edit descendants of this value. Keep the request reusable.
+        list.push(structuredClone(op.value));
       } else if (op.op === "remove") {
         check(found, "找不到 " + k);
         if (arr) arr.splice(Number(idx), 1);
@@ -145,7 +148,7 @@ export function batch(data: Data, ops: unknown, protectDetails = false) {
           "找不到 " + k,
         );
         check("value" in op && op.value !== undefined, "请提供要设置的值");
-        Reflect.set(obj, idx, op.value);
+        Reflect.set(obj, idx, structuredClone(op.value));
       } else check(false, "未知操作");
     }
   }

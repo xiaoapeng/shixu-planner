@@ -18,16 +18,20 @@ export type Review = {
   action: string;
   data: Data;
   issues: string[];
+  overruns: string[];
   day: string;
   decide: (selection: Map<string, string> | null) => void;
 };
 function advice(row: DependencyRisk) {
   const why = row.blocked;
-  if (why.includes("只读")) return "请项目编辑者协同调整。";
+  if (why.includes("只读")) return "请联系有项目编辑权限的成员调整。";
   if (why.includes("锁定") || why.includes("冻结"))
     return "保留受保护投入，或先核对保护范围。";
   if (why.includes("已完成")) return "核对实际完成日与依赖类型。";
   if (why.includes("本项未排期")) return "请先估算工作量或填写排期日期。";
+  if (row.resourceDays > 0)
+    return "可取消避开人力冲突，预览按依赖顺延的排期和超载情况。";
+  if (why.includes("阶段截止")) return "请调整前置项或阶段截止。";
   if (why.includes("前置")) return "请检查上游排期、依赖类型和间隔。";
   return "请调整可用人力或核对排期范围。";
 }
@@ -38,11 +42,20 @@ export function explainDependency(row: DependencyRisk) {
   const { source, target, type, lag } = why.rule;
   const name =
     (source.project.id === row.project.id ? "" : source.project.name + " / ") +
+    (source.phase ? "阶段 · " : "") +
     source.name;
   const prefix =
     target.id === row.task.id ? "" : "继承「" + target.name + "」的要求，";
   if (!why.date) return prefix + "请先核对「" + name + "」的排期。";
-  const event = type[0] === "S" ? "开工" : why.rule.gate ? "开发准出" : "完成";
+  const event = source.phase
+    ? type[0] === "S"
+      ? "开始"
+      : "结束"
+    : type[0] === "S"
+      ? "开工"
+      : why.rule.gate
+        ? "开发准出"
+        : "完成";
   const required = type[1] === "S" ? "开工" : "完成";
   return (
     prefix +
@@ -52,7 +65,7 @@ export function explainDependency(row: DependencyRisk) {
     why.event +
     " " +
     event +
-    (lag ? "，另等 " + lag + " 个工作日" : "") +
+    (lag ? "，再间隔 " + lag + " 个工作日" : "") +
     "，本项" +
     required +
     "不能早于 " +
@@ -156,9 +169,12 @@ export function ImpactList({
             </p>
             <p className="impactCause">{explainDependency(r)}</p>
             {blocked ? (
-              <p className="impactStop">
-                <AlertTriangle size={14} /> <b>{blocked}</b> · {advice(r)}
-              </p>
+              <>
+                <p className="impactStop">
+                  <AlertTriangle size={14} /> <b>{blocked}</b> {advice(r)}
+                </p>
+                {r.wait && <p>{r.wait}</p>}
+              </>
             ) : (
               <>
                 {task.delivery && r.release !== r.projectedRelease && (
@@ -176,9 +192,9 @@ export function ImpactList({
                   <time>{projected}</time>
                 </div>
                 <div className="impactWait">
-                  <span>等前置 {r.dependencyDays} 工作日</span>
+                  <span>依赖等待 {r.dependencyDays} 工作日</span>
                   {r.resourceDays > 0 && (
-                    <span>等人力 {r.resourceDays} 工作日</span>
+                    <span>人力等待 {r.resourceDays} 工作日</span>
                   )}
                 </div>
                 {r.wait && <p>{r.wait}</p>}
@@ -207,7 +223,22 @@ export function ImpactList({
 }
 export function ImpactDialog({ review }: { review: Review }) {
   const { s, m: before } = usePlan();
-  const { data, issues, day, decide } = review;
+  const { data, issues: others, overruns: over, day, decide } = review;
+  function deadlineLine(text: string, i: number) {
+    return (
+      <p key={i}>
+        {text.split(/(\d{4}-\d{2}-\d{2})/).map((v, n) =>
+          n % 2 ? (
+            <time key={n} style={{ whiteSpace: "nowrap" }}>
+              {v}
+            </time>
+          ) : (
+            v
+          ),
+        )}
+      </p>
+    );
+  }
   const [keep, keepOriginal] = useState(false);
   const [avoid, setAvoid] = useState(true);
   const impact = useMemo(
@@ -310,9 +341,23 @@ export function ImpactDialog({ review }: { review: Review }) {
                 " 项可顺延，" +
                 blocked.length +
                 " 项需处理。"
-              : "继承关系发生变化，无需额外改期。"}
+              : over.length
+                ? "本次修改将保留以下阶段截止风险，其他日期不变。"
+                : "继承关系发生变化，无需额外改期。"}
           </p>
         </div>
+        {over.length > 0 && (
+          <div className="impactStop">
+            <strong>超过阶段截止 · {over.length} 项</strong>
+            {over.slice(0, 3).map(deadlineLine)}
+            {over.length > 3 && (
+              <details>
+                <summary>查看其余 {over.length - 3} 项</summary>
+                {over.slice(3).map(deadlineLine)}
+              </details>
+            )}
+          </div>
+        )}
         {flexible ? (
           <div
             className="impactChoices"
@@ -327,7 +372,7 @@ export function ImpactDialog({ review }: { review: Review }) {
                 onChange={() => keepOriginal(false)}
               />
               <span>
-                <b>一起顺延 {ready} 项</b>
+                <b>同时顺延 {ready} 项</b>
                 <small>按下方日期调整，负责人不变</small>
               </span>
             </label>
@@ -340,19 +385,24 @@ export function ImpactDialog({ review }: { review: Review }) {
               />
               <span>
                 <b>仅保存原修改</b>
-                <small>其余日期不动，保留依赖风险</small>
+                <small>其他排期保持不变，依赖风险仍然存在</small>
               </span>
             </label>
           </div>
         ) : (
           !!blocked.length && (
             <div className="impactStop">
-              <strong>暂时无法一起顺延</strong>
-              <p>请先处理下方受阻项。仅保存原修改会保留风险，其他排期不动。</p>
+              <strong>当前无法同时顺延</strong>
+              <p>
+                请先处理以下受阻项。若仅保存本次修改，其他排期保持不变，相关风险仍然存在。
+              </p>
             </div>
           )
         )}
-        {(ready > 0 || rows.some((r) => r.blocked.includes("人力"))) && (
+        {(ready > 0 ||
+          rows.some(
+            (r) => r.resourceDays > 0 || r.wait || r.blocked.includes("人力"),
+          )) && (
           <label className="check">
             <input
               type="checkbox"
@@ -377,17 +427,19 @@ export function ImpactDialog({ review }: { review: Review }) {
           </p>
         )}
         <ImpactList rows={rows} data={data} />
-        <details className="riskGuide" open={!rows.length}>
-          <summary>查看本次触发的 {issues.length} 处变化</summary>
-          {issues.map((issue, i) => (
-            <p key={i}>{issue}</p>
-          ))}
-        </details>
+        {!!others.length && (
+          <details className="riskGuide" open={!rows.length}>
+            <summary>查看本次触发的 {others.length} 处变化</summary>
+            {others.map((issue, i) => (
+              <p key={i}>{issue}</p>
+            ))}
+          </details>
+        )}
       </div>
       <footer className="impactActions">
         <p role="status">
           {move
-            ? "本次修改与 " + ready + " 项顺延一起保存，可整批撤销。"
+            ? "本次修改与 " + ready + " 项顺延将一并保存，可整批撤销。"
             : rows.length
               ? "仅保存本次修改，保留日期风险。"
               : "保存本次修改，不调整其他日期。"}
