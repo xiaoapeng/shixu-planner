@@ -16,7 +16,7 @@
 | poll | group、revision、admin、setup，可选 viewer（上次读取的 me.id，仅供缓存比较）。身份和版本未变返回 same，变化后重新按当前身份读取 |
 | report | group，可选 project、owner、from 和 to。返回汇总节点完工日、任务工期、各人投入、冲突及负荷。loads 各行按成员 ID、日期、可用人天、已排人天排列。owner 过滤负荷及冲突。查询负荷须同时提供起止日期，最多 366 天 |
 | versions | group。按组版本倒序返回 versions（每项含 revision、by、at、reason）和 firstBaselines（按节点 ID 索引首次明确设定的基线日期）。可选 limit（整数 2–200）时另返回 hasMore，下一页传 beforeRevision 为上一页末条版本号（不含）。历史手填日期涵盖全部留存版本，仅供追溯 |
-| version | group、revision，返回该版本的 data，含当时的人力与日历。无此快照返回 404 |
+| version | group、revision，返回该版本的 data，含当时的人力与日历。可选 project 指定项目编号，此时 projects 仅含该项目，calendar 保留，people 为空数组。无此快照或版本中无该项目返回 404 |
 | snapshot | group、revision、reason，按当前正式计划保存评审快照并返回新状态，不能同时传入 data 或 ops |
 | preview | group、ops、planning，按最终计划做权限检查与 report，不写入。可带 revision 检查版本和 report 的筛选参数。协调试排另用完整方案预演，见下文 |
 | publish | group、revision、reason、data、planning、featureTree，按原版本一次性发布协调试排，返回新状态 |
@@ -43,8 +43,8 @@
 - 普通工作可选 `delivery`，包含 `repair` 预留人日、`testDays` 1–365 天、`unit` work 或 calendar、`strategy` parallel、after 或 custom。custom 需要合计等于 repair 的逐工作日 `delivery.profile`。总量 days 已含修复，task.profile 只分配开发。开发至少 0.01 人日。
 - `delivery.actual` 为实际准出，`actual` 为实际交付。report 附预计准出 release、准出偏差 releaseDelta 和正修复投入 repairSlots。前置项 FS、FF 可加 `gate: "release"`，默认依赖完整交付。
 - 项目可选 `dualDefault` 和 `review`。review.original 与 review.baseline 引用本组立项和批准快照版本，首次确认锁定 original，批准版本不得早于立项。默认使用批准版本，缺少时沿用立项。review.actual 为项目实际交付日。
-- read 顶层可选 `baselines[项目编号]`，含 original 和可选 approved，同一版本只返回 original。各版本含 revision、calendar 及按特性编号索引的 nodes。节点含 due（交付）、release（准出）、source（原编号）、relation（same、inherited、split、merged、added）。日期缺失为空串。仅使用与 review 引用一致的版本。不要把派生数据写入 data。
-- `read.data` 中的 baseline 和 delivery.releaseBaseline 只保留旧版手填值。不要新增、修改或删除这些历史日期。splitFrom 和 mergedFrom 跟踪拆分、继承和合并来源，普通编辑须保留。保留执行状态和释放标记。个人反馈、流转、投入台账及核对操作仅限登录网页身份，Token 不提供这些操作。
+- read 顶层可选 `baselines[项目编号]`，含 original 和可选 approved，同一版本只返回 original。各版本含 revision、to（项目结束日）、calendar 及按特性编号索引的 nodes。节点含 due（交付）、release（准出）、source（原编号）、relation（same、inherited、split、merged、added）。日期缺失为空串。仅使用与 review 引用一致的版本。不要把派生数据写入 data。
+- `read.data` 中的 baseline 和 delivery.releaseBaseline 只保留旧版手填值。不要新增、修改或删除这些历史日期。lineage 是从新到旧排列的工作编号，和 splitFrom、mergedFrom 一起跟踪拆分、继承和合并来源。普通编辑须原样保留这些系统字段。新增执行项和公共投入须使用全新编号，避免继承已移出工作的台账与基线。保留执行状态和释放标记。个人反馈、流转、投入台账及核对操作仅限登录网页身份，Token 不提供这些操作。
 
 先确认 read 返回 `resources: true`。支持新版人力的客户端在 preview、batch、save、publish 顶层带 `resources: true`。旧客户端首次写入新版字段返回 400，覆盖已有新版计划返回 409。不要用 report 替代 read.data 写回，报表含派生字段。
 
@@ -75,7 +75,7 @@ read.data 包含 people、calendar 和 projects。所有关联使用组内唯一
 - 示例操作 `{"op":"append","path":["projects","alpha","overheads"],"value":{"id":"support","name":"软件看护","owner":"p0","scope":"project","mode":"rate","rate":0.2}}`。用原 revision 和全部能力标记预演后再提交。项目范围、阶段或工作日历变化后重新核对总量与超载。冻结同时保护公共投入、未指派拟投入和零人日排期。
 - 两类节点都可设置 kind（类型名，去除首尾空格后 1–20 个 UTF-16 代码单元）、order（同级顺序，非负安全整数，较小者在前）、description（Markdown 原文，最多 10000 个 UTF-16 代码单元）。未设置 kind 时汇总节点默认 L2，任务默认 L3。未设 order 的节点排在有序节点之后，同序沿用原顺序。层级由父子关系决定。
 - 任务可选 actual 为实际完成日期。实际完成要求已排期，日期不晚于北京时间今天。改期请保留基线与实际完成，避免移动已完成任务。
-- report、preview 按原结构返回 features、各节点的直属 tasks 和项目 rootTasks，返回解析后的 kind。通过 parentId 还原层级。每个任务仅出现一次，effort 只统计有成员且有日期的特性与公共投入。demand 返回 total、scheduled、pending，每项含 days 和 months。overheads 额外返回推算的 start、end、days、timeline。汇总节点对所有后代任务计算计划 end、实际 actual 和当前交期 due，逐项取最晚日期，缺项返回空字符串。任务 due 优先用实际，其次用计划。baseline 与 delivery.releaseBaseline 由所选项目快照的排期推导，汇总节点按快照中全部后代任务取最晚日期，缺项为空。delta 是当前交期相对基线的工作日差，使用快照日历，正延期、负提前，排除较早日并计入较晚日。缺少基线或交期时为 null。登记实际完成不会重算已排人力。
+- report、preview 按原结构返回 features、各节点的直属 tasks 和项目 rootTasks，返回解析后的 kind。通过 parentId 还原层级。每个任务仅出现一次，effort 只统计有成员且有日期的特性与公共投入。demand 返回 total、scheduled、pending，每项含 days 和 months。overheads 额外返回推算的 start、end、days、timeline。汇总节点对所有后代任务计算计划 end、实际 actual 和当前交期 due，逐项取最晚日期，缺项返回空字符串。任务 due 优先用实际交付，未完成时采用计划交期与实际准出日中较晚的一天。baseline 与 delivery.releaseBaseline 由所选项目快照的排期推导，汇总节点按快照中全部后代任务取最晚日期，缺项为空。delta 是当前交期相对基线的工作日差，使用快照日历，正延期、负提前，排除较早日并计入较晚日。仅跨休息日时 delta 为 0，须比较日期判断早晚。缺少基线或交期时为 null。登记实际完成不会重算已排人力。
 - 任务可选 profile 表示逐日投入。按 start 起的工作日顺序排列，长度 1 至 3600，元素为 null 或 0 至 1 的人天数，最多两位小数。null 和数组结束后均沿用 rate，0 暂停。完成日只扣剩余工作量。改期或变更日历后按工作日顺序移动，改 rate 只影响默认日。report 与 preview 中 workdays 统计正投入天数，span 为包含暂停的工作日总数，有 profile 时 timeline 逐日返回 {day,load}，含暂停日。最晚完成日为 2099-12-31。
 - 可对任务的 profile 整体 set（包括首次新增）或 remove 恢复均匀投入。例如将路径 ["projects","alpha","features","a","tasks","at1","profile"] 设为 [null,null,null,0,0,0,0,0,0.5]。先 preview 核对交期与全组剩余冲突。协调多项时一次提交所有受影响特性的变更，每个项目均需写权限。
 - ops 是有序数组。set 替换已存在字段或写入日期覆盖。append 在目标数组末尾添加完整对象。remove 移除数组实体或日期覆盖。路径以 data 为根，数组按 id 寻址，不用下标。完整替换 windows 用 set。上述可选字段允许首次 set 和整字段 remove。改挂汇总节点时 set 其 parentId，移回项目根可 remove 该字段。移动任务时同一批次先 remove 再将完整任务 append 到目标 tasks 或 rootTasks。首次向 rootTasks 执行 append 会自动创建数组。删除汇总节点前须一并处理子节点，整批按最终结构校验。想撤销时基于最新 revision 提交反向修改。

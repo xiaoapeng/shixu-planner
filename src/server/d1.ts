@@ -2,6 +2,7 @@ import type { Store } from "./service.ts";
 
 export function d1Store(db: D1Database): Store {
   return {
+    snapshotScope: db,
     one: <T>(s: string, ...p: (string | number)[]) =>
       db
         .prepare(s)

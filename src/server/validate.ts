@@ -5,7 +5,6 @@ import { indexTree } from "../domain/tree.ts";
 import { assertDependencies } from "../domain/dependencies.ts";
 import {
   validDate,
-  today,
   diff,
   duration,
   schedule,
@@ -15,7 +14,13 @@ import {
   type Data,
   type Member,
 } from "../domain/plan.ts";
+import { today } from "../runtime.ts";
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
+const lineage = z
+  .array(id)
+  .min(1)
+  .refine((path) => new Set(path).size === path.length)
+  .optional();
 const name = z.string().trim().min(1).max(80);
 const date = z.string().refine(validDate);
 const color = z.number().int().min(0).max(7);
@@ -116,6 +121,7 @@ const overhead = z
   );
 const task = z
   .object({
+    lineage,
     splitFrom: id.optional(),
     mergedFrom: id.optional(),
     id,
@@ -185,6 +191,7 @@ const schema = z
                   color,
                   description,
                   tasks: z.array(task),
+                  lineage,
                   splitFrom: id.optional(),
                   predecessors: z.array(predecessor).optional(),
                   milestoneId: id.optional(),

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "../portable/sqlite.mjs";
 import { handle } from "../src/server/service.ts";
-import { today } from "../src/domain/plan.ts";
+import { today } from "../src/runtime.ts";
 
 const owner = { id: "owner", name: "组长" };
 const engineer = { id: "member-1", name: "同名" };
@@ -258,7 +258,12 @@ test("执行项转换、删除重建、实际完成与人员删除均清理对�
     if (kind === "removed") project.features[0].tasks.splice(1, 1);
     if (kind === "summary") {
       project.features[0].tasks.splice(1, 1);
-      project.features.push({ id: "at1", name: "新汇总", color: 0, tasks: [] });
+      const summary = { id: "at1", name: "新汇总", color: 0, tasks: [] };
+      project.features.push(summary);
+      // A malformed conversion must neither retire the ID nor discard feedback.
+      await call(owner, "save", { data: next, ...flags }, 409);
+      assert.equal((await call(engineer, "read")).work.progress.length, 1);
+      summary.lineage = ["at1"];
     }
     if (kind === "person") {
       next.people.splice(2, 1);

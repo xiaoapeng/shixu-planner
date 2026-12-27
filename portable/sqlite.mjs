@@ -36,6 +36,7 @@ export function connect(filename = ":memory:") {
     "SELECT value FROM security WHERE id='site-generation'",
   );
   const store = {
+    snapshotScope: {},
     dataVersion: () => version.get().data_version,
     onCommit(listener) {
       listeners.add(listener);

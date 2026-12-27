@@ -1,10 +1,14 @@
+import { readSnapshots } from "./snapshots.ts";
 import { resolveBaselines, protectBaselines } from "./baselines.ts";
-import { readLedger, readHistoryPage, type LedgerMove } from "./ledger.ts";
+import {
+  readLedger,
+  readHistoryPage,
+  type LedgerMove,
+  type LedgerSummary,
+} from "./ledger.ts";
 import { verifyEffort } from "./effortReview.ts";
 import {
-  uid,
   official,
-  today,
   hasTreeData,
   hasResources,
   type User,
@@ -12,6 +16,7 @@ import {
   type Data,
   type State,
 } from "../domain/plan.ts";
+import { uid, today } from "../runtime.ts";
 import { tokens, resolveToken, fingerprint } from "./tokens.ts";
 import { pruneGrants, restoreGrants, publicMembers } from "./projectUndo.ts";
 import {
@@ -39,6 +44,7 @@ import {
 
 type Arg = string | number;
 export interface Store {
+  readonly snapshotScope?: object;
   one<T>(sql: string, ...args: Arg[]): Promise<T | null>;
   all<T>(sql: string, ...args: Arg[]): Promise<T[]>;
   write(sql: string, ...args: Arg[]): Promise<number>;
@@ -418,6 +424,25 @@ export async function handle(
         "快照版本无效",
       );
       check(b.revision <= row.revision, "未找到此版本的计划快照", 404);
+      if (b.project !== undefined) {
+        check(
+          typeof b.project === "string" &&
+            /^[a-zA-Z0-9_-]{1,80}$/.test(b.project),
+          "项目编号无效",
+        );
+        const frozen = (
+          await readSnapshots(db, group, row, [b.revision], 404)
+        ).get(b.revision)!;
+        const project = frozen.data.projects.find((p) => p.id === b.project);
+        check(project, "所选版本没有这个项目，请换一个版本。", 404);
+        return send({
+          data: {
+            projects: [project],
+            calendar: frozen.data.calendar,
+            people: [],
+          },
+        });
+      }
       const version = await db.one<{ data: string }>(
         "SELECT data FROM plan_versions WHERE team=? AND coalesce((SELECT value FROM security WHERE id='site-generation'),'')=? AND revision=?",
         group,
@@ -588,6 +613,17 @@ export async function handle(
     // bindings, never request fields, identify the reporting account.
     const work =
       row.work === undefined ? undefined : loadWork(row.work, data, stored);
+    const summary: LedgerSummary | undefined =
+      work &&
+      row.work_delta === null &&
+      (b.workSummary === true || pat || op === "preview" || op === "batch")
+        ? {
+            me,
+            person: work.links.find((l) => l.account === me.id)?.person,
+            readOnly: op === "read" || op === "poll",
+            counts: new Map(),
+          }
+        : undefined;
     if (op === "workHistory")
       check(work && row.work_delta === null, "请先升级数据库以查看台账", 409);
     if (work && row.work_delta !== undefined) {
@@ -606,7 +642,7 @@ export async function handle(
         return send(await readHistoryPage(db, group, row, me, person, b));
       }
       if (!(pat && (op === "read" || op === "poll")))
-        work.events = await readLedger(db, group, row);
+        work.events = await readLedger(db, group, row, summary);
     }
     const existingEvents = work?.events?.length ?? 0;
     let moves: LedgerMove[] = [];
@@ -724,17 +760,22 @@ export async function handle(
             .trim()
             .slice(0, 100) || "更新计划";
       }
+      if (b.restoreDeleted !== undefined) {
+        check(op === "save" && b.restoreDeleted === true, "无效的撤销参数");
+        check(b.revision === row.revision, "组版本已更新，无法撤销", 409);
+        await restoreGrants(stored, next, members, me, row.revision);
+        action = "撤销项目删除并恢复原授权";
+      }
       if (work && !scenario && !b.restorePlan)
         moves = recordPlanFacts(work, data, next, me, now);
-      await protectBaselines(
+      baselines = await protectBaselines(
         db,
         group,
-        row.revision,
+        row,
         data,
         next,
         b.restorePlan === true,
       );
-      baselines = await resolveBaselines(db, group, row, next);
       if (op === "preview")
         return send({ revision: row.revision, ...report(next, b, baselines) });
       if (b.restorePlan === true && work) {
@@ -753,12 +794,7 @@ export async function handle(
         // A legacy import has no acknowledgement of the binding reset.
         check(false, "请刷新升级客户端，再确认恢复计划对账号关联的影响", 409);
       }
-      if (b.restoreDeleted !== undefined) {
-        check(op === "save" && b.restoreDeleted === true, "无效的撤销参数");
-        check(b.revision === row.revision, "组版本已更新，无法撤销", 409);
-        await restoreGrants(stored, next, members, me, row.revision);
-        action = "撤销项目删除并恢复原授权";
-      } else {
+      if (b.restoreDeleted === undefined) {
         await pruneGrants(data, next, members, me, row.revision + 1);
       }
     }
@@ -844,7 +880,15 @@ export async function handle(
       me: visible.find((m) => m.id === user!.id),
       members: admin ? visible : [],
       ...(work && !pat
-        ? { work: visibleWork(work, visible, me, b.workSummary === true) }
+        ? {
+            work: visibleWork(
+              work,
+              visible,
+              me,
+              b.workSummary === true,
+              summary?.counts,
+            ),
+          }
         : {}),
       projectUndo: true,
       dualDelivery: true,

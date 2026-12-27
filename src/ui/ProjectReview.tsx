@@ -1,3 +1,4 @@
+import { projectBaseline } from "../domain/baselines";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -7,7 +8,9 @@ import {
   GitCompareArrows,
   Search,
 } from "lucide-react";
-import { today, validDate, fmt, workdayDelta, type Data } from "../domain/plan";
+import { varianceLabel } from "../domain/timeline";
+import { validDate, fmt, type Data } from "../domain/plan";
+import { today } from "../runtime";
 import {
   reviewProject,
   trend,
@@ -22,15 +25,20 @@ import "./ProjectReview.css";
 const amount = (n: number | null | undefined) =>
   n == null ? "—" : n + " 人日";
 const both = (n: number) => fmt(n, true) + " 人月 · " + amount(n);
-const delta = (n: number) =>
-  n === 0 ? "按期" : (n < 0 ? "提前 " : "延期 ") + Math.abs(n) + " 个工作日";
 const signed = (n: number) => (n > 0 ? "+" : "") + n;
 const comparison = (n: number) =>
   n === 0 ? "持平" : (n < 0 ? "少用 " : "多用 ") + Math.abs(n) + " 人日";
 
-export function useSnapshot(group: string, id: string, revision?: number) {
+// Review and baseline management share requests only inside one authenticated
+// state. A sync, sign-out or permission change gets a fresh scope.
+const snapshots = new WeakMap<Data, Map<string, Promise<{ data: Data }>>>();
+export function useSnapshot(revision?: number) {
+  const { s, p } = usePlan();
+  const group = s.id,
+    id = p.id,
+    scope = s.data;
   const [value, set] = useState<{
-    group: string;
+    scope: Data;
     id: string;
     revision: number;
     data?: Data;
@@ -39,29 +47,28 @@ export function useSnapshot(group: string, id: string, revision?: number) {
   useEffect(() => {
     if (!revision) return;
     let active = true;
-    api("version", { group, revision })
+    const cache =
+      snapshots.get(scope) ?? new Map<string, Promise<{ data: Data }>>();
+    snapshots.set(scope, cache);
+    const key = JSON.stringify([group, id, revision]);
+    const result =
+      cache.get(key) ?? api("version", { group, revision, project: id });
+    cache.set(key, result);
+    if (cache.size > 4) cache.delete(cache.keys().next().value!);
+    result
       .then(({ data }) => {
-        if (active)
-          set(
-            data.projects.some((p) => p.id === id)
-              ? { group, id, revision, data }
-              : {
-                  group,
-                  id,
-                  revision,
-                  error: "所选版本没有这个项目，请换一个版本。",
-                },
-          );
+        if (active) set({ scope, id, revision, data });
       })
       .catch((e) => {
-        if (active) set({ group, id, revision, error: e.message });
+        if (cache.get(key) === result) cache.delete(key);
+        if (active) set({ scope, id, revision, error: e.message });
       });
     return () => {
       active = false;
     };
-  }, [revision, group, id]);
+  }, [scope, revision, group, id]);
   return revision &&
-    value?.group === group &&
+    value?.scope === scope &&
     value.id === id &&
     value.revision === revision
     ? value
@@ -94,7 +101,7 @@ export function HistoryPicker({ close }: { close: () => void }) {
       live = false;
     };
   }, [s.id]);
-  const snapshot = useSnapshot(s.id, p.id, ref);
+  const snapshot = useSnapshot(ref);
   const preview = useMemo(
     () =>
       snapshot?.data ? reviewProject(s.data, p.id, [], snapshot.data) : null,
@@ -510,13 +517,7 @@ export function CommitmentDates({
         ] as const
       ).map(([label, date]) => {
         if (!date) return null;
-        const result = date.actual || date.forecast;
-        const variance =
-          date.delta === null
-            ? ""
-            : date.delta === 0 && date.baseline !== result
-              ? "相差 0 个工作日"
-              : delta(date.delta);
+        const variance = varianceLabel(date, "个工作日");
         return (
           <div className="rvCommitment" key={label}>
             <b>{label}</b>
@@ -715,7 +716,8 @@ export function ProjectReview() {
   const first = p.review?.original,
     last = p.review?.baseline ?? first;
   const ref = (original ? first : last) ?? first ?? last;
-  const snapshot = useSnapshot(s.id, p.id, ref);
+  const snapshot = useSnapshot(ref);
+  const selected = projectBaseline(s, p, !!first && ref === first);
   const visible = !!s.work && edit;
   const r = useMemo(
     () =>
@@ -725,17 +727,22 @@ export function ProjectReview() {
         visible ? (s.work?.ledger ?? []) : [],
         snapshot?.data,
         visible ? s.work?.progress : [],
+        selected,
       ),
-    [s.data, p.id, visible, s.work?.ledger, s.work?.progress, snapshot?.data],
+    [
+      s.data,
+      p.id,
+      visible,
+      s.work?.ledger,
+      s.work?.progress,
+      snapshot?.data,
+      selected,
+    ],
   );
-  const { base, current, deliveredOn, actual, deliveryDelta } = r;
+  const { base, current, deliveredOn, actual, eta } = r;
   const lastEvent = s.work?.events?.findLast((e) => e.project === p.id);
   const verified = lastEvent?.action === "核对项目投入" && r.canVerify;
   const variance = verified ? r.variance : null;
-  const eta =
-    base && r.forecast && snapshot?.data
-      ? workdayDelta(base.project.to, r.forecast, snapshot.data.calendar)
-      : null;
   const dual = r.release.count > 0;
   const canChange = edit && s.dualDelivery && s.mobile !== "read";
   return (
@@ -854,12 +861,10 @@ export function ProjectReview() {
           <div>
             <span>{deliveredOn ? "实际交付" : "预计末项交期"}</span>
             <b>{deliveredOn ?? r.forecast ?? "待排齐"}</b>
-            <small className={(deliveryDelta ?? eta ?? 0) > 0 ? "rvLate" : ""}>
-              {deliveryDelta !== null
-                ? delta(deliveryDelta)
-                : !deliveredOn && eta !== null
-                  ? "预计" + delta(eta)
-                  : "当前项目结束日 " + p.to}
+            <small className={(eta.delta ?? 0) > 0 ? "rvLate" : ""}>
+              {eta.delta !== null
+                ? (deliveredOn ? "" : "预计") + varianceLabel(eta, "个工作日")
+                : "当前项目结束日 " + p.to}
             </small>
           </div>
         </div>

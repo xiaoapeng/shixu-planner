@@ -8,7 +8,7 @@ import {
   MAX_WORKDAYS,
   md,
   schedule,
-  workdayDelta,
+  compareDue,
   workingDays,
   type Task,
 } from "../domain/plan";
@@ -104,10 +104,12 @@ export function GateSummary({
       ).map(([name, gate, date], i) => {
         const { actual = "", baseline = "" } = gate;
         const due = actual || date;
-        const delta =
-          due && baseline
-            ? workdayDelta(baseline, due, source?.calendar ?? s.data.calendar)
-            : null;
+        const comparison = compareDue(
+          baseline,
+          due,
+          source?.calendar ?? s.data.calendar,
+        );
+        const { delta } = comparison;
         return (
           <div key={name}>
             {i === 1 && <ArrowRight aria-hidden="true" size={15} />}
@@ -131,7 +133,7 @@ export function GateSummary({
                     delta && delta > 0 ? "later" : delta ? "earlier" : ""
                   }
                 >
-                  {varianceLabel({ baseline, actual, due, delta })}
+                  {varianceLabel(comparison)}
                 </b>
               </small>
             )}

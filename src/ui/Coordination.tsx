@@ -1,5 +1,6 @@
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import { baselineComparison, ImpactList } from "./Impact";
+import { varianceLabel } from "../domain/timeline";
 import { groupRisks } from "../domain/dependencies";
 import React, {
   useMemo,
@@ -13,13 +14,13 @@ import {
   analyze,
   forecastDue,
   md,
-  today,
-  workdayDelta,
+  compareDue,
   add,
   work,
   type Item,
   type State,
 } from "../domain/plan";
+import { today } from "../runtime";
 import {
   applyProfiles,
   protectedReason,
@@ -34,8 +35,6 @@ function commitment(s: State, item: Item) {
 }
 type Choice = { linked?: boolean; ids: string[]; strategy?: Strategy };
 const letter = (i: number) => String.fromCharCode(i + 65);
-const delta = (n: number) =>
-  n > 0 ? "延期 " + n + " 日" : n < 0 ? "提前 " + -n + " 日" : "不变";
 function Plot({
   original,
   candidate,
@@ -46,6 +45,8 @@ function Plot({
   dates: Map<string, number>;
 }) {
   const index = dates;
+  const oldDue = forecastDue(original.task, original.end),
+    newDue = forecastDue(candidate.task, candidate.end);
   function wave(i: Item) {
     return i.slots
       .map((s) => "M" + index.get(s.day) + " 22v-" + 20 * s.load + "h1V22Z")
@@ -56,16 +57,15 @@ function Plot({
       <svg
         viewBox={"0 0 " + dates.size + " 24"}
         role="img"
-        aria-label={"原交期 " + original.end + "，方案交期 " + candidate.end}
+        aria-label={"原交期 " + oldDue + "，方案交期 " + newDue}
         preserveAspectRatio="none"
       >
         <title>
-          {original.task.name} · 原交期 {original.end} · 方案交期{" "}
-          {candidate.end}
+          {original.task.name} · 原交期 {oldDue} · 方案交期 {newDue}
         </title>
         <path
           d={wave(candidate)}
-          fill={original.end < candidate.end ? "#e69b48" : "#357aea"}
+          fill={oldDue < newDue ? "#e69b48" : "#357aea"}
         />
         <path
           d={wave(original)}
@@ -102,7 +102,9 @@ export function Coordination({ owner }: { owner: string }) {
   const priority = m.items.get(target);
   const defaultDate = useMemo(() => {
     const item = m.items.get(target);
-    return item ? commitment(base, item)?.due || item.end : "";
+    return item
+      ? commitment(base, item)?.due || forecastDue(item.task, item.end)
+      : "";
   }, [base, m, target]);
   const date = selectedDate ?? defaultDate;
   const [now, setDay] = useState(today),
@@ -183,7 +185,7 @@ export function Coordination({ owner }: { owner: string }) {
               );
         let last = "";
         for (const task of v.changes.values()) {
-          const end = v.model.items.get(task.id)!.end;
+          const end = forecastDue(task, v.model.items.get(task.id)!.end);
           if (end > last) last = end;
         }
         return {
@@ -706,13 +708,10 @@ export function Coordination({ owner }: { owner: string }) {
                   index = ids.indexOf(id),
                   j = result.model.items.get(id)!,
                   why = lock(i),
+                  initial = forecastDue(t, i.end),
                   end = forecastDue(t, j.end);
                 const bases = baselineComparison(base, p, t, j.end, j.release);
-                const diff = workdayDelta(
-                  forecastDue(t, i.end),
-                  end,
-                  base.data.calendar,
-                );
+                const diff = compareDue(initial, end, base.data.calendar);
                 const mark = risks
                   .get(t.id)
                   ?.marks.slice()
@@ -767,7 +766,7 @@ export function Coordination({ owner }: { owner: string }) {
                     <Plot original={i} candidate={j} dates={dates} />
                     <div
                       className="trialDue"
-                      title={"原预计 " + i.end + " · 方案 " + end}
+                      title={"原预计 " + initial + " · 方案 " + end}
                     >
                       {t.delivery && (
                         <small>
@@ -783,11 +782,13 @@ export function Coordination({ owner }: { owner: string }) {
                         {t.delivery && "交付 "}
                         {t.actual
                           ? "实际 " + end
-                          : i.end.slice(0, 4) === end.slice(0, 4)
-                            ? md(i.end) + " → " + md(end)
-                            : i.end + " → " + end}{" "}
-                        <span className={diff > 0 ? "red" : "blue"}>
-                          {delta(diff)}
+                          : initial.slice(0, 4) === end.slice(0, 4)
+                            ? md(initial) + " → " + md(end)
+                            : initial + " → " + end}{" "}
+                        <span
+                          className={(diff.delta ?? 0) > 0 ? "red" : "blue"}
+                        >
+                          {initial === end ? "不变" : varianceLabel(diff)}
                         </span>
                       </b>
                       {!i.overhead &&

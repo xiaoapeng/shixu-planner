@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from "react";
 import { Minus, Plus } from "lucide-react";
 import { usePlan } from "./common";
-import { week, work, today, natural, type Calendar } from "../domain/plan";
+import { week, work, natural, type Calendar } from "../domain/plan";
+import { today } from "../runtime";
 import {
   shiftSpan,
   dateWindow,

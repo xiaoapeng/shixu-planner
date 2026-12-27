@@ -10,6 +10,8 @@ import {
   capacity,
   type Item,
   deliveryDates,
+  forecastDue,
+  type compareDue,
   type Data,
   type Calendar,
   type Model,
@@ -314,18 +316,15 @@ export function workload(
   });
 }
 
-export function varianceLabel({
-  baseline,
-  due,
-  delta,
-}: ReturnType<typeof deliveryDates>) {
+export function varianceLabel(
+  { baseline, due, delta }: ReturnType<typeof compareDue>,
+  unit = "工作日",
+) {
   if (delta === null) return "";
   if (baseline === due) return "按期";
-  return (
-    (delta > 0 ? "延期 " : delta < 0 ? "提前 " : "相差 ") +
-    Math.abs(delta) +
-    " 工作日"
-  );
+  if (delta === 0)
+    return (due > baseline ? "日期较晚" : "日期较早") + "，相差 0 " + unit;
+  return (delta > 0 ? "延期 " : "提前 ") + Math.abs(delta) + " " + unit;
 }
 export function delivery(
   items: Item[],
@@ -349,7 +348,12 @@ export function delivery(
     return { ...dates, label, tone: "waiting" };
   }
   if (conflict) return { ...dates, label: "有冲突", tone: "risk" };
-  if (items.some((i) => i.end > i.project.to || i.start < i.project.from))
+  if (
+    items.some(
+      (i) =>
+        forecastDue(i.task, i.end) > i.project.to || i.start < i.project.from,
+    )
+  )
     return { ...dates, label: "超周期", tone: "risk" };
   if (items.some((i) => !i.task.mode && !i.task.owner))
     return { ...dates, label: "待分配", tone: "waiting" };

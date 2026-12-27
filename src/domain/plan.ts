@@ -39,6 +39,8 @@ export type Predecessor = {
   type?: DependencyType;
 };
 export type Task = {
+  /** Current work identity first, followed by its predecessors. */
+  lineage?: string[];
   splitFrom?: string;
   mergedFrom?: string;
   delivery?: Delivery;
@@ -66,6 +68,8 @@ export type Task = {
   profile?: (number | null)[];
 };
 export type Feature = {
+  /** Work represented here before conversion to a summary. */
+  lineage?: string[];
   splitFrom?: string;
   predecessors?: Predecessor[];
   milestoneId?: string;
@@ -165,7 +169,6 @@ export function hasResources(data: Data) {
 
 export const fmt = (n: number, months = false) =>
   +(months ? (n / 21.75).toFixed(3) : n.toFixed(2));
-export const uid = () => crypto.randomUUID();
 export function official() {
   const cal: Calendar = {};
   for (const [start, n] of [
@@ -679,10 +682,22 @@ export function forecastDue(t: Task, end: string) {
   return t.actual || (release && release > end ? release : end);
 }
 
-export function deliveryDates(
+// A calendar date can move without crossing any working days. Keep both
+// dates for the UI and use the signed workday distance for lateness totals.
+export function compareDue(
+  baseline: string | undefined,
+  due: string | undefined,
+  calendar: Calendar,
+) {
+  const delta = baseline && due ? workdayDelta(baseline, due, calendar) : null;
+  return { baseline: baseline || "", due: due || "", delta };
+}
+
+function gateDates(
   items: Item[],
   calendar: Calendar,
-  parentBaseline?: string,
+  parentBaseline: string | undefined,
+  release: boolean,
 ) {
   function latest(get: (item: Item) => string | undefined) {
     let last = "";
@@ -693,41 +708,38 @@ export function deliveryDates(
     }
     return last;
   }
-  const baseline = parentBaseline ?? latest((i) => i.task.baseline);
-  const actual = latest((i) => i.task.actual);
-  const due = actual || latest((i) => forecastDue(i.task, i.end));
-  const delta = baseline && due ? workdayDelta(baseline, due, calendar) : null;
-  return { baseline, actual, due, delta };
+  // A single-stage sibling contributes its delivery date to either gate.
+  const baseline =
+    parentBaseline ??
+    latest(({ task }) =>
+      release && task.delivery ? task.delivery.releaseBaseline : task.baseline,
+    );
+  const actual = latest(({ task }) =>
+    release && task.delivery ? task.delivery.actual : task.actual,
+  );
+  const due =
+    actual ||
+    latest((i) =>
+      release && i.task.delivery
+        ? i.task.delivery.actual || i.release
+        : forecastDue(i.task, i.end),
+    );
+  return { ...compareDue(baseline, due, calendar), actual };
+}
+
+export function deliveryDates(
+  items: Item[],
+  calendar: Calendar,
+  parentBaseline?: string,
+) {
+  return gateDates(items, calendar, parentBaseline, false);
 }
 export function releaseDates(
   items: Item[],
   calendar: Calendar,
   parentBaseline?: string,
 ) {
-  const latest = (get: (i: Item) => string | undefined) => {
-    let result = "";
-    for (const i of items) {
-      const date = get(i);
-      if (!date) return "";
-      if (date > result) result = date;
-    }
-    return result;
-  };
-  const baseline =
-    parentBaseline ??
-    latest((i) =>
-      i.task.delivery ? i.task.delivery.releaseBaseline : i.task.baseline,
-    );
-  const actual = latest((i) =>
-    i.task.delivery ? i.task.delivery.actual : i.task.actual,
-  );
-  const due = latest((i) =>
-    i.task.delivery
-      ? i.task.delivery.actual || i.release
-      : i.task.actual || i.end,
-  );
-  const delta = baseline && due ? workdayDelta(baseline, due, calendar) : null;
-  return { baseline, actual, due, delta };
+  return gateDates(items, calendar, parentBaseline, true);
 }
 export function baselineCandidates(items: Item[]) {
   return items.filter(

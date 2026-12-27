@@ -9,11 +9,11 @@ import {
   add,
   md,
   forecastDue,
-  today,
   validDate,
   week,
   type Person,
 } from "../domain/plan";
+import { today } from "../runtime";
 import { executionLabel, planLabel } from "../domain/execution";
 import {
   personalWork,

@@ -88,6 +88,39 @@ export function indexTree(p: Project) {
 
 type Tree = ReturnType<typeof indexTree>;
 
+// A tree node and the work it holds have different lifetimes. A split
+// creates a new identity, merging a child keeps its identity, and moving
+// only changes the display tree. Old records may contain direct links only.
+export function workLineage(tree: Tree, node: TreeNode): string[] {
+  const value = record(node);
+  if (value.lineage) return value.lineage;
+  const path = new Set<string>();
+  if (node.task?.mergedFrom) path.add(node.task.mergedFrom);
+  path.add(node.id);
+  let parent = value.splitFrom;
+  while (parent && !path.has(parent)) {
+    const origin = tree.byId.get(parent);
+    if (origin?.feature?.lineage) {
+      for (const id of origin.feature.lineage) path.add(id);
+      break;
+    }
+    path.add(parent);
+    parent = origin?.feature?.splitFrom;
+  }
+  return [...path];
+}
+
+// Before retiring an intermediate ID, freeze any legacy links that still
+// rely on it. Existing snapshots and unrelated records remain untouched.
+export function preserveOrigins(tree: Tree, removed: Set<string>) {
+  for (const n of tree.rows) {
+    const value = record(n);
+    if (removed.has(n.id) || value.lineage || !value.splitFrom) continue;
+    const path = workLineage(tree, n);
+    if (path.some((id) => removed.has(id))) value.lineage = path;
+  }
+}
+
 function getNode(tree: Tree, id: string) {
   const node = tree.byId.get(id);
   if (!node) throw Error("找不到本项目中的节点");
@@ -182,7 +215,9 @@ export function splitNode(p: Project, id: string, newId: string): Feature {
     record(entry).order = order;
   });
   const { predecessors, milestoneId, splitFrom, ...workItem } = task;
+  const lineage = workLineage(tree, node);
   const feature: Feature = {
+    lineage,
     ...(splitFrom ? { splitFrom } : {}),
     ...(predecessors ? { predecessors } : {}),
     ...(milestoneId ? { milestoneId } : {}),
@@ -198,7 +233,14 @@ export function splitNode(p: Project, id: string, newId: string): Feature {
       : {}),
     ...(task.baseline ? { baseline: task.baseline } : {}),
     tasks: [
-      { ...workItem, splitFrom: id, id: newId, kind: "子任务", order: 0 },
+      {
+        ...workItem,
+        lineage: [newId, ...lineage],
+        splitFrom: id,
+        id: newId,
+        kind: "子任务",
+        order: 0,
+      },
     ],
   };
   delete feature.tasks[0].mergedFrom;
@@ -223,6 +265,7 @@ export function removeNode(p: Project, id: string) {
       record(entry).predecessors?.some((edge) => removed.has(edge.id))
     )
       throw Error("请先解除「" + entry.name + "」的前置依赖");
+  preserveOrigins(tree, removed);
   if (node.task) {
     detach(p, node);
     return;

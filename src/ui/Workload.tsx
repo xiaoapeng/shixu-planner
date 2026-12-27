@@ -17,7 +17,8 @@ import {
   ruler,
   type Span,
 } from "../domain/timeline";
-import { add, today, fmt, work, validDate, type Person } from "../domain/plan";
+import { add, fmt, work, validDate, type Person } from "../domain/plan";
+import { today } from "../runtime";
 import "./Staffing.css";
 
 type Cells = ReturnType<typeof workload>[number]["cells"];

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { connect } from "../../portable/sqlite.mjs";
 import { makeServer } from "../../portable/server.mjs";
-import { add, today } from "../../src/domain/plan.ts";
+import { add } from "../../src/domain/plan.ts";
+import { today } from "../../src/runtime.ts";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );

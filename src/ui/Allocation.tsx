@@ -15,7 +15,7 @@ import { usePlan, useUndo } from "./common";
 import { draftChanges } from "./draft";
 import {
   availability,
-  workdayDelta,
+  compareDue,
   fitCapacity,
   overloads,
   nextAvailable,
@@ -27,10 +27,10 @@ import {
   add,
   schedule,
   workingDays,
-  today,
   MAX_WORKDAYS,
   type Task,
 } from "../domain/plan";
+import { today } from "../runtime";
 
 type Props = {
   parent?: string;
@@ -387,12 +387,7 @@ export function Allocation({ task, plan, update, can, parent }: Props) {
             {oldEnd && oldEnd !== end && end && (
               <span>
                 较上次计划 {oldEnd} ·{" "}
-                {varianceLabel({
-                  baseline: oldEnd,
-                  due: end,
-                  actual: "",
-                  delta: workdayDelta(oldEnd, end, cal),
-                })}
+                {varianceLabel(compareDue(oldEnd, end, cal))}
               </span>
             )}
             {(task.delivery?.freeDevelopment || task.delivery?.freeRepair) && (

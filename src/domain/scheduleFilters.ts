@@ -1,4 +1,4 @@
-import type { Item } from "./plan.ts";
+import { forecastDue, type Item } from "./plan.ts";
 import type { Progress } from "./execution.ts";
 import { executionLabel } from "./execution.ts";
 
@@ -68,7 +68,8 @@ export function scheduleRow(
   const { task: t, start, end, overhead } = item;
   const flags: string[] = [];
   if (!t.actual && conflict) flags.push("人力冲突");
-  if (!t.actual && end && end < day) flags.push("已逾期");
+  const due = forecastDue(t, end);
+  if (!t.actual && due && due < day) flags.push("已逾期");
   if (dependency) flags.push(dependency);
   if (t.locked) flags.push("锁定排期");
   return {

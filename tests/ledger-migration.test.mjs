@@ -223,3 +223,141 @@ test("增量提交按组追加和改绑，异常批次保护组版本，恢复�
     null,
   );
 });
+
+test("0004 升级把归档排除在摘要之外，保留原始流水字节、顺序与快照，回滚、重启和移交一致", async (t) => {
+  const { old, file } = oldDatabase(t);
+  const sql = new URL("../drizzle/", import.meta.url);
+  const name = readdirSync(sql).find((x) => x.startsWith("0004_"));
+  old.exec(readFileSync(new URL(name, sql), "utf8"));
+  old.prepare("INSERT INTO applied VALUES(?)").run(name);
+  const original = old.prepare(rows).all();
+  const plans = old
+    .prepare("SELECT * FROM plan_versions ORDER BY team,revision")
+    .all();
+  const teams = old.prepare("SELECT * FROM teams ORDER BY id").all();
+  old.exec(
+    "CREATE TRIGGER interrupt BEFORE INSERT ON applied BEGIN SELECT RAISE(ABORT,'interrupt'); END",
+  );
+  old.close();
+  assert.throws(() => connect(file), /interrupt/);
+  const repair = new DatabaseSync(file);
+  assert.equal(
+    repair.prepare("SELECT 1 FROM sqlite_master WHERE name='work_heads'").get(),
+    undefined,
+  );
+  assert.deepEqual(repair.prepare(rows).all(), original);
+  repair.exec("DROP TRIGGER interrupt");
+  repair.close();
+  const byHead =
+    "SELECT task,seq,n,first_seq FROM work_heads WHERE team='a' ORDER BY seq";
+  const expected = [
+    { task: "t", seq: 3, n: 3, first_seq: 1 },
+    { task: "t", seq: 4, n: 1, first_seq: 4 },
+    { task: "p", seq: 5, n: 1, first_seq: 5 },
+  ];
+  for (let round = 0; round < 2; round++) {
+    const db = connect(file);
+    try {
+      assert.deepEqual(await db.all(rows), original);
+      assert.deepEqual(
+        await db.all("SELECT * FROM plan_versions ORDER BY team,revision"),
+        plans,
+      );
+      assert.deepEqual(await db.all("SELECT * FROM teams ORDER BY id"), teams);
+      assert.deepEqual(
+        (await db.all(byHead)).map((x) => ({ ...x })),
+        expected,
+      );
+    } finally {
+      db.close();
+    }
+  }
+  const db = connect(file);
+  t.after(() => db.close());
+  const update = (delta) =>
+    db.write(
+      "UPDATE teams SET work_delta=?,revision=revision+1 WHERE id='a'",
+      JSON.stringify(delta),
+    );
+  const moves = [{ project: "p", task: "t", to: "moved" }];
+  await assert.rejects(update({ moves, append: [event, {}] }));
+  assert.deepEqual(
+    (await db.all(byHead)).map((x) => ({ ...x })),
+    expected,
+  );
+  await update({ moves, append: [{ ...event, task: "moved", days: 0.25 }] });
+  assert.deepEqual(
+    (await db.all(byHead)).map((x) => ({ ...x })),
+    [expected[1], expected[2], { task: "moved", seq: 6, n: 4, first_seq: 1 }],
+  );
+  assert.deepEqual((await db.all(rows))[0], original[0]);
+  await update({ archive: true });
+  assert.deepEqual(await db.all(byHead), []);
+  assert.equal(
+    (await db.one("SELECT count(*) n FROM work_heads WHERE team='b'")).n,
+    1,
+  );
+  await update({ append: [event] });
+  assert.deepEqual(
+    (await db.all(byHead)).map((x) => ({ ...x })),
+    [{ task: "t", seq: 7, n: 1, first_seq: 7 }],
+  );
+});
+
+test("历史编号从全部快照回填，区分项目、工作来源和非工作编号，迁移中断不改原文", async (t) => {
+  const { old, file } = oldDatabase(t);
+  const dir = new URL("../drizzle/", import.meta.url);
+  for (const name of readdirSync(dir)
+    .filter((x) => /^000[45]_.*\.sql$/.test(x))
+    .sort()) {
+    old.exec(readFileSync(new URL(name, dir), "utf8"));
+    old.prepare("INSERT INTO applied VALUES(?)").run(name);
+  }
+  const save = old.prepare(
+    "UPDATE teams SET data=?,work_delta='{}',revision=revision+1 WHERE id='a'",
+  );
+  const project = {
+    id: "p",
+    features: [
+      {
+        id: "f",
+        tasks: [
+          { id: "t", lineage: ["new", "t"], predecessors: [{ id: "ref" }] },
+        ],
+      },
+    ],
+    marks: [{ id: "mark" }],
+    overheads: [{ id: "o" }],
+    rootTasks: [{ id: "r", mergedFrom: "child" }],
+  };
+  save.run(JSON.stringify({ projects: [project] }));
+  save.run(JSON.stringify({ projects: [{ id: "p", features: [] }] }));
+  const query = "SELECT * FROM plan_versions ORDER BY team,revision";
+  const before = old.prepare(query).all();
+  old.exec(
+    "CREATE TRIGGER interrupt BEFORE INSERT ON applied BEGIN SELECT RAISE(ABORT,'interrupt'); END",
+  );
+  old.close();
+  assert.throws(() => connect(file), /interrupt/);
+  const repair = new DatabaseSync(file);
+  assert.equal(
+    repair
+      .prepare("SELECT 1 FROM sqlite_master WHERE name='work_identities'")
+      .get(),
+    undefined,
+  );
+  assert.deepEqual(repair.prepare(query).all(), before);
+  repair.exec("DROP TRIGGER interrupt");
+  repair.close();
+  const db = connect(file);
+  t.after(() => db.close());
+  assert.deepEqual(await db.all(query), before);
+  assert.deepEqual(
+    (
+      await db.all(
+        "SELECT node FROM work_identities WHERE team='a' AND project='p' ORDER BY node",
+      )
+    ).map((r) => r.node),
+    ["child", "f", "new", "o", "r", "t"],
+  );
+});

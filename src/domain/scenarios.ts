@@ -9,6 +9,7 @@ import {
   coordinate,
   fmt,
   forecastDue,
+  compareDue,
   key,
   schedule,
   MAX_WORKDAYS,
@@ -236,8 +237,11 @@ function baselineImpact(
   for (const { old, next, target, calendar } of gates.values()) {
     const from = old > target ? old : target;
     if (next <= from) continue;
-    breaches++;
-    breachDays += workdayDelta(from, next, calendar);
+    const { delta } = compareDue(from, next, calendar);
+    if (delta && delta > 0) {
+      breaches++;
+      breachDays += delta;
+    }
   }
   return { breaches, breachDays };
 }
@@ -343,7 +347,14 @@ export function trial(
       continue;
     }
     changes.set(id, b.task);
-    delay += Math.max(0, workdayDelta(a.end, b.end, data.calendar));
+    delay += Math.max(
+      0,
+      workdayDelta(
+        forecastDue(a.task, a.end),
+        forecastDue(b.task, b.end),
+        data.calendar,
+      ),
+    );
   }
   try {
     checkEdges(data, next, [...ids, ...cascade.keys()]);
@@ -429,7 +440,11 @@ export function recommend(
     const due = (id: string) => {
       const i = m.items.get(id)!;
       const node = baselineNode(projectBaseline({ baselines }, i.project), id);
-      return (i.task.delivery && node?.release) || node?.due || i.end;
+      return (
+        (i.task.delivery && node?.release) ||
+        node?.due ||
+        forecastDue(i.task, i.end)
+      );
     };
     consider([...ids].sort((a, b) => due(a).localeCompare(due(b))));
     consider([...ids].reverse());

@@ -9,10 +9,12 @@ import {
 import {
   analyze,
   containers,
-  workdayDelta,
+  compareDue,
+  forecastDue,
   type Data,
   type Model,
 } from "../domain/plan";
+import { varianceLabel } from "../domain/timeline";
 import { dependencyRisks } from "../domain/dependencies";
 import { api, Dialog, Select, usePlan } from "./common";
 import type { Revision } from "./api";
@@ -181,7 +183,7 @@ function Diff({
                 (t.waitUnit === "work" ? " 个工作日" : " 个自然日")
               : t.days + " 人日",
       t.start || "未排期",
-      t.actual ? "实际 " + t.actual : i.end || "待定",
+      t.actual ? "实际 " + t.actual : forecastDue(t, i.end) || "待定",
       ...(ref ? ["项目基线 V" + ref] : []),
       ...(t.baseline ? ["历史手填交期 " + t.baseline] : []),
       ...(t.delivery
@@ -241,13 +243,14 @@ function Diff({
             l.task.locked !== r.task.locked && "锁定",
             l.task.rate !== r.task.rate && "日投入",
           ].filter(Boolean);
-    const from = l?.task.actual || l?.end,
-      to = r?.task.actual || r?.end;
+    const from = l && forecastDue(l.task, l.end),
+      to = r && forecastDue(r.task, r.end);
     return {
       id,
       i: (r ?? l)!,
       changes,
-      delta: from && to ? workdayDelta(from, to, after.calendar) : 0,
+      variance:
+        from !== to ? varianceLabel(compareDue(from, to, after.calendar)) : "",
     };
   });
   const changed = rows.filter((x) => x.changes.length);
@@ -280,7 +283,7 @@ function Diff({
         </button>
       </div>
       {conditions.length > 0 && <p>另有变化 · {conditions.join("、")}</p>}
-      {(all ? rows : changed).map(({ i, id, changes, delta }) => (
+      {(all ? rows : changed).map(({ i, id, changes, variance }) => (
         <article key={id}>
           <b>{i.task.name}</b>{" "}
           <small>
@@ -290,11 +293,7 @@ function Diff({
           <div>新　{describe(b, id)}</div>
           <small>
             {Object.hasOwn(first, id) && "历史首次手填交期 " + first[id]}
-            {delta !== 0 &&
-              " · " +
-                (delta > 0 ? "延期 " : "提前 ") +
-                Math.abs(delta) +
-                " 工作日（按右侧版本日历）"}
+            {variance && " · " + variance + "（按右侧版本日历）"}
           </small>
         </article>
       ))}

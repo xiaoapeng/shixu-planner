@@ -54,6 +54,16 @@ try {
   t.delivery.releaseBaseline = "2027-01-12";
   t.baseline = "2027-01-18";
   f.baseline = "2027-01-19";
+  const weekend = {
+    id: "weekend",
+    name: "周末上线",
+    mode: "event",
+    start: "2027-01-08",
+    owner: "",
+    rate: 1,
+    days: 0,
+  };
+  f.tasks.push(weekend);
   await request("save", data, { viewer: owner.id, restorePlan: true });
   const original = revision;
   const initial = await browser.newPage();
@@ -73,6 +83,7 @@ try {
   await request("save", data);
   const baseline = revision;
   t.start = "2027-01-06";
+  weekend.start = "2027-01-09";
   f.tasks.push({
     id: "newcode",
     name: "新增项目任务",
@@ -108,6 +119,21 @@ try {
     assert.match(
       await row(t.id).locator(".planLabel").getAttribute("title"),
       /准出基线 2027-01-08.*延期 1 工作日.*基线 2027-01-11.*延期 1 工作日/,
+    );
+    assert.match(
+      await row(weekend.id).locator(".planLabel").getAttribute("title"),
+      /日期较晚.*相差 0 工作日/,
+    );
+    assert.match(
+      await row(weekend.id).locator(".varianceMeta").innerText(),
+      /较晚/,
+    );
+    assert.equal(
+      await row(weekend.id)
+        .locator(".varianceMeta")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      true,
+      "休息日提示应在行内展示",
     );
     assert.match(await row("newcode").innerText(), /基线后新增/);
     assert.equal(await row("newcode").locator(".basePin").count(), 0);
@@ -155,8 +181,16 @@ try {
     await row(f.id).locator(".more").click();
     assert.equal(await dialog.getByLabel("基线交期").count(), 0);
     await button("取消", dialog).click();
+    const versions = [];
+    page.on("request", (req) => {
+      if (req.method() !== "POST" || !req.url().endsWith("/api/plan")) return;
+      const body = req.postDataJSON();
+      if (body.op === "version") versions.push([body.project, body.revision]);
+    });
     await button("基线").click();
     await dialog.waitFor();
+    await dialog.locator(".blRecord").first().waitFor();
+    assert.deepEqual(versions, [[p.id, baseline]], "只取当前版本和项目");
     assert.equal(await dialog.getByRole("button", { name: /补齐/ }).count(), 0);
     const archive = dialog.locator(".blArchive");
     await archive.locator("summary").click();
@@ -165,6 +199,8 @@ try {
     await dialog.locator("header button").first().click();
     await button("项目复盘").click();
     await button("基线管理").click();
+    await dialog.getByLabel("查找特性").fill(weekend.name);
+    await dialog.getByText(/日期较晚.*相差 0 个工作日/).waitFor();
     await dialog.getByLabel("查找特性").fill(t.name);
     await dialog
       .locator(".blRecord")
@@ -178,6 +214,14 @@ try {
     await button("立项 V" + original, dialog).click();
     await dialog.getByText("基线 2027-01-07", { exact: true }).waitFor();
     await dialog.locator("header button").first().click();
+    assert.deepEqual(
+      versions,
+      [
+        [p.id, baseline],
+        [p.id, original],
+      ],
+      "管理和复盘共享已核对的版本",
+    );
     const check = await request("read");
     assert.equal(check.revision, unchanged);
     const stored = check.data.projects[0].features[0];
@@ -187,6 +231,46 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  // A late actual release affects the title and bar tooltip, but never
+  // stretches the saved effort curve.
+  p.features = [];
+  p.rootTasks = [
+    {
+      id: "lateRelease",
+      name: "延期准出",
+      owner: "p2",
+      days: 2,
+      rate: 1,
+      start: "2024-03-04",
+      delivery: {
+        repair: 1,
+        unit: "work",
+        testDays: 1,
+        strategy: "parallel",
+        actual: "2024-03-12",
+      },
+    },
+  ];
+  p.from = "2024-03-01";
+  p.to = "2024-03-29";
+  p.marks = [];
+  p.phases = [];
+  await request("save", data);
+  const detail = await browser.newPage();
+  detail.setDefaultTimeout(5000);
+  await signIn(detail, server);
+  await detail.goto(url);
+  await detail.getByRole("button", { name: "全局", exact: true }).click();
+  const late = detail.locator('[data-rel-row="lateRelease"]');
+  assert.match(
+    await late.locator(".planLabel").getAttribute("title"),
+    /预计交期 2024-03-12/,
+  );
+  assert.match(
+    await late.locator(".dualBar").getAttribute("title"),
+    /计划 2024-03-04 至 2024-03-05.*完整交付 2024-03-12/,
+  );
+  await detail.close();
   console.log("项目基线 · 双阶段、历史日历、只读切换、新增及手机布局通过");
 } finally {
   await browser?.close();

@@ -83,7 +83,14 @@ test("拆分根任务保留跟踪信息、工作量和排期，父基线单独�
   assert.equal(parent.feature.description, task.description);
   assert.equal(parent.feature.baseline, task.baseline);
   assert.deepEqual(parent.leaves, [
-    { ...task, splitFrom: "x", id: "child", kind: "子任务", order: 0 },
+    {
+      ...task,
+      lineage: ["child", "x"],
+      splitFrom: "x",
+      id: "child",
+      kind: "子任务",
+      order: 0,
+    },
   ]);
   const items = [...analyze(data).items.values()];
   assert.deepEqual(

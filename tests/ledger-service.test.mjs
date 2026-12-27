@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { today } from "../src/domain/plan.ts";
+import { today } from "../src/runtime.ts";
 import { sample } from "../src/domain/sample.ts";
 import { handle } from "../src/server/service.ts";
 import { validate } from "../src/server/validate.ts";

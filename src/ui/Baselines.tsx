@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { GitCompareArrows } from "lucide-react";
+import { projectBaseline } from "../domain/baselines";
 import { indexTree } from "../domain/tree";
 import { reviewProject } from "../domain/retrospective";
 import { Dialog, usePlan } from "./common";
@@ -24,17 +25,13 @@ function ProjectBaselines() {
   const first = p.review?.original,
     last = p.review?.baseline ?? first;
   const canChange = edit && s.dualDelivery && s.mobile !== "read";
-  const originalPlan = useSnapshot(s.id, p.id, first);
-  const revisedPlan = useSnapshot(
-    s.id,
-    p.id,
-    last !== first ? last : undefined,
-  );
-  const approved = last === first ? originalPlan : revisedPlan;
-  const selected = original && first ? originalPlan : approved;
+  const originalPlan = projectBaseline(s, p, true);
+  const approved = projectBaseline(s, p);
+  const active = original && first ? originalPlan : approved;
+  const selected = useSnapshot(original && first ? first : last);
   const report = useMemo(
-    () => reviewProject(s.data, p.id, [], selected?.data),
-    [p.id, s.data, selected?.data],
+    () => reviewProject(s.data, p.id, [], selected?.data, [], active),
+    [p.id, s.data, selected?.data, active],
   );
   const historic = useMemo(
     () =>
@@ -49,10 +46,6 @@ function ProjectBaselines() {
   );
   if (choose && canChange)
     return <HistoryPicker close={() => showPicker(false)} />;
-  const approvedDate = approved?.data?.projects.find((q) => q.id === p.id)?.to;
-  const originalDate = originalPlan?.data?.projects.find(
-    (q) => q.id === p.id,
-  )?.to;
   const rows = report.rows.filter((row) => !(row.item ?? row.old)?.overhead);
   const shown = rows.filter((row) =>
     row.name.toLowerCase().includes(query.trim().toLowerCase()),
@@ -82,11 +75,7 @@ function ProjectBaselines() {
         <div className="blMilestones">
           <div>
             <small>立项{first && " V" + first}</small>
-            <b>
-              {first
-                ? (originalDate ?? (originalPlan?.error ? "不可用" : "读取中"))
-                : "未设置"}
-            </b>
+            <b>{first ? (originalPlan?.to ?? "不可用") : "未设置"}</b>
           </div>
           <div>
             <small>批准{last && last !== first && " V" + last}</small>
@@ -94,7 +83,7 @@ function ProjectBaselines() {
               {last
                 ? last === first
                   ? "沿用立项"
-                  : (approvedDate ?? (approved?.error ? "不可用" : "读取中"))
+                  : (approved?.to ?? "不可用")
                 : "未设置"}
             </b>
           </div>

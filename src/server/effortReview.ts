@@ -1,4 +1,5 @@
-import { today, type Data, type Member } from "../domain/plan.ts";
+import { type Data, type Member } from "../domain/plan.ts";
+import { today } from "../runtime.ts";
 import { reviewProject } from "../domain/retrospective.ts";
 import { visibleWork, type loadWork } from "./execution.ts";
 import { check } from "./validate.ts";

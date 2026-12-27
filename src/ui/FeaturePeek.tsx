@@ -21,7 +21,8 @@ import {
 } from "lucide-react";
 import { groupSchedule } from "../domain/dependencies";
 import { relationLabels, type Node, type Rule } from "../domain/relations";
-import { today, fmt, diff, releaseDates, type Item } from "../domain/plan";
+import { fmt, diff, releaseDates, type Item } from "../domain/plan";
+import { today } from "../runtime";
 import { delivery, varianceLabel, dateWindow } from "../domain/timeline";
 import { Dialog, usePlan, Avatar, Context } from "./common";
 import "./FeaturePeek.css";

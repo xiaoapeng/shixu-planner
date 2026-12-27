@@ -28,10 +28,10 @@ import {
   analyze,
   fmt,
   projectEffort,
-  uid,
   type Data,
   type Project,
 } from "../domain/plan";
+import { uid } from "../runtime";
 import { Dialog, Select, usePlan } from "./common";
 import { suppressClick } from "./drag";
 
@@ -572,7 +572,9 @@ export function HierarchyDialog() {
               className="primary"
               disabled={busy || (!children.length && invalidDays)}
               onClick={() =>
-                save("转为执行项", (q, d) => makeLeaf(q, id, days, d.projects))
+                save("转为执行项", (q, d) =>
+                  makeLeaf(q, id, days, d.projects, uid()),
+                )
               }
             >
               确认转为执行项

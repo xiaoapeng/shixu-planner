@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { handle } from "../src/server/service.ts";
 import { validate } from "../src/server/validate.ts";
 import { sample } from "../src/domain/sample.ts";
-import { today } from "../src/domain/plan.ts";
+import { today } from "../src/runtime.ts";
 import { connect } from "../portable/sqlite.mjs";
 
 test("0002 旧库升级失败回滚，修复后重启不改历史和授权，旧客户端保存保留执行数据", async (t) => {

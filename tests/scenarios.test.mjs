@@ -173,7 +173,7 @@ test("相同超载下优先保护批准交期，按快照日历评估准出和�
   baselines.alpha.approved.calendar["2027-01-05"] = false;
   const rest = run("保交期", baselines, "slow", "2027-01-04");
   assert.equal(rest.breachDays, 0);
-  assert.equal(rest.breaches, 1);
+  assert.equal(rest.breaches, 0);
   assert.equal(run("保交期", {}, "slow", "2027-01-04").breaches, 0);
 });
 

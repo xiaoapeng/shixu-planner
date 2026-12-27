@@ -12,7 +12,8 @@ import {
   type WorkEvent,
   type Progress,
 } from "../domain/execution";
-import { today, validDate } from "../domain/plan";
+import { validDate } from "../domain/plan";
+import { today } from "../runtime";
 import { api, Dialog, usePlan } from "./common";
 import { FeatureLink } from "./FeaturePeek";
 import { taskMeasure } from "./taskLabels";

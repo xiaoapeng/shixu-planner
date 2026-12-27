@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { usePlan, Select } from "./common";
-import { fmt, today, validDate, type Item } from "../domain/plan";
+import { fmt, validDate, type Item } from "../domain/plan";
+import { today } from "../runtime";
 import {
   effortStages,
   workHistoryPageSize,

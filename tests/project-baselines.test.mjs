@@ -187,6 +187,8 @@ test("继承项删除后，同级新工作不能接管旧承诺。旧记录仅�
     p = current.projects[0];
   const branch = splitNode(p, "at0", "originalChild");
   const sub = branch.tasks[0];
+  delete sub.lineage;
+  delete branch.lineage;
   delete sub.splitFrom;
   assert.equal(deriveBaseline(old, p, 1).nodes.originalChild.source, "at0");
   branch.tasks = [{ ...sub, name: "独立工作", id: "extra", days: 7 }];
@@ -267,4 +269,286 @@ test("旧快照字段顺序不同，删除含历史日期的特性仍能撤销",
   const undo = await request("save", { data, revision: 3 });
   assert.equal(undo.status, 200);
   assert.equal(leaf((await undo.json()).data).baseline, "2027-02-20");
+});
+
+test("连续继承后移出、删除空父项和合并再拆，立项与批准版本都保留各自承诺", async (t) => {
+  const { reviewProject } = await import("../src/domain/retrospective.ts");
+  for (const mode of ["move", "merge"]) {
+    const call = setup(t);
+    const initial = await call("read");
+    let revision = initial.revision;
+    const data = structuredClone(initial.data);
+    const p = data.projects[0];
+    const save = async () => {
+      const x = await call("save", { data, revision });
+      revision = x.revision;
+      return x;
+    };
+    p.review = { original: revision };
+    const branch = splitNode(p, "at0", "middle");
+    branch.tasks[0].start = "2027-01-05";
+    const middle = await save();
+    p.review.baseline = middle.revision;
+    await save();
+    if (mode === "move") {
+      splitNode(p, "middle", "new");
+      await save();
+      moveNode(p, "new", "b");
+      await save();
+      removeNode(p, "middle");
+    } else {
+      makeLeaf(p, "at0", 1);
+      await save();
+      splitNode(p, "at0", "new");
+    }
+    await save();
+    const latest = await call("read");
+    const { original, approved } = latest.baselines.alpha;
+    assert.equal(original.nodes.new.source, "at0");
+    assert.equal(original.nodes.new.due, "2027-01-07");
+    assert.equal(approved.nodes.new.source, "middle");
+    assert.equal(approved.nodes.new.due, "2027-01-08");
+    for (const x of [initial, middle]) {
+      const snapshot = (await call("version", { revision: x.revision })).data;
+      assert.deepEqual(snapshot, x.data);
+      const report = reviewProject(latest.data, "alpha", [], snapshot);
+      assert.deepEqual([report.added, report.removed], [0, 0]);
+      assert.equal(report.rows.find((r) => r.id === "new").baselineDays, 4);
+    }
+  }
+});
+
+test("已删除的继承项不能让同排期的新工作或空汇总转换冒领旧承诺", async (t) => {
+  const { reviewProject } = await import("../src/domain/retrospective.ts");
+  const call = setup(t),
+    original = await call("read");
+  const data = structuredClone(original.data),
+    p = data.projects[0];
+  p.review = { original: original.revision };
+  const parent = splitNode(p, "at0", "child");
+  const split = await call("save", { data, revision: original.revision });
+  removeNode(p, "child");
+  const empty = await call("save", { data, revision: split.revision });
+  parent.tasks.push({ ...leaf(original.data), id: "extra" });
+  const result = await call("save", { data, revision: empty.revision });
+  assert.equal(result.baselines.alpha.original.nodes.extra.source, "");
+  const undo = await call("save", {
+    data: empty.data,
+    revision: result.revision,
+  });
+  const next = structuredClone(empty.data);
+  makeLeaf(next.projects[0], "at0", 7, next.projects, "fresh");
+  const repl = await call("save", { data: next, revision: undo.revision });
+  assert.equal(repl.baselines.alpha.original.nodes.at0.source, "");
+  const report = reviewProject(repl.data, "alpha", [], original.data);
+  assert.deepEqual([report.added, report.removed], [7, 4]);
+  assert.equal(new Set(report.rows.map((r) => r.id)).size, report.rows.length);
+});
+
+test("来源路径受保存权限、版本和结构校验保护，转移后仍可原样撤销", async (t) => {
+  const call = setup(t),
+    { data } = await call("read");
+  const { revision } = await call("join", {}, 200, guest);
+  const split = splitNode(data.projects[0], "at0", "next");
+  const child = split.tasks[0];
+  assert.deepEqual(child.lineage, ["next", "at0"]);
+  await call("save", { data, revision }, 403, guest);
+  await call("save", { data, revision: 1 }, 409);
+  child.lineage = ["next", "next"];
+  await call("save", { data, revision }, 400);
+  child.lineage = ["next", "at1"];
+  await call("save", { data, revision }, 409);
+  child.lineage = ["next", "at0"];
+  const saved = await call("save", { data, revision });
+  child.lineage = ["next"];
+  await call("save", { data, revision: saved.revision }, 409);
+  delete child.lineage;
+  await call("save", { data, revision: saved.revision }, 409);
+  assert.deepEqual((await call("read")).data, saved.data);
+  const before = await call("version", { revision: 1 });
+  const undo = await call("save", {
+    data: before.data,
+    revision: saved.revision,
+  });
+  assert.deepEqual(undo.data, before.data);
+});
+
+test("老版单跳来源在删除中间汇总前固化，旧快照不回写", async (t) => {
+  const call = setup(t),
+    original = await call("read"),
+    data = structuredClone(original.data);
+  const p = data.projects[0];
+  splitNode(p, "at0", "middle");
+  splitNode(p, "middle", "leaf");
+  moveNode(p, "leaf", "b");
+  for (const n of indexTree(p).rows) delete (n.task ?? n.feature).lineage;
+  const legacy = await call("save", {
+    revision: original.revision,
+    data,
+    restorePlan: true,
+  });
+  p.review = { original: original.revision, baseline: legacy.revision };
+  removeNode(p, "middle");
+  const current = await call("save", { revision: legacy.revision, data });
+  assert.equal(current.baselines.alpha.original.nodes.leaf.source, "at0");
+  assert.equal(current.baselines.alpha.approved.nodes.leaf.source, "leaf");
+  assert.deepEqual(
+    (await call("version", { revision: legacy.revision })).data,
+    legacy.data,
+  );
+});
+
+test("历史身份链独立于树深度，分拆两项认领同一份预算，任意中间快照可对比", async () => {
+  const { reviewProject } = await import("../src/domain/retrospective.ts");
+  const { deriveBaseline } = await domain();
+  const original = sample(),
+    current = structuredClone(original),
+    p = current.projects[0];
+  let middle;
+  for (let i = 0; i < 64; i++) {
+    splitNode(p, "at0", "child" + i);
+    if (i === 16) middle = structuredClone(current);
+    makeLeaf(p, "at0", 1);
+  }
+  const [one, two] = splitEffort(
+    p,
+    "at0",
+    ["one", "two"],
+    1,
+    current.calendar,
+  ).tasks;
+  assert.deepEqual(one.lineage.slice(1), two.lineage.slice(1));
+  for (const [snapshot, source] of [
+    [original, "at0"],
+    [middle, "child16"],
+  ]) {
+    const base = deriveBaseline(snapshot, p, 1);
+    assert.equal(base.nodes.one.source, source);
+    assert.equal(base.nodes.two.source, source);
+    const r = reviewProject(current, p.id, [], snapshot);
+    assert.deepEqual([r.added, r.removed], [0, 0]);
+    assert.equal(
+      r.rows.reduce((n, row) => n + (row.baselineDays ?? 0), 0),
+      r.base.days,
+    );
+  }
+});
+
+test("原工作已合并，新建同编号项不能再次认领其预算", async (t) => {
+  const call = setup(t),
+    initial = await call("read"),
+    data = structuredClone(initial.data),
+    p = data.projects[0];
+  splitNode(p, "at0", "child");
+  const split = await call("save", { revision: initial.revision, data });
+  p.review = { original: split.revision };
+  makeLeaf(p, "at0", 1);
+  const merged = await call("save", { revision: split.revision, data });
+  p.features[0].tasks.push({ ...leaf(initial.data), id: "child" });
+  await call("save", { revision: merged.revision, data }, 409);
+  assert.deepEqual((await call("read")).data, merged.data);
+});
+
+for (const evidence of [
+  "投入台账",
+  "立项快照",
+  "台账和快照",
+  "未设基线的历史快照",
+]) {
+  test(
+    "移出任务后不能通过同号新建冒领" + evidence + "，精确撤销仍可恢复",
+    async (t) => {
+      const call = setup(t);
+      let saved = await call("read");
+      const { data } = saved;
+      const p = data.projects[0];
+      if (evidence !== "投入台账" && evidence !== "未设基线的历史快照") {
+        p.review = { original: 1, baseline: 1 };
+        saved = await call("save", { data, revision: saved.revision });
+      }
+      if (evidence !== "立项快照" && evidence !== "未设基线的历史快照") {
+        saved = await call("logEffort", {
+          task: "at0",
+          days: 1,
+          day: "2024-01-04",
+          stage: "development",
+          viewer: owner.id,
+          revision: saved.revision,
+          workSummary: true,
+        });
+      }
+      const old = structuredClone(data);
+      removeNode(p, "at0");
+      const removed = await call("save", {
+        revision: saved.revision,
+        data,
+        workSummary: true,
+      });
+      p.features[0].tasks.push({ ...leaf(old), days: 7, name: "另一份工作" });
+      await call(
+        "save",
+        { revision: removed.revision, data, workSummary: true },
+        409,
+      );
+      const ops = [
+        {
+          op: "append",
+          path: ["projects", p.id, "features", "a", "tasks"],
+          value: p.features[0].tasks.at(-1),
+        },
+      ];
+      for (const op of ["preview", "batch"])
+        await call(op, { revision: removed.revision, ops }, 409);
+      assert.deepEqual((await call("read")).data, removed.data);
+      const undo = await call("save", {
+        revision: removed.revision,
+        data: old,
+        workSummary: true,
+      });
+      assert.deepEqual(undo.work.ledger, saved.work.ledger);
+      assert.deepEqual(undo.baselines, saved.baselines);
+    },
+  );
+}
+
+test("同次保存不能把有台账的特性编号转给公共投入", async (t) => {
+  const call = setup(t);
+  const { data, revision } = await call("read");
+  const saved = await call("logEffort", {
+    task: "at0",
+    days: 1,
+    day: "2024-01-04",
+    stage: "development",
+    viewer: owner.id,
+    revision,
+    workSummary: true,
+  });
+  const p = data.projects[0];
+  const person = leaf(data).owner;
+  removeNode(p, "at0");
+  p.overheads = [
+    {
+      id: "at0",
+      name: "公共投入",
+      owner: person,
+      mode: "fixed",
+      days: 2,
+      scope: "project",
+    },
+  ];
+  await call("save", { data, revision: saved.revision }, 409);
+  assert.deepEqual((await call("read")).work.ledger, saved.work.ledger);
+});
+
+test("空汇总转执行项的新工作编号不能复用已移除的立项工作", async (t) => {
+  const call = setup(t);
+  const { data, revision } = await call("read");
+  const p = data.projects[0];
+  p.review = { original: revision };
+  removeNode(p, "at0");
+  p.features.push({ id: "newbranch", name: "新汇总", color: 1, tasks: [] });
+  const empty = await call("save", { revision, data });
+  makeLeaf(p, "newbranch", 2, [p], "at0");
+  await call("save", { revision: empty.revision, data }, 409);
+  assert.deepEqual((await call("read")).data, empty.data);
 });

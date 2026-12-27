@@ -101,6 +101,8 @@ test("出厂备份可读，所有业务记录、凭据被清除，旧请求不�
     "first_baselines",
     "plan_versions",
     "work_events",
+    "work_heads",
+    "work_identities",
   ])
     assert.equal((await db.one("SELECT count(*) n FROM " + table)).n, 0);
   assert.deepEqual(

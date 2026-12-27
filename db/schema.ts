@@ -34,6 +34,39 @@ export const workEvents = sqliteTable(
       .where(sql`json_type(${table.payload}, '$.archived') IS NULL`),
   ],
 );
+// A rebuildable index into work_events. Slot is the calendar day for
+// effort, or the action name for non-effort workflow events.
+export const workHeads = sqliteTable(
+  "work_heads",
+  {
+    team: text()
+      .notNull()
+      .references(() => teams.id),
+    project: text().notNull(),
+    task: text().notNull(),
+    person: text().notNull(),
+    account: text().notNull(),
+    stage: text().notNull(),
+    slot: text().notNull(),
+    n: integer().notNull(),
+    first_seq: integer().notNull(),
+    seq: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [
+        t.team,
+        t.project,
+        t.task,
+        t.person,
+        t.account,
+        t.stage,
+        t.slot,
+      ],
+    }),
+    index("work_heads_by_seq").on(t.team, t.seq),
+  ],
+);
 export const security = sqliteTable("security", {
   id: text().primaryKey(),
   value: text().notNull(),
@@ -64,4 +97,17 @@ export const firstBaselines = sqliteTable(
     baseline: text().notNull(),
   },
   (table) => [primaryKey({ columns: [table.team, table.node] })],
+);
+
+// Historical work numbers are reserved even before a baseline is selected.
+export const workIdentities = sqliteTable(
+  "work_identities",
+  {
+    team: text()
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    project: text().notNull(),
+    node: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.team, t.project, t.node] })],
 );

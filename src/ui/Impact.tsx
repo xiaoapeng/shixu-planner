@@ -4,7 +4,7 @@ import { varianceLabel } from "../domain/timeline";
 import {
   analyze,
   forecastDue,
-  workdayDelta,
+  compareDue,
   type Project,
   type Task,
   type State,
@@ -93,10 +93,11 @@ export function baselineComparison(
   ];
   return gates.flatMap(({ name, baseline, due }) => {
     if (!due) return [];
-    const delta = workdayDelta(baseline, due, base.calendar);
+    const comparison = compareDue(baseline, due, base.calendar);
     return [
       {
-        late: due > baseline,
+        late: (comparison.delta ?? 0) > 0,
+        laterDate: due > baseline,
         text:
           label +
           " · " +
@@ -104,7 +105,7 @@ export function baselineComparison(
           "基线 " +
           baseline +
           " · " +
-          varianceLabel({ baseline, due, actual: "", delta }),
+          varianceLabel(comparison),
       },
     ];
   });
@@ -116,7 +117,7 @@ export function impactWarnings(state: State, row: DependencyRisk) {
     row.task,
     row.projected,
     row.projectedRelease,
-  ).filter((x) => x.late);
+  ).filter((x) => x.laterDate);
 }
 
 export function ImpactList({
@@ -181,8 +182,8 @@ export function ImpactList({
                   )}
                 </div>
                 {r.wait && <p>{r.wait}</p>}
-                {impactWarnings(s, r).map(({ text }) => (
-                  <p key={text} className="red">
+                {impactWarnings(s, r).map(({ text, late }) => (
+                  <p key={text} className={late ? "red" : ""}>
                     {text}
                   </p>
                 ))}
@@ -239,7 +240,7 @@ export function ImpactDialog({ review }: { review: Review }) {
     (r) =>
       r.projected &&
       (r.projected > r.project.to ||
-        impactWarnings(s, r).length ||
+        impactWarnings(s, r).some((x) => x.late) ||
         r.marks.some((m) => m.date < r.projected)),
   ).length;
 

@@ -62,6 +62,8 @@ function backup(sql) {
     for (const table of [
       "teams",
       "work_events",
+      "work_heads",
+      "work_identities",
       "plan_versions",
       "first_baselines",
       "security",

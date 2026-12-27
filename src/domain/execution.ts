@@ -1,6 +1,7 @@
 import { dependencyWarnings } from "./dependencies.ts";
 import {
   analyze,
+  forecastDue,
   containers,
   validDate,
   fmt,
@@ -237,9 +238,10 @@ export function changesForPerson(before: State, after: State) {
     const prev = a.get(id);
     const title = item.project.name + " / " + item.task.name;
     const changes: string[] = [];
-    if (!prev)
-      changes.push("新增" + (item.end ? " · " + item.end + " 到期" : ""));
+    const due = forecastDue(item.task, item.end);
+    if (!prev) changes.push("新增" + (due ? " · " + due + " 到期" : ""));
     else {
+      const previousDue = forecastDue(prev.task, prev.end);
       if (item.task.delivery?.actual !== prev.task.delivery?.actual)
         changes.push(
           item.task.delivery?.actual
@@ -250,9 +252,13 @@ export function changesForPerson(before: State, after: State) {
         changes.push(
           item.task.actual ? "实际完成 " + item.task.actual : "撤回完成",
         );
-      if (prev.end !== item.end)
+      if (previousDue !== due)
         changes.push(
-          "交期 " + (prev.end || "未排期") + " → " + (item.end || "未排期"),
+          "交期 " + (previousDue || "未排期") + " → " + (due || "未排期"),
+        );
+      else if (prev.end !== item.end)
+        changes.push(
+          "计划结束 " + (prev.end || "未排期") + " → " + (item.end || "未排期"),
         );
       else if (prev.start !== item.start)
         changes.push(

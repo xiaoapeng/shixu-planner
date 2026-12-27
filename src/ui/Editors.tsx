@@ -21,13 +21,11 @@ import { defaultDelivery, deliveryWarning } from "./deliveryDraft";
 import { usePlan, Colors, Dialog, Select, ErrorLine } from "./common";
 import {
   add,
-  workdayDelta,
+  compareDue,
   forecastDue,
   duration,
   MAX_WORKDAYS,
   DESCRIPTION_LIMIT,
-  uid,
-  today,
   schedule,
   type Project,
   type Feature,
@@ -35,6 +33,7 @@ import {
   type Person,
   type Mark,
 } from "../domain/plan";
+import { uid, today } from "../runtime";
 const nodeKinds = ["L1", "L2", "L3", "子任务"];
 
 function KindField({
@@ -454,10 +453,12 @@ export function Editor() {
       </strong>
     </div>
   );
-  const delta =
-    baseline && due
-      ? workdayDelta(baseline, due, source?.calendar ?? s.data.calendar)
-      : null;
+  const comparison = compareDue(
+    baseline,
+    due,
+    source?.calendar ?? s.data.calendar,
+  );
+  const { delta } = comparison;
   const label = !can ? "查看" : id ? "编辑" : "新建";
   function switchLevel(next: "task" | "feature") {
     if (type === next) return;
@@ -976,12 +977,7 @@ export function Editor() {
                       }
                     >
                       {task.actual ? "实际" : "预计"} {due} ·{" "}
-                      {varianceLabel({
-                        due,
-                        baseline,
-                        actual: task.actual || "",
-                        delta,
-                      })}
+                      {varianceLabel(comparison)}
                     </strong>
                   )}
                   {task.actual ? (

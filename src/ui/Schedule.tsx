@@ -54,11 +54,11 @@ import {
   add,
   diff,
   deliveryDates,
+  forecastDue,
   releaseDates,
   work,
   week,
   md,
-  today,
   overloads,
   pack,
   schedule,
@@ -71,6 +71,7 @@ import {
   type Item,
   type Task,
 } from "../domain/plan";
+import { today } from "../runtime";
 import { ScheduleFilters, SelectedFilters } from "./ScheduleFilters";
 import {
   scheduleRow,
@@ -166,7 +167,8 @@ function shortVariance(
 ) {
   if (delta === null) return "";
   if (due === baseline) return "按期";
-  return (delta > 0 ? "+" : delta === 0 ? "±" : "") + delta + unit;
+  if (delta === 0) return (due > baseline ? "较晚" : "较早") + "·0" + unit;
+  return (delta > 0 ? "+" : "") + delta + unit;
 }
 function PlanLabel({
   comparisonNote,
@@ -270,7 +272,14 @@ function PlanLabel({
                 release.delta > 0 ? "later" : release.delta ? "earlier" : ""
               }
             >
-              <span className="fullVariance">{varianceLabel(release)}</span>
+              <span
+                className="fullVariance"
+                aria-label={varianceLabel(release)}
+              >
+                {release.delta === 0
+                  ? shortVariance(release, "工作日")
+                  : varianceLabel(release)}
+              </span>
               <span
                 className="shortVariance"
                 aria-label={varianceLabel(release)}
@@ -292,7 +301,11 @@ function PlanLabel({
           <span className={due ? "baseLabel" : ""}>基线 {md(baseline)}</span>
           {delta !== null && (
             <b className={delta > 0 ? "later" : delta < 0 ? "earlier" : ""}>
-              <span className="fullVariance">{varianceLabel(info)}</span>
+              <span className="fullVariance" aria-label={varianceLabel(info)}>
+                {delta === 0
+                  ? shortVariance(info, "工作日")
+                  : varianceLabel(info)}
+              </span>
               <span className="shortVariance" aria-label={varianceLabel(info)}>
                 {release && "交付 "}
                 {shortVariance(info, "工作日")}
@@ -1033,7 +1046,7 @@ export function Schedule() {
       t.delivery?.freeRepair &&
         "已释放 " + t.delivery.freeRepair + " 后的修复人力",
       t.delivery && "修复预留 " + t.delivery.repair + " 人日",
-      t.delivery && "完整交付 " + (t.actual || b || "待定"),
+      t.delivery && "完整交付 " + (forecastDue(t, b) || "待定"),
       t.baseline && "基线 " + t.baseline,
       t.actual && "实际完成 " + t.actual,
       varianceLabel(deliveryDates([{ ...i, end: b }], comparisonCalendar)),

@@ -4,12 +4,15 @@ import {
   fmt,
   forecastDue,
   week,
-  workdayDelta,
+  compareDue,
   type Data,
   type Item,
 } from "./plan.ts";
-import { indexTree } from "./tree.ts";
-import { baselineNode, deriveBaseline } from "./baselines.ts";
+import {
+  baselineNode,
+  deriveBaseline,
+  type ProjectBaseline,
+} from "./baselines.ts";
 import type { LedgerEntry, Progress } from "./execution.ts";
 
 const labels = {
@@ -31,7 +34,7 @@ function effort(i: Item): Totals {
 function scope(data: Data, id: string) {
   const project = data.projects.find((p) => p.id === id);
   if (!project) throw Error("所选版本不含当前项目");
-  const items = analyze({ ...data, projects: [project] }).items;
+  const items = analyze({ ...data, people: [], projects: [project] }).items;
   const totals = empty();
   let days = 0,
     unknown = 0,
@@ -80,11 +83,13 @@ function matchScope(
   current: ReturnType<typeof scope>,
   base: ReturnType<typeof scope> | null,
   snapshot?: Data,
+  projected?: ProjectBaseline,
 ) {
-  const dates = snapshot && deriveBaseline(snapshot, current.project, 0);
-  const oldTree = base && indexTree(base.project);
+  const dates =
+    snapshot &&
+    (projected ?? deriveBaseline(snapshot, current.project, 0, base?.items));
   const claimed = new Set<string>();
-  const matches = new Map<string, Item[]>();
+  const matches = new Map<string, Item>();
   for (const [id, item] of current.items) {
     const node = !item.overhead ? baselineNode(dates, id) : undefined;
     const source = item.overhead ? id : node?.source;
@@ -94,30 +99,10 @@ function matchScope(
       !!old.overhead === !!item.overhead &&
       !claimed.has(old.task.id)
     ) {
-      matches.set(id, [old]);
+      matches.set(id, old);
       claimed.add(old.task.id);
     }
   }
-  // If a parent absorbed several former leaves, never steal a budget from
-  // another surviving branch, including a leaf moved outside this parent.
-  if (base && oldTree)
-    for (const [id, item] of current.items) {
-      if (
-        item.overhead ||
-        matches.has(id) ||
-        baselineNode(dates, id)?.relation !== "merged"
-      )
-        continue;
-      const former: Item[] = [];
-      for (const task of oldTree.byId.get(id)?.leaves ?? []) {
-        const old = base.items.get(task.id);
-        if (old && !claimed.has(task.id)) {
-          former.push(old);
-          claimed.add(task.id);
-        }
-      }
-      if (former.length) matches.set(id, former);
-    }
   return { dates, matches, claimed };
 }
 
@@ -130,14 +115,10 @@ function compareDate(
 ) {
   const due = actual || forecast;
   return {
-    baseline,
+    ...compareDue(snapshot && baseline, due, snapshot?.calendar ?? {}),
     expected,
     forecast,
     actual,
-    delta:
-      baseline && due && snapshot
-        ? workdayDelta(baseline, due, snapshot.calendar)
-        : null,
   };
 }
 
@@ -149,10 +130,16 @@ export function reviewProject(
   ledger: LedgerEntry[],
   baseline?: Data,
   feedback: Progress[] = [],
+  projected?: ProjectBaseline,
 ) {
   const current = scope(data, id),
     base = baseline ? scope(baseline, id) : null;
-  const { dates, matches, claimed } = matchScope(current, base, baseline);
+  const { dates, matches, claimed } = matchScope(
+    current,
+    base,
+    baseline,
+    projected,
+  );
   const entries = ledger.filter((e) => e.project === id);
   const records = new Map<string, LedgerEntry[]>();
   for (const entry of entries) {
@@ -168,16 +155,19 @@ export function reviewProject(
   const rows = [
     ...new Set([
       ...current.items.keys(),
-      ...[...(base?.items.keys() ?? [])].filter((id) => !claimed.has(id)),
+      // Reusing an empty summary as a fresh task must not hide the
+      // retired budget that happened to occupy the same node ID.
+      ...[...(base?.items.keys() ?? [])]
+        .filter((id) => !claimed.has(id))
+        .map((id) => (current.items.has(id) ? "removed:" + id : id)),
       ...records.keys(),
     ]),
   ].map((key) => {
     const item = current.items.get(key),
-      originals = matches.get(key),
       old = item
-        ? originals?.[0]
+        ? matches.get(key)
         : !claimed.has(key)
-          ? base?.items.get(key)
+          ? base?.items.get(key.replace(/^removed:/, ""))
           : undefined,
       node = item && !item.overhead ? baselineNode(dates, key) : undefined,
       logs = records.get(key) ?? [];
@@ -199,9 +189,7 @@ export function reviewProject(
       old,
       relation,
       source: node?.source,
-      baselineDays: originals
-        ? fmt(originals.reduce((sum, i) => sum + i.task.days, 0))
-        : old?.task.days,
+      baselineDays: old?.task.days,
       release: item?.task.delivery
         ? compareDate(
             node?.release,
@@ -250,10 +238,6 @@ export function reviewProject(
     actual: sum(entries.filter((e) => e.stage === key)),
   }));
   const deliveredOn = current.project.review?.actual;
-  const deliveryDelta =
-    base && baseline && deliveredOn
-      ? workdayDelta(base.project.to, deliveredOn, baseline.calendar)
-      : null;
   const canVerify =
     !!deliveredOn &&
     actual !== null &&
@@ -293,6 +277,11 @@ export function reviewProject(
   const estimate = incomplete ? null : fmt((actual ?? 0) + remaining);
   const forecast =
     timing.length && timing.every(Boolean) ? timing.sort().at(-1) : undefined;
+  const eta = compareDue(
+    base?.project.to,
+    deliveredOn ?? forecast,
+    baseline?.calendar ?? {},
+  );
   return {
     current,
     base,
@@ -309,7 +298,8 @@ export function reviewProject(
     release,
     delivered,
     deliveredOn,
-    deliveryDelta,
+    eta,
+    deliveryDelta: deliveredOn ? eta.delta : null,
     variance,
     canVerify,
     forecast,

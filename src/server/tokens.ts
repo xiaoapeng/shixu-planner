@@ -1,4 +1,5 @@
-import { uid, type User } from "../domain/plan.ts";
+import { type User } from "../domain/plan.ts";
+import { uid } from "../runtime.ts";
 import type { Store } from "./service.ts";
 import { check } from "./validate.ts";
 export async function fingerprint(key: string) {

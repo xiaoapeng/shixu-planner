@@ -4,7 +4,8 @@ import { explainDependency, impactWarnings } from "./Impact";
 import { FeatureLink, useDialogDestination } from "./FeaturePeek";
 import { useMemo, useState } from "react";
 import { ArrowRight, Diamond, LockKeyhole, X } from "lucide-react";
-import { analyze, containers, today, type Task } from "../domain/plan";
+import { analyze, containers, type Task } from "../domain/plan";
+import { today } from "../runtime";
 import {
   groupSchedule,
   previewCascade,
@@ -555,7 +556,8 @@ export function RiskDialog() {
   const list = [...rows.values()].filter((r) => r.inScope);
   const chain = criticalChain(rows);
   const late = list.filter(
-    (r) => !r.task.actual && !r.blocked && impactWarnings(s, r).length,
+    (r) =>
+      !r.task.actual && !r.blocked && impactWarnings(s, r).some((x) => x.late),
   );
   const blocked = list.filter((r) => !!r.blocked);
   const candidate = useMemo(() => {
@@ -854,8 +856,8 @@ export function RiskDialog() {
                     {row.wait && <p>{row.wait}</p>}
                     {!blocked &&
                       !task.actual &&
-                      impactWarnings(s, row).map(({ text }) => (
-                        <p key={text} className="red">
+                      impactWarnings(s, row).map(({ text, late }) => (
+                        <p key={text} className={late ? "red" : ""}>
                           {text}
                         </p>
                       ))}

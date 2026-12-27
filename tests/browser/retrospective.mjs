@@ -5,7 +5,7 @@ import { connect } from "../../portable/sqlite.mjs";
 import { makeServer } from "../../portable/server.mjs";
 import { owner } from "../../portable/factory.mjs";
 import { handle } from "../../src/server/service.ts";
-import { today } from "../../src/domain/plan.ts";
+import { today } from "../../src/runtime.ts";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );

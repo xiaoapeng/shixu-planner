@@ -43,12 +43,12 @@ import {
   hasResources,
   fmt,
   add,
-  today,
   type State,
   type Data,
   type Project,
   week,
 } from "../domain/plan";
+import { today } from "../runtime";
 import {
   Context,
   api,

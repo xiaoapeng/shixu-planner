@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { d1Store } from "../../src/server/d1.ts";
 import { handle } from "../../src/server/service.ts";
-import { today } from "../../src/domain/plan.ts";
+import { today } from "../../src/runtime.ts";
 const mf = new Miniflare({
   host: "127.0.0.1",
   port: 0,
@@ -116,7 +116,47 @@ try {
       .length,
     0,
   );
-  for (const file of files.slice(4)) await migrate(file);
+  await migrate(files[4]);
+  const rawLedger = await store.all(
+    "SELECT * FROM work_events ORDER BY team,seq",
+  );
+  await assert.rejects(migrate(files[5], true), /UNIQUE/i);
+  assert.equal(
+    (await store.all("SELECT name FROM sqlite_master WHERE name='work_heads'"))
+      .length,
+    0,
+  );
+  assert.deepEqual(
+    await store.all("SELECT * FROM work_events ORDER BY team,seq"),
+    rawLedger,
+  );
+  await migrate(files[5]);
+  await assert.rejects(migrate(files[6], true), /UNIQUE/i);
+  assert.equal(
+    (
+      await store.all(
+        "SELECT 1 FROM sqlite_master WHERE name='work_identities'",
+      )
+    ).length,
+    0,
+  );
+  for (const file of files.slice(6)) await migrate(file);
+  assert.deepEqual(
+    await store.all(
+      "SELECT team FROM work_identities WHERE project='alpha' AND node='at1' ORDER BY team",
+    ),
+    [{ team: "demo" }, { team: "legacy" }],
+  );
+  assert.deepEqual(
+    await store.all("SELECT * FROM work_events ORDER BY team,seq"),
+    rawLedger,
+  );
+  assert.deepEqual(
+    await store.all(
+      "SELECT seq,n,first_seq FROM work_heads WHERE team='legacy'",
+    ),
+    [{ seq: 1, n: 2, first_seq: 0 }],
+  );
   const rows = async () =>
     (
       await store.all(
@@ -129,6 +169,10 @@ try {
   );
   const migrated = await call("read", { group: "legacy" });
   assert.deepEqual(migrated, beforeSplit);
+  assert.deepEqual(
+    await call("read", { group: "legacy", workSummary: true }),
+    migrated,
+  );
   assert.equal(migrated.revision, oldTeam.revision);
   assert.equal(migrated.work.person, "p2");
   assert.deepEqual(
@@ -149,7 +193,10 @@ try {
     events.map((e, i) => [i, e]),
   );
   await store.write("DROP TRIGGER interrupt_ledger");
-  const corrected = await call("logEffort", correction);
+  const corrected = await call("logEffort", {
+    ...correction,
+    workSummary: true,
+  });
   assert.equal(corrected.revision, migrated.revision + 1);
   assert.deepEqual(
     corrected.work.ledger.map((e) => e.days),
@@ -181,6 +228,39 @@ try {
     await store.all("SELECT * FROM plan_versions WHERE team='legacy'"),
     oldPlans,
   );
+  await store.write(
+    "UPDATE teams SET work_delta=?,revision=revision+1 WHERE id='legacy'",
+    JSON.stringify({
+      append: Array.from({ length: 100 }, (_, i) => ({
+        ...legacy,
+        days: i / 100,
+      })),
+    }),
+  );
+  const compact = await call("read", { group: "legacy", workSummary: true });
+  assert.equal(compact.work.historyCounts["alpha/at1"], 103);
+  assert.equal(compact.work.events.length, 20);
+  assert.equal(compact.work.ledger[0].days, 0.99);
+  await store.write(
+    "UPDATE teams SET work_delta=?,revision=revision+1 WHERE id='legacy'",
+    JSON.stringify({
+      moves: [{ project: "alpha", task: "at1", to: "new_task" }],
+    }),
+  );
+  assert.equal(
+    (await call("read", { group: "legacy", workSummary: true })).work
+      .historyCounts["alpha/new_task"],
+    103,
+  );
+  await store.write(
+    "UPDATE teams SET work_delta=?,revision=revision+1 WHERE id='legacy'",
+    JSON.stringify({ archive: true }),
+  );
+  assert.equal(
+    (await call("read", { group: "legacy", workSummary: true })).work.events,
+    undefined,
+  );
+  assert.equal((await rows()).length, 104);
   const { work, ...after } = await call("read");
   assert.deepEqual(after, before);
   assert.deepEqual(work, {

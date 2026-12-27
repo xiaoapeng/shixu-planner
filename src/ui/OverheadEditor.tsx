@@ -1,14 +1,8 @@
 import { confirmDiscard } from "./discard";
 import React, { useState } from "react";
 import { Trash2 } from "lucide-react";
-import {
-  diff,
-  fmt,
-  overloads,
-  uid,
-  validDate,
-  type Project,
-} from "../domain/plan";
+import { diff, fmt, overloads, validDate, type Project } from "../domain/plan";
+import { uid } from "../runtime";
 import {
   overheadItem,
   overheadRange,

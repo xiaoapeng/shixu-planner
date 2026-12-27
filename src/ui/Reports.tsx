@@ -20,12 +20,12 @@ import {
   add,
   diff,
   range,
-  today,
   work,
   official,
   parseCalendar,
   type Calendar as Cal,
 } from "../domain/plan";
+import { today } from "../runtime";
 export function People() {
   const { s, manager, open } = usePlan();
   const [pool, show] = useState(false);

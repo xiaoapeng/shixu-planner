@@ -3,12 +3,12 @@ import { indexTree, type TreeNode } from "../domain/tree.ts";
 import { z } from "zod";
 import {
   containers,
-  today,
   validDate,
   type Data,
   type Member,
   type Task,
 } from "../domain/plan.ts";
+import { today } from "../runtime.ts";
 import {
   previousStepDay,
   releasable,
@@ -313,6 +313,7 @@ export function recordPlanFacts(
 // The newest project event (used to check reconciliation) is always included.
 function summarize(
   events: WorkEvent[],
+  totals: Map<string, number>,
 ): Pick<WorkState, "historyCounts" | "events"> {
   const counts = new Map<string, number>();
   const steps = new Set<string>();
@@ -327,7 +328,7 @@ function summarize(
     if (latestStep) steps.add(key);
     if (count <= workHistoryPageSize || latestStep) recent.push(e);
   }
-  const long = [...counts].filter(([, count]) => count > workHistoryPageSize);
+  const long = [...totals].filter(([, count]) => count > workHistoryPageSize);
   return {
     events: recent.reverse(),
     historyCounts: long.length ? Object.fromEntries(long) : undefined,
@@ -339,30 +340,43 @@ export function visibleWork(
   members: Member[],
   me: Member,
   compact = false,
+  weights?: Map<WorkEvent, number>,
 ): WorkState {
   const bindings = new Map(work.links.map((l) => [l.account, l.person]));
   const events: WorkEvent[] = [];
-  const ledger = new Map<string, LedgerEntry>();
-  for (const { account, archived, ...e } of work.events ?? []) {
+  const ledger = new Map<string, LedgerEntry | undefined>();
+  const totals = new Map<string, number>();
+  for (const row of work.events ?? []) {
+    const { account, archived, ...e } = row;
     if (archived) continue;
     const visible =
       me.manager ||
       me.projects.includes(e.project) ||
       (account === me.id && bindings.get(me.id) === e.person);
-    if (visible) events.push(e);
+    if (visible) {
+      events.push(e);
+      if (compact) {
+        const key = e.project + "/" + e.task;
+        totals.set(key, (totals.get(key) ?? 0) + (weights?.get(row) ?? 1));
+      }
+    }
     if (e.stage !== undefined && e.days !== undefined) {
       // Latest confirmed daily value wins, even when it is zero. Filter
       // visibility after resolving corrections to avoid reviving an old value.
       const key = JSON.stringify([e.project, e.task, e.person, e.stage, e.day]);
       if (visible) ledger.set(key, { ...e, stage: e.stage, days: e.days });
-      else ledger.delete(key);
+      // Preserve the first visible position even across corrections by
+      // another account. A hidden value must never appear in the response.
+      else if (ledger.has(key)) ledger.set(key, undefined);
     }
   }
+  const entries: LedgerEntry[] = [];
+  for (const entry of ledger.values()) if (entry) entries.push(entry);
   return {
-    ...(compact && events.length > workHistoryPageSize
-      ? summarize(events)
+    ...(compact && events.length
+      ? summarize(events, totals)
       : { events: events.length ? events : undefined }),
-    ledger: ledger.size ? [...ledger.values()] : undefined,
+    ledger: entries.length ? entries : undefined,
     person: bindings.get(me.id),
     accounts: me.manager
       ? members.map(({ id, name }) => ({ id, name, person: bindings.get(id) }))

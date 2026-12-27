@@ -6,7 +6,7 @@ import {
   type Project,
   type State,
 } from "./plan.ts";
-import { indexTree, type TreeNode } from "./tree.ts";
+import { indexTree, workLineage, type TreeNode } from "./tree.ts";
 
 export type BaselineNode = {
   due: string;
@@ -16,6 +16,7 @@ export type BaselineNode = {
 };
 export type ProjectBaseline = {
   revision: number;
+  to?: string;
   calendar: Calendar;
   nodes: Record<string, BaselineNode>;
 };
@@ -70,6 +71,7 @@ export function deriveBaseline(
   snapshot: Data,
   current: Project,
   revision: number,
+  frozen?: ReadonlyMap<string, { end: string; release: string }>,
 ): ProjectBaseline {
   const project = snapshot.projects.find((p) => p.id === current.id);
   if (!project) throw Error("所选版本不含当前项目");
@@ -81,7 +83,7 @@ export function deriveBaseline(
   const dates = new Map<string, { due: string; release: string }>();
   for (const n of past.rows)
     if (n.task) {
-      const { end, release } = schedule(n.task, calendar);
+      const { end, release } = frozen?.get(n.id) ?? schedule(n.task, calendar);
       dates.set(n.id, { due: end, release });
     }
   function targets(n: TreeNode) {
@@ -105,17 +107,30 @@ export function deriveBaseline(
       release: dual && released ? release : "",
     };
   }
-  // Explicit origin survives drag and nested splits. On old plans without
-  // it only infer a conversion under the original, still-present leaf ID.
+  // Select the nearest work identity active in this particular snapshot.
+  // A parent may have been removed, or its ID reused when a child was
+  // absorbed. Neither operation changes the identity of the surviving work.
+  const sources = new Map<string, string>();
+  for (const n of past.rows)
+    if (n.task) sources.set(workLineage(past, n)[0], n.id);
   const links = new Map<string, string>();
   const groups = new Map<string, number>();
   const explicit = new Set(live.rows.map(origin).filter(Boolean));
   for (const node of live.rows) {
-    if (past.byId.has(node.id)) continue;
-    let key = origin(node);
+    const path = workLineage(live, node);
+    let source: string | undefined;
+    for (const identity of path) {
+      source = sources.get(identity);
+      if (source) break;
+    }
+    // Legacy plans predate both markers. Never infer a transfer below
+    // a marked summary just because a new sibling looks like old work.
     if (
-      !key &&
+      !source &&
       node.task &&
+      !node.task.lineage &&
+      !origin(node) &&
+      !live.byId.get(node.parentId)?.feature?.lineage &&
       !explicit.has(node.parentId) &&
       past.byId.get(node.parentId)?.task
     ) {
@@ -125,6 +140,7 @@ export function deriveBaseline(
       if (
         (children.length === 1 &&
           parent.children.length === 1 &&
+          node.task.name === task.name &&
           node.task.days === task.days &&
           node.task.start === task.start &&
           node.task.owner === task.owner &&
@@ -145,48 +161,35 @@ export function deriveBaseline(
           ) &&
           Math.abs(children[0].days + children[1].days - task.days) < 1e-6)
       )
-        key = node.parentId;
+        source = node.parentId;
     }
-    const seen = new Set<string>();
-    while (key && !past.byId.has(key) && !seen.has(key)) {
-      seen.add(key);
-      const link = live.byId.get(key);
-      key = link && origin(link);
-    }
-    if (key && past.byId.get(key)?.task) {
-      links.set(node.id, key);
-      if (node.task) groups.set(key, (groups.get(key) ?? 0) + 1);
+    if (source) {
+      links.set(node.id, source);
+      if (node.task) groups.set(source, (groups.get(source) ?? 0) + 1);
     }
   }
   function match(node: TreeNode): BaselineNode {
     const old = past.byId.get(node.id);
-    if (!old) {
-      const source = links.get(node.id);
-      if (!source) return { ...added };
-      return {
-        ...dates.get(source)!,
-        source,
-        relation: (groups.get(source) ?? 0) > 1 ? "split" : "inherited",
-      };
-    }
-    if (old.feature && node.task) {
-      const removed = old.leaves.filter((t) => !live.byId.has(t.id));
-      const source =
-        removed.find((t) => t.id === node.task?.mergedFrom) ??
-        (removed.length === 1 ? removed[0] : undefined);
-      if (source)
-        return {
-          ...dates.get(source.id)!,
-          source: source.id,
-          relation: "merged",
-        };
-      if (!removed.length) return { ...added };
-      return { ...targets(old), source: old.id, relation: "merged" };
-    }
-    return { ...targets(old), source: old.id, relation: "same" };
+    if (old?.feature && node.feature)
+      return { ...targets(old), source: old.id, relation: "same" };
+    const source = links.get(node.id);
+    if (!source) return { ...added };
+    return {
+      ...dates.get(source)!,
+      source,
+      relation:
+        (groups.get(source) ?? 0) > 1
+          ? "split"
+          : source === node.id
+            ? "same"
+            : node.task?.mergedFrom
+              ? "merged"
+              : "inherited",
+    };
   }
   return {
     revision,
+    to: project.to,
     calendar,
     nodes: Object.fromEntries(live.rows.map((n) => [n.id, match(n)])),
   };

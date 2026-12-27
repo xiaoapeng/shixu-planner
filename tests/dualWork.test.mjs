@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { connect } from "../portable/sqlite.mjs";
 import { handle } from "../src/server/service.ts";
 import { phoneRequest } from "../portable/access.mjs";
-import { today, add } from "../src/domain/plan.ts";
+import { add } from "../src/domain/plan.ts";
+import { today } from "../src/runtime.ts";
 import { executionLabel } from "../src/domain/execution.ts";
 
 const owner = { id: "lead", name: "组管" };

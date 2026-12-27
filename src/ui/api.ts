@@ -68,7 +68,7 @@ type Requests = {
   logEffort: WorkRequest<"logEffort">;
   transition: WorkRequest<"transition">;
   versions: Group & { limit?: number; beforeRevision?: number };
-  version: Version;
+  version: Version & { project?: string };
   snapshot: Version & { reason: string };
   publish: Version & { reason: string; data: Data };
   list: undefined;

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { containers, forecastDue, today, type Item } from "../domain/plan";
+import { containers, forecastDue, type Item } from "../domain/plan";
+import { today } from "../runtime";
 import { dependencyWarnings } from "../domain/dependencies";
 import {
   previousStepDay,

@@ -8,6 +8,8 @@ import type { Progress } from "./execution.ts";
 import { groupRisks } from "./dependencies.ts";
 import {
   add,
+  compareDue,
+  forecastDue,
   work,
   type Calendar,
   type Data,
@@ -26,6 +28,10 @@ function firstDay({ item }: WorkRow) {
   return item.slots[0]?.day || item.start;
 }
 
+function rowDue({ item }: WorkRow) {
+  return forecastDue(item.task, item.end);
+}
+
 export function personalWork(
   data: Data,
   model: Model,
@@ -41,35 +47,42 @@ export function personalWork(
     for (const item of model.items.values()) {
       const { task, project, overhead, start, end } = item;
       if (task.owner !== person) continue;
+      const due = forecastDue(task, end);
       const current = overhead ? undefined : feedback.get(task.id);
       const risks: string[] = [];
       if (!task.actual) {
         if (model.errors.has(task.id)) risks.push("人力超载");
         if (!overhead) {
           const risk = dependencies.get(task.id);
-          const node = baselineNode(
-            projectBaseline({ baselines }, project),
-            task.id,
-          );
+          const base = projectBaseline({ baselines }, project);
+          const node = baselineNode(base, task.id);
+          function compare(
+            target: string | undefined,
+            date: string,
+            label: string,
+          ) {
+            if (!base || !target || date <= target) return;
+            const { delta } = compareDue(target, date, base.calendar);
+            risks.push(label + (delta === 0 ? "（相差 0 工作日）" : ""));
+          }
           if (current?.status === "blocked") risks.push("受阻");
           if (task.delivery && !task.delivery.actual && item.release) {
             if (item.release < today) risks.push("准出已逾期");
-            if (node?.release && item.release > node.release)
-              risks.push("准出晚于基线");
+            compare(node?.release, item.release, "准出晚于基线");
           }
-          if (end && end < today) risks.push("已逾期");
-          if ((start && start < project.from) || end > project.to)
+          if (due && due < today) risks.push("已逾期");
+          if ((start && start < project.from) || due > project.to)
             risks.push("超周期");
-          if (node?.due && end > node.due) risks.push("晚于基线");
+          compare(node?.due, due, "晚于基线");
           if (risk?.violations.length) risks.push("前置冲突");
-          if (risk?.marks.some((m) => end > m.date)) risks.push("超出里程碑");
+          if (risk?.marks.some((m) => due > m.date)) risks.push("超出里程碑");
         }
       }
       all.push({ item, progress: current, risks });
     }
   }
 
-  all.sort((a, b) => (a.item.end || "~").localeCompare(b.item.end || "~"));
+  all.sort((a, b) => (rowDue(a) || "~").localeCompare(rowDue(b) || "~"));
   const pending = all.filter(({ item }) => !item.overhead && !item.task.actual);
   const horizon = add(today, 7);
   return {
@@ -81,13 +94,16 @@ export function personalWork(
           firstDay(r) <= horizon,
       )
       .sort((a, b) => firstDay(a).localeCompare(firstDay(b))),
-    即将到期: pending.filter(
-      ({ item }) =>
-        (item.end >= today && item.end <= horizon) ||
+    即将到期: pending.filter((row) => {
+      const date = rowDue(row),
+        { item } = row;
+      return (
+        (date >= today && date <= horizon) ||
         (!item.task.delivery?.actual &&
           item.release >= today &&
-          item.release <= horizon),
-    ),
+          item.release <= horizon)
+      );
+    }),
     风险: all.filter((r) => r.risks.length),
     全部: all,
     待排: pending.filter(({ item }) => !item.end),

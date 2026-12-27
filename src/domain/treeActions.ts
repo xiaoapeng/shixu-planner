@@ -3,6 +3,8 @@ import {
   indexTree,
   canMoveTo,
   splitNode,
+  workLineage,
+  preserveOrigins,
   taskList,
   type TreeNode,
 } from "./tree.ts";
@@ -127,6 +129,7 @@ export function splitEffort(
   first.profile = trimProfile(task.profile?.slice(0, length) ?? []);
   const second: Task = {
     ...first,
+    lineage: [ids[1], ...branch.lineage!],
     id: ids[1],
     days: right / 100,
     order: 1,
@@ -148,6 +151,7 @@ export function makeLeaf(
   id: string,
   days: number,
   projects: Project[] = [p],
+  freshId?: string,
 ) {
   const tree = indexTree(p),
     node = tree.byId.get(id);
@@ -155,6 +159,8 @@ export function makeLeaf(
     throw Error("请先移出其他子项");
   const child = node.children[0]?.task,
     f = node.feature;
+  if (!child && (!freshId || tree.byId.has(freshId)))
+    throw Error("新执行项需要独立的工作编号");
   if (
     !child &&
     (!Number.isFinite(days) ||
@@ -201,9 +207,12 @@ export function makeLeaf(
   siblings.forEach((n, i) => {
     (n.task ?? n.feature!).order = i;
   });
+  const lineage = child ? workLineage(tree, node.children[0]) : [freshId!];
+  preserveOrigins(tree, new Set(child ? [id, child.id] : [id]));
   const task: Task = {
     ...(child ?? { owner: f.owner ?? "", days, start: "", rate: 1 }),
     id,
+    lineage,
     ...(predecessors.length ? { predecessors } : {}),
     ...(f.milestoneId ? { milestoneId: f.milestoneId } : {}),
     name: f.name,
