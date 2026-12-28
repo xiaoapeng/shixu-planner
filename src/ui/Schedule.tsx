@@ -384,6 +384,7 @@ export function Schedule() {
     [waiting, setWaiting] = useState<{
       first: string;
       last: string;
+      taskId?: string;
       x: number;
       y: number;
     } | null>(null),
@@ -483,7 +484,8 @@ export function Schedule() {
     setAnchor(v === "全局" ? "" : first);
     setScale(v);
   }
-  const breaks = useScheduleGaps(span, displayItems, baseline);
+  const now = today();
+  const breaks = useScheduleGaps(span, displayItems, now, baseline);
   const axis = useTimeline(
     scroll,
     span,
@@ -512,7 +514,6 @@ export function Schedule() {
     [first, count, w, win, breaks.gaps],
   );
   const cal = s.data.calendar,
-    now = today(),
     right = add(first, count - 1);
   const x = (d: string) => win.position(d) * size;
   // Extend the same calendar behind the translucent labels. This part is
@@ -983,7 +984,7 @@ export function Schedule() {
       const result = position(x, y, l);
       if (!result?.start) {
         if (breaks.gaps.length && x >= l)
-          notify("未改期，拖到空档停留 2 秒即可展开");
+          notify("未改期，拖到折叠列停留 2 秒即可展开");
         return;
       }
       if (source.kind === "task") update(source.item, result.start);
@@ -1198,6 +1199,7 @@ export function Schedule() {
     const showTask = () =>
       i.overhead ? open("overhead", t.id) : open("task", t.id, i.feature.id);
     const release = ghost?.release ?? i.release;
+    const continued = !ghost ? breaks.continuations.get(t.id) : undefined;
     const tip = [
       t.name,
       taskOwner(t, person?.name),
@@ -1211,6 +1213,9 @@ export function Schedule() {
             ? "逐日投入"
             : t.rate + " 人日/工作日",
       "计划 " + a + " 至 " + b,
+      continued
+        ?.map((part) => part.first + " 至 " + part.last + " 持续排期（已折叠）")
+        .join(" · "),
       !i.overhead && versionLabel,
       !i.overhead && comparisonNote(baselineNode(baseline, t.id)),
       t.delivery && "开发准出 " + (release || "待定"),
@@ -1428,6 +1433,17 @@ export function Schedule() {
               />
             </svg>
           )}
+          {continued?.map((part) => (
+            <i
+              key={part.first}
+              aria-hidden="true"
+              className="continuedRange"
+              style={{
+                left: x(part.first) - pos - gap / 2 - (length < 30 ? 0 : 3),
+                width: size,
+              }}
+            />
+          ))}
           {!narrow && <b>{t.name}</b>}
           {length > 178 && <span>{taskMeasure(t, amount)}</span>}
           {length > 220 && <span>{taskOwner(t, person?.name)}</span>}
@@ -2180,11 +2196,13 @@ export function Schedule() {
                   key={t.date}
                   style={{ left: t.offset * size, width: t.count * size }}
                   className={
-                    win.gapAt(t.date)
-                      ? "gapColumn"
-                      : layout.unit === "day" && !work(t.date, cal)
-                        ? "rest"
-                        : ""
+                    win.gapAt(t.date)?.taskId
+                      ? "gapColumn continuing"
+                      : win.gapAt(t.date)
+                        ? "gapColumn"
+                        : layout.unit === "day" && !work(t.date, cal)
+                          ? "rest"
+                          : ""
                   }
                 />
               ))}
@@ -2276,6 +2294,11 @@ export function Schedule() {
                   <GapButton
                     key={gap.first}
                     gap={gap}
+                    taskName={
+                      gap.taskId
+                        ? displayItems.get(gap.taskId)?.task.name
+                        : undefined
+                    }
                     left={x(gap.first)}
                     width={size}
                     reveal={breaks.reveal}
@@ -2713,7 +2736,8 @@ export function Schedule() {
             top: Math.max(8, waiting.y - (held ? 112 : 76)),
           }}
         >
-          {md(waiting.first)} – {md(waiting.last)} · 空档
+          {md(waiting.first)} – {md(waiting.last)} ·{" "}
+          {waiting.taskId ? "持续排期" : "空档"}
           <br />
           停留 2 秒展开，松开取消
         </div>

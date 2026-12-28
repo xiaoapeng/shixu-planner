@@ -17,7 +17,10 @@ export function useDraftUndo<T>(
   { enabled, scope, root }: Options,
 ) {
   const [history, set] = useState<History<T>>({ scope, past: [], future: [] });
-  const group = useRef<Element | null>(null);
+  const group = useRef<{
+    field: Element;
+    slider?: { value: T; history: History<T> };
+  } | null>(null);
   const pointer = useRef<HTMLInputElement | null>(null);
   if (history.scope !== scope) set({ scope, past: [], future: [] });
   useEffect(() => {
@@ -65,7 +68,7 @@ export function useDraftUndo<T>(
     );
     return () => events.abort();
   }, []);
-  function record(separate = false) {
+  function record(separate = false, matchesNext?: (initial: T) => boolean) {
     const el = pointer.current ?? document.activeElement;
     const field =
       !separate &&
@@ -74,8 +77,25 @@ export function useDraftUndo<T>(
       )
         ? el
         : null;
-    const grouped = field && field === group.current;
-    group.current = field;
+    const grouped = field && group.current?.field === field;
+    if (!grouped) group.current = field ? { field } : null;
+    // A slider can cross its starting value repeatedly in one gesture.
+    // Keep its original history, including redo and the oldest undo entry.
+    if (matchesNext && group.current?.field.matches("input[type=range]")) {
+      if (group.current.slider?.history.scope !== scope)
+        group.current.slider = { value, history };
+      const start = group.current.slider;
+      set(
+        matchesNext(start.value)
+          ? start.history
+          : {
+              scope,
+              past: append(start.history.past, start.value),
+              future: [],
+            },
+      );
+      return;
+    }
     set((h) => ({
       scope,
       past: grouped && h.past.length ? h.past : append(h.past, value),

@@ -156,8 +156,9 @@ export function OverheadEditor() {
     if (disabled || deleting) return;
     select(undefined);
     const next = { ...draft, ...delta };
-    if (JSON.stringify(next) === JSON.stringify(draft)) return;
-    record(discrete);
+    const snapshot = JSON.stringify(next);
+    if (snapshot === JSON.stringify(draft)) return;
+    record(discrete, (initial) => snapshot === JSON.stringify(initial));
     update(next);
   };
   // Restoring a previous draft also restores which rate the next toggle will use.

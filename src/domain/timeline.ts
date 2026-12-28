@@ -1,3 +1,4 @@
+import type { ScheduleGap } from "./scheduleGaps.ts";
 import {
   add,
   diff,
@@ -82,7 +83,7 @@ export function zoomSpan(
 export function dateWindow(
   span: Span,
   calendar: Calendar | null,
-  gaps: readonly { first: string; last: string }[] = [],
+  gaps: readonly ScheduleGap[] = [],
 ) {
   const { first, count } = span;
   const last = add(first, count - 1);
@@ -225,7 +226,7 @@ export function ruler(
   { first, count }: Span,
   width: number,
   dates = range(count).map((i) => add(first, i)),
-  gaps: readonly { first: string; last: string }[] = [],
+  gaps: readonly ScheduleGap[] = [],
 ) {
   const size = width / Math.max(1, dates.length);
   const breaks = new Map(gaps.map((gap) => [gap.first, gap.last]));

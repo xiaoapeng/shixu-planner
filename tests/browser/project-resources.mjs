@@ -195,6 +195,66 @@ try {
   await click("公共投入");
   await click("联调例会");
   assert.ok(await undo(dialog).isDisabled(), "重新打开后不沿用草稿历史");
+  // Start with empty draft history. A single drag must be one undo step.
+  const range = dialog.getByLabel("每日投入率滑杆");
+  const originalRate = await range.inputValue();
+  await dialog.getByLabel("每日投入率（%）").focus();
+  await range.scrollIntoViewIfNeeded();
+  const thumb = await range.boundingBox();
+  const dragRate = async (from, ...points) => {
+    const move = (part, steps = 1) =>
+      p.mouse.move(thumb.x + thumb.width * part, thumb.y + thumb.height / 2, {
+        steps,
+      });
+    await move(from);
+    await p.mouse.down();
+    for (const point of points) await move(point, 8);
+    await p.mouse.up();
+  };
+  await dragRate(0.2, 0.65);
+  const adjusted = await range.inputValue();
+  assert.notEqual(adjusted, originalRate);
+  // Drag away and return to the same spot. This should not consume undo.
+  await dragRate(0.65, 0.3, 0.65);
+  assert.equal(await range.inputValue(), adjusted);
+  await undo(dialog).click();
+  assert.equal(await range.inputValue(), originalRate);
+  assert.ok(await undo(dialog).isDisabled());
+  // Returning to the start must preserve an existing redo branch too.
+  await dragRate(0.2, 0.55, 0.2);
+  assert.equal(await range.inputValue(), originalRate);
+  assert.ok(await undo(dialog).isDisabled());
+  await redo(dialog).click();
+  assert.equal(await range.inputValue(), adjusted);
+  await undo(dialog).click();
+  const readPlan = async () => {
+    const { revision, data } = await db.one(
+      "select revision,data from teams where id='demo'",
+    );
+    return { revision, data: JSON.parse(data) };
+  };
+  const original = await readPlan();
+  const draw = await plotOf(dialog).boundingBox();
+  await p.mouse.move(draw.x + draw.width * 0.15, draw.y + 30);
+  await p.mouse.down();
+  await p.mouse.move(draw.x + draw.width * 0.6, draw.y + 30, { steps: 10 });
+  await p.mouse.up();
+  assert.equal(await dialog.getByLabel("覆盖范围").inputValue(), "custom");
+  await p.keyboard.press("Control+z");
+  assert.equal(await dialog.getByLabel("覆盖范围").inputValue(), "phase");
+  assert.ok(await undo(dialog).isDisabled());
+  await redo(dialog).click();
+  assert.deepEqual(await readPlan(), original);
+  const [drawn] = await save();
+  assert.equal(drawn.scope, "custom");
+  assert.equal((await readPlan()).revision, original.revision + 1);
+  await btn(p.locator(".toast"), "撤销").click();
+  await p.locator(".toast").filter({ hasText: "撤销上次修改" }).waitFor();
+  assert.deepEqual(await readPlan(), {
+    revision: original.revision + 2,
+    data: original.data,
+  });
+  await click("联调例会");
   await dialog.getByLabel("投入方式").selectOption("fixed");
   await p.keyboard.press("Control+z");
   assert.equal(await dialog.getByLabel("投入方式").inputValue(), "rate");
@@ -289,6 +349,47 @@ try {
   await btn(mobile, "联调例会").tap();
   const form = mobile.locator("dialog[open]");
   await fit(mobile, "dialog[open]");
+  const mobileSlider = form.getByLabel("每日投入率滑杆");
+  await form.getByLabel("投入方式").selectOption("rate");
+  const beforeDrag = await mobileSlider.inputValue();
+  const sliderTouch = await mobile.context().newCDPSession(mobile);
+  await mobileSlider.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const track = await mobileSlider.boundingBox();
+  const touchSlider = async (values) => {
+    for (const [i, fraction] of values.entries()) {
+      await sliderTouch.send("Input.dispatchTouchEvent", {
+        type: i ? "touchMove" : "touchStart",
+        touchPoints: [
+          {
+            x: track.x + track.width * fraction,
+            y: track.y + track.height / 2,
+          },
+        ],
+      });
+    }
+    await sliderTouch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  };
+  await touchSlider([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
+  const afterDrag = await mobileSlider.inputValue();
+  assert.notEqual(afterDrag, beforeDrag);
+  await touchSlider([0.7, 0.6, 0.4, 0.3, 0.5, 0.7]);
+  assert.equal(await mobileSlider.inputValue(), afterDrag);
+  await sliderTouch.detach();
+  await undo(form).tap();
+  assert.equal(
+    await mobileSlider.inputValue(),
+    beforeDrag,
+    "触屏滑杆一次拖动只记一步",
+  );
+  await redo(form).tap();
+  assert.equal(await mobileSlider.inputValue(), afterDrag);
+  await undo(form).tap();
+  await undo(form).tap();
+  assert.equal(await form.getByLabel("投入方式").inputValue(), "fixed");
+  assert.ok(await undo(form).isDisabled());
   await plotOf(form).scrollIntoViewIfNeeded();
   const phoneBox = await plotOf(form).boundingBox();
   const tapDate = (day) =>

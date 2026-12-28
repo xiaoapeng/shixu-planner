@@ -1,20 +1,23 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { ChevronsLeftRight, ChevronsRightLeft } from "lucide-react";
+import {
+  ChevronsLeftRight,
+  ChevronsRightLeft,
+  MoveHorizontal,
+} from "lucide-react";
 import { diff, md, type Item } from "../domain/plan";
 import { dateWindow, type Span } from "../domain/timeline";
-import { scheduleGaps } from "../domain/scheduleGaps";
+import { scheduleGaps, type ScheduleGap as Gap } from "../domain/scheduleGaps";
 import type { ProjectBaseline } from "../domain/baselines";
 import { usePlan } from "./common";
 import "./ScheduleGaps.css";
 
-type Gap = { first: string; last: string };
-
 export function useScheduleGaps(
   { first, count }: Span,
   items: Map<string, Item>,
+  now: string,
   baseline?: ProjectBaseline,
 ) {
-  const { s, p, showRest, notify } = usePlan();
+  const { s, p, m, showRest, notify } = usePlan();
   const calendar = showRest ? null : s.data.calendar;
   // null is the normal scale. Open individual breaks without expanding the rest.
   const [opened, setOpened] = useState<Gap[] | null>(null);
@@ -29,14 +32,16 @@ export function useScheduleGaps(
       n.release,
     ]);
     if (p.phases.length) pins.push(p.to);
-    return scheduleGaps(
-      raw.dates,
-      [...items.values()].filter((i) => i.project.id === p.id),
-      p.phases,
-      p.marks,
-      pins,
+    const projectItems = [...items.values()].filter(
+      (i) => i.project.id === p.id,
     );
-  }, [raw, items, p, baseline]);
+    for (const item of projectItems) {
+      // Include conflicts caused by work in a different project.
+      for (const cell of m.errors.get(item.task.id) ?? []) pins.push(cell.day);
+      if (item.start && item.start <= now && now <= item.end) pins.push(now);
+    }
+    return scheduleGaps(raw.dates, projectItems, p.phases, p.marks, pins);
+  }, [raw, items, p, baseline, m.errors, now]);
   const gaps = useMemo(
     () =>
       opened === null
@@ -53,6 +58,16 @@ export function useScheduleGaps(
     () => (gaps.length ? dateWindow({ first, count }, calendar, gaps) : raw),
     [raw, calendar, first, count, gaps],
   );
+  const continuations = useMemo(() => {
+    const byTask = new Map<string, Gap[]>();
+    for (const gap of gaps) {
+      if (!gap.taskId) continue;
+      const parts = byTask.get(gap.taskId) ?? [];
+      parts.push(gap);
+      byTask.set(gap.taskId, parts);
+    }
+    return byTask;
+  }, [gaps]);
   function reveal(gap: Gap) {
     setOpened(gaps.length === 1 ? null : [...(opened ?? []), gap]);
   }
@@ -65,12 +80,12 @@ export function useScheduleGaps(
       aria-pressed={opened !== null}
       title={
         opened === null
-          ? "折叠空档 · 根据可见日期范围和空档分布自动选择"
+          ? "折叠空档和单项持续的长时段 · 保留头尾和重要日期"
           : "展开全部空档"
       }
       onClick={() => {
         if (opened === null && !findGaps().length)
-          return notify("当前范围没有适合折叠的连续空档");
+          return notify("当前范围没有适合折叠的空档或持续时段");
         setOpened(opened === null ? [] : null);
       }}
     >
@@ -78,27 +93,39 @@ export function useScheduleGaps(
       <span className="mobileOnly">{label}</span>
     </button>
   );
-  return { win, gaps, reveal, toggle };
+  return { win, gaps, continuations, reveal, toggle };
 }
 
 export function GapButton({
   gap,
+  taskName,
   left,
   width,
   reveal,
 }: {
   gap: Gap;
+  taskName?: string;
   left: number;
   width: number;
   reveal: (gap: Gap) => void;
 }) {
   const days = diff(gap.last, gap.first) + 1;
+  const label = gap.taskId ? "持续" : "空档";
   const hint =
-    "展开空档 " + gap.first + " 至 " + gap.last + " · " + days + " 个自然日";
+    "展开" +
+    label +
+    " " +
+    gap.first +
+    " 至 " +
+    gap.last +
+    " · " +
+    days +
+    " 个自然日" +
+    (taskName ? " · " + taskName + " 持续排期" : "");
   return (
     <button
       type="button"
-      className="gapToggle"
+      className={"gapToggle" + (gap.taskId ? " continuing" : "")}
       title={hint}
       aria-label={hint}
       style={{ left: "calc(var(--side) + " + left + "px)", width }}
@@ -110,14 +137,18 @@ export function GapButton({
         reveal(gap);
       }}
     >
-      <ChevronsLeftRight size={16} />
+      {gap.taskId ? (
+        <MoveHorizontal size={16} />
+      ) : (
+        <ChevronsLeftRight size={16} />
+      )}
       {width >= 15 && (
         <span
           className={
             width < 15 + String(days).length * 7 ? "verticalDays" : undefined
           }
         >
-          {width >= 75 && "空档 "}
+          {width >= 65 && label + " "}
           {days}天
         </span>
       )}

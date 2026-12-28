@@ -33,8 +33,37 @@ export async function touchTimeline(page, read) {
   await touch("Move", [x - 25, y]);
   await touch("Move", [x - 65, y]);
   await touch("End");
+  const tapNow = async (name) => {
+    const [cx, cy] = await center(button(name));
+    await page.touchscreen.tap(cx, cy);
+  };
+  // No intervening reload or second tap to mask a lost first click.
+  await tapNow("特性树");
+  await page.locator(".tree").waitFor({ timeout: 2000 });
+  await tapNow("时间轴");
+  await page.locator(".timeRuler").waitFor({ timeout: 2000 });
+  const shifted = await date();
+  assert.notEqual(shifted, start, "特性上横滑也要平移");
+  const swipe = async () => {
+    const [cx, cy] = await center(page.locator(".timeRuler"));
+    await touch("Start", [cx, cy]);
+    await touch("Move", [cx - 45, cy]);
+    await touch("End");
+  };
+  await swipe();
+  await tapNow("全局");
+  assert.equal(await button("全局").getAttribute("class"), "on");
+  await swipe();
+  await tapNow("项目人力");
+  await page.locator(".resourceReport").waitFor({ timeout: 2000 });
+  await tapNow("时间轴");
+  await page.locator(".timeRuler").waitFor({ timeout: 2000 });
+  await swipe();
+  await tapNow("人力管理");
+  assert.equal(await button("人力管理").getAttribute("aria-current"), "page");
+  await tapNow("项目排期");
+  await page.locator(".timeRuler").waitFor({ timeout: 2000 });
   await unchanged();
-  assert.notEqual(await date(), start, "特性上横滑也要平移");
   await page.reload();
   await bar.waitFor();
   await pause();
@@ -144,9 +173,10 @@ export async function touchTimeline(page, read) {
   await touch("Start", [lx, ly]);
   await touch("Move", [lx - 85, ly]);
   await touch("End");
-  await unchanged();
   assert.notEqual(await loadStart.inputValue(), earlier, "人力热力图横滑");
-  await button("项目排期").tap();
+  await tapNow("项目排期");
+  await page.locator(".timeRuler").waitFor({ timeout: 2000 });
+  await unchanged();
   await session.detach();
   console.log("touch pan, pinch, long press, cancel, exact save and undo OK");
 }

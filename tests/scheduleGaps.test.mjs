@@ -200,3 +200,169 @@ test("跨月空档在上下两排刻度中都只占一格，且不借用相邻�
     }
   }
 });
+
+const longWait = (start, length, id = "long") =>
+  item(start, { id, mode: "wait", waitUnit: "calendar", waitDays: length });
+const ongoing = (a, b, taskId = "long") => ({ ...span(a, b), taskId });
+
+test("一个执行项持续 50 天，中段 40 天标明持续，首尾各保留五天", () => {
+  const work = longWait(1, 50);
+  const original = structuredClone(work);
+  const gaps = scheduleGaps(dates(50), [work], [], [], []);
+  assert.deepEqual(gaps, [ongoing(6, 45)]);
+  const view = dateWindow({ first: day(1), count: 50 }, null, gaps);
+  assert.deepEqual(view.dates, [1, 2, 3, 4, 5, 6, 46, 47, 48, 49, 50].map(day));
+  assert.equal(view.step(day(5), 2), day(46));
+  assert.equal(view.step(day(46), -2), day(5));
+  assert.equal(view.gapAt(day(28)).taskId, "long");
+  assert.deepEqual(work, original);
+  assert.deepEqual(
+    scheduleGaps(
+      dates(50),
+      [work, longWait(1, 5, "left"), longWait(46, 5, "right")],
+      [],
+      [],
+      [],
+    ),
+    gaps,
+  );
+  assert.deepEqual(scheduleGaps(dates(19), [longWait(1, 19)], [], [], []), []);
+  assert.deepEqual(scheduleGaps(dates(20), [longWait(1, 20)], [], [], []), [
+    ongoing(6, 15),
+  ]);
+});
+
+test("其他任务、公共投入、交期、里程碑、阶段和冲突日期切断持续段", () => {
+  const main = longWait(1, 50);
+  const axis = dates(50);
+  const split = [ongoing(6, 24), ongoing(26, 45)];
+  for (const [items, phases, marks, pins] of [
+    [[longWait(25, 1, "other")], [], [], []],
+    [[{ ...longWait(25, 1, "support"), overhead: {} }], [], [], []],
+    [[], [{ date: day(25) }], [], []],
+    [[], [], [{ date: day(25) }], []],
+    [[], [], [], [day(25)]],
+  ])
+    assert.deepEqual(
+      scheduleGaps(axis, [main, ...items], phases, marks, pins),
+      split,
+    );
+  assert.deepEqual(
+    scheduleGaps(axis, [main, longWait(1, 50, "other")], [], [], []),
+    [],
+  );
+  assert.deepEqual(
+    scheduleGaps(axis, [longWait(23, 6, "other"), main], [], [], []),
+    [ongoing(6, 22), ongoing(29, 45)],
+  );
+  assert.deepEqual(
+    scheduleGaps(
+      axis,
+      [{ ...main, task: { ...main.task, actual: day(25) } }],
+      [],
+      [],
+      [],
+    ),
+    split,
+  );
+  assert.deepEqual(
+    scheduleGaps(axis, [{ ...main, release: day(25) }], [], [], []),
+    split,
+  );
+});
+
+test("工时波动、双阶段、公共投入不能压成单项持续，显示空档与持续共存", () => {
+  const t = longWait(6, 50);
+  for (const flag of [
+    { variable: true },
+    { overhead: {} },
+    { task: { ...t.task, delivery: {} } },
+  ]) {
+    assert.deepEqual(scheduleGaps(dates(60), [{ ...t, ...flag }], [], [], []), [
+      span(1, 5),
+      span(56, 60),
+    ]);
+  }
+  assert.deepEqual(scheduleGaps(dates(60), [t], [], [], []), [
+    span(1, 5),
+    ongoing(11, 50),
+    span(56, 60),
+  ]);
+  const visible = dateWindow({ first: day(4), count: 70 }, {}).dates;
+  const work = item(4, { days: 50, id: "normal" });
+  assert.deepEqual(scheduleGaps(visible, [work], [], [], []), [
+    { first: visible[5], last: visible[44], taskId: "normal" },
+  ]);
+  assert.deepEqual(scheduleGaps(visible.slice(10, 40), [work], [], [], []), [
+    { first: visible[15], last: visible[34], taskId: "normal" },
+  ]);
+});
+
+test("生成 500 组排期，逐日核对持续段归属和受保护日期", () => {
+  let seed = 20261228;
+  const pick = (n) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+  const axis = dates(120);
+  const randomDay = () => axis[pick(axis.length)];
+  let checked = 0;
+  for (let round = 0; round < 500; round++) {
+    const jobs = Array.from({ length: 1 + pick(8) }, (_, i) => {
+      const start = pick(120);
+      const duration = i === 0 ? 25 + pick(96) : 1 + pick(44);
+      const kind = pick(8);
+      return {
+        task: { id: "t" + i, delivery: kind === 0 ? {} : undefined },
+        start: axis[start],
+        end: axis[Math.min(119, start + duration - 1)],
+        variable: kind === 1,
+        overhead: kind === 2 ? {} : undefined,
+      };
+    });
+    const pins = Array.from({ length: pick(5) }, randomDay);
+    // Reference implementation: scan every task for every date, without
+    // difference arrays, range indices or binary searches.
+    const states = axis.map((date, i) => {
+      const active = jobs.filter((t) => t.start <= date && t.end >= date);
+      if (pins.includes(date)) return null;
+      if (!active.length) return "";
+      const [t] = active;
+      if (
+        active.length !== 1 ||
+        t.variable ||
+        t.overhead ||
+        t.task.delivery ||
+        axis[i - 5] < t.start ||
+        axis[i + 5] > t.end ||
+        i < 5 ||
+        i >= axis.length - 5
+      )
+        return null;
+      return t.task.id;
+    });
+    const expected = [];
+    for (let start = 0; start < states.length;) {
+      const taskId = states[start];
+      let end = start + 1;
+      while (end < states.length && states[end] === taskId) end++;
+      if (taskId && end - start >= 10)
+        expected.push({ first: axis[start], last: axis[end - 1], taskId });
+      start = end;
+    }
+    const gaps = scheduleGaps(axis, jobs, [], [], pins);
+    assert.deepEqual(
+      gaps.filter((g) => g.taskId),
+      expected,
+    );
+    checked += expected.length;
+    let previous = "";
+    for (const gap of gaps) {
+      assert.ok(previous < gap.first && gap.first <= gap.last);
+      previous = gap.last;
+      for (let i = axis.indexOf(gap.first); i <= axis.indexOf(gap.last); i++)
+        assert.equal(states[i], gap.taskId ?? "");
+    }
+  }
+  assert.ok(checked > 100);
+});
