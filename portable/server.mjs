@@ -16,7 +16,10 @@ const types = {
   ".svg": "image/svg+xml",
   ".md": "text/markdown; charset=utf-8",
 };
-export function makeServer(db, { events = planEvents(db), limits } = {}) {
+export function makeServer(
+  db,
+  { events = planEvents(db), limits, health } = {},
+) {
   const route = access(db, events, serveFile, { limits });
   const server = createServer(async (req, res) => {
     try {
@@ -31,6 +34,8 @@ export function makeServer(db, { events = planEvents(db), limits } = {}) {
       }
       const url = new URL(req.url, "http://localhost");
       const local = (process.env.SHIXU_AUTH || "local") === "local";
+      if (local && health && url.pathname === "/healthz")
+        return await health.handle(req, res);
       const tokenRequest =
         url.pathname === "/api/plan" &&
         req.method === "POST" &&

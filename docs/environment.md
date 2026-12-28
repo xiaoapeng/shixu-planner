@@ -111,3 +111,59 @@ node --experimental-strip-types portable/ipv6.mjs fd00:1234::c planner.example.c
 
 4. 在路由器上仅将 IPv6 TCP 8789 转发到这台电脑的 ULA 端口 8789。需要内网使用相同域名时开启回环。域名入口为 `https://planner.example.com:8789/`。禁止转发电脑回环地址、证书管理页和局域网 IPv4 端口。
 5. 从外部 IPv6 网络打开首页，核对证书和「时序 · 成员登录」。无需发送任何账号信息即可验证公网链路。更换证书文件后向统一进程或单独运行的 IPv6 进程发送 `SIGHUP`，只重读公网证书和私钥，重读失败时保留原证书。停用公网访问时先关闭路由器上的对应转发。若要保留本机和局域网访问，再切换为单独启动所需入口。
+
+## 隔离部署与版本切换
+
+日常调试运行 `npm run dev:portable`。开发服务仅监听 `127.0.0.1:18787`，独立使用 `work/development/plans.sqlite` 和 `work/development-web`，忽略外部的服务端口和数据库路径。只使用样例账号和模拟数据。原有 `standalone` 命令保留给独立安装，不能与正式服务同时占用 8787。
+
+macOS 上采用版本化发布时，正式目录默认是当前用户的 `~/Library/Application Support/Shixu`，仅该用户可访问。服务由该用户的 launchd 启动。生产和开发共用操作系统用户，具备该用户权限的程序仍能访问两者。请勿把密钥、生产库或实际配置放入源码树。
+
+| 生产目录 | 内容 |
+| --- | --- |
+| `releases/<版本号>/` | 执行程序、SQL、网页、运行依赖和文件摘要清单。版本号为清单摘要前 16 位 |
+| `state.json`、`site.json` | 当前及上一版本、实例编号、监听配置及 Node 路径。切换版本只更新前者 |
+| `data/`、`tls/` | 独立数据库及公网证书，版本切换时保留 |
+| `backups/` | 日常、人工和切换备份，含凭据和历史，请定期核对磁盘空间并另行做加密异机备份 |
+| `production.py`、`monitor.json` | 独立维护程序和最新巡检结果。维护程序与应用版本分开管理 |
+
+### 已安装站点的发布流程
+
+以服务所属用户操作。发布工具需要 Python 3.10+ 标准库。测试时使用同一份网页构建。生产工具的 stage 只复制运行文件，应用启动不读取开发目录或继承开发环境变量。制作发布目录不会激活该版本。
+
+```sh
+export SHIXU_STAGE=releasecheck
+npm run build:portable
+npm test
+npm run typecheck
+npm run lint
+npm run build
+node --experimental-strip-types tests/browser/collaboration.mjs --unified
+prod="$HOME/Library/Application Support/Shixu"
+version=$(python3 -IB scripts/production.py stage --web work/releasecheck-web)
+python3 -IB "$prod/production.py" deploy "$version"
+python3 -IB "$prod/production.py" status
+```
+
+先逐条核对命令结果，任何检查失败都应停止发布。发布时检查目标文件摘要和迁移清单。遇到追加 SQL，先复制当前库演练两次启动，再停服备份。启动失败时仅在旧版本完整且兼容当前库的情况下自动切回。若迁移已提交且旧版无法识别，保留当前版本与数据并报告错误，需修复兼容版本。不能自动拿旧备份覆盖正式库。
+
+### 运行与故障恢复
+
+本机浏览器访问 `http://127.0.0.1:8787/healthz`。健康报告包括发行版本、静态资源、数据库、各监听状态、CPU 占用（单核为 100%）、常驻内存字节、事件循环延迟、请求计数、超 1 秒请求数及账号排队情况。CPU 和事件循环每 5 秒采样。接口不记录账号、请求正文或凭据。仅回环端口提供，路由器和代理不要转发。
+
+本机维护任务每分钟独立启动一次。电脑工作台连续三次无响应或健康检查失败时请求 launchd 重新启动，重启后至少间隔 10 分钟才可再次触发。仅手机或公网未就绪时记为降级，保留其独立重试。主动关闭手机不触发重启。关注 `monitor.json` 的检查时间、状态、最近备份时间和失败标记，另查维护任务的输出及错误日志。日志为本地告警，未外发。电脑关机、用户未登录、休眠或磁盘损坏时无法保证服务和巡检持续运行。
+
+### 管理员备份和回退
+
+```sh
+prod="$HOME/Library/Application Support/Shixu"
+python3 -IB "$prod/production.py" backup
+python3 -IB "$prod/production.py" rollback
+```
+
+以上为独立操作。回退命令切换到上一个兼容程序，仍使用最新数据库，切换前再次备份。每日任务在距上次成功备份满 24 小时后执行，不自动删除历史备份。备份包含已提交的 WAL 写入，核对实例、完整性、外键、逐行内容及文件摘要。需要演练恢复时，使用带配套 JSON 的已校验快照，在隔离目录中执行下列命令，目标必须不存在。
+
+```sh
+python3 -IB "$prod/production.py" restore-copy "$prod/backups/快照文件名.sqlite" /path/to/new-copy.sqlite
+```
+
+恢复副本不会修改正式库。实际灾难恢复另按[整站恢复](operations.md#整站-sqlite)核对备份后的变更与已撤销的授权。

@@ -95,6 +95,8 @@ test("统一服务共享初始化状态和来源限流，保留各入口的证�
     assert.equal(service[name].address().address, name === "ipv6" ? "::1" : ip);
   const pc = httpOrigin(desktop),
     local = httpOrigin(control);
+  const health = async () => (await fetch(pc + "/healthz")).json();
+  assert.equal((await health()).listeners.ipv6, true);
   const lan = secureClient(phone, certificate.toString());
   const remote = secureClient(ipv6, pem, hostname);
   assert.match(
@@ -178,6 +180,10 @@ test("统一服务共享初始化状态和来源限流，保留各入口的证�
   );
   assert.equal((await stop(local)).status, 200);
   await stopped;
+  const report = await health();
+  assert.equal(report.mobileStopped, true);
+  assert.equal(report.listeners.phone, false);
+  assert.equal(report.listeners.desktop && report.listeners.ipv6, true);
   assert.equal((await api({ op: "read" })).status, 200);
   assert.match((await remote("/")).text, /成员登录/);
 });

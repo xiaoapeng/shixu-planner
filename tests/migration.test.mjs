@@ -12,12 +12,21 @@ function fixture(t) {
   return join(dir, "plans.sqlite");
 }
 
+function initialDatabase(file) {
+  const db = new DatabaseSync(file);
+  const first = "0000_first_vance_astro.sql";
+  db.exec(
+    readFileSync(new URL("../drizzle/" + first, import.meta.url), "utf8"),
+  );
+  db.exec("CREATE TABLE applied(name TEXT PRIMARY KEY)");
+  db.prepare("INSERT INTO applied VALUES (?)").run(first);
+  return db;
+}
+
 test("旧库自动补齐迁移，重复启动保留旧记录，识别到更高版本时拒绝降级", async (t) => {
   const file = fixture(t);
-  const db = new DatabaseSync(file);
-  db.exec(
-    "CREATE TABLE applied(name TEXT PRIMARY KEY); CREATE TABLE legacy(id INTEGER); INSERT INTO legacy VALUES(7)",
-  );
+  const db = initialDatabase(file);
+  db.exec("CREATE TABLE legacy(id INTEGER); INSERT INTO legacy VALUES(7)");
   db.close();
   for (let round = 0; round < 2; round++) {
     const current = connect(file);
@@ -35,15 +44,21 @@ test("旧库自动补齐迁移，重复启动保留旧记录，识别到更高�
 
 test("转换中断不会留下部分表或成功标记，修复后能重新升级", (t) => {
   const file = fixture(t);
-  const db = new DatabaseSync(file);
-  db.exec("CREATE TABLE teams(id TEXT); INSERT INTO teams VALUES('legacy')");
+  const db = initialDatabase(file);
+  db.exec(
+    "CREATE TABLE plan_versions(id TEXT); INSERT INTO plan_versions VALUES('legacy')",
+  );
   assert.throws(() => connect(file), /already exists/);
-  assert.equal(db.prepare("SELECT id FROM teams").get().id, "legacy");
+  assert.equal(db.prepare("SELECT id FROM plan_versions").get().id, "legacy");
   assert.equal(
-    db.prepare("SELECT name FROM sqlite_master WHERE name='security'").get(),
+    db
+      .prepare(
+        "SELECT name FROM applied WHERE name='0001_absent_agent_brand.sql'",
+      )
+      .get(),
     undefined,
   );
-  db.exec("ALTER TABLE teams RENAME TO legacy");
+  db.exec("ALTER TABLE plan_versions RENAME TO legacy");
   connect(file).close();
   assert.equal(db.prepare("SELECT id FROM legacy").get().id, "legacy");
   db.close();

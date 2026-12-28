@@ -110,7 +110,7 @@ export async function resetFactory(db, session, form) {
     );
     const file = backup(sql);
     sql.exec(
-      "DELETE FROM work_events; DELETE FROM first_baselines; DELETE FROM plan_versions; DELETE FROM teams; DELETE FROM security;",
+      "DELETE FROM work_events; DELETE FROM first_baselines; DELETE FROM plan_versions; DELETE FROM teams; DELETE FROM security WHERE id<>'database-instance';",
     );
     sql
       .prepare("INSERT INTO security VALUES ('site-generation',?,0)")

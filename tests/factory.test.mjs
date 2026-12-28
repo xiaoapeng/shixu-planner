@@ -106,8 +106,13 @@ test("出厂备份可读，所有业务记录、凭据被清除，旧请求不�
   ])
     assert.equal((await db.one("SELECT count(*) n FROM " + table)).n, 0);
   assert.deepEqual(
-    (await db.all("SELECT id FROM security")).map((r) => r.id),
-    ["site-generation"],
+    (await db.all("SELECT id FROM security ORDER BY id")).map((r) => r.id),
+    ["database-instance", "site-generation"],
+  );
+  assert.equal(
+    (await db.one("SELECT value FROM security WHERE id='database-instance'"))
+      .value,
+    db.instanceId,
   );
   assert.throws(() => factorySummary(db, session));
   await assert.rejects(
@@ -122,6 +127,7 @@ test("出厂备份可读，所有业务记录、凭据被清除，旧请求不�
   assert.equal(statSync(path).mode & 0o077, 0);
   const saved = connect(path);
   try {
+    assert.equal(saved.instanceId, db.instanceId);
     assert.ok(await saved.one("SELECT id FROM security WHERE id='password'"));
     assert.ok(await saved.one("SELECT id FROM security WHERE id LIKE 'pat-%'"));
     assert.ok(await saved.one("SELECT team FROM plan_versions"));

@@ -18,6 +18,7 @@
     "test:browser": "node scripts/browser-tests.mjs",
     "typecheck": "tsc --noEmit",
     "build:portable": "node portable/build.mjs",
+    "dev:portable": "node --experimental-strip-types scripts/dev-portable.mjs",
     "standalone": "npm run build:portable && node --experimental-strip-types portable/server.mjs",
     "pack:source": "node scripts/pack-source.mjs",
     "predev": "npm run pack:source",

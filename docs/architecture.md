@@ -10,6 +10,12 @@
 4. `save` 或 `batch` 经 [validate 和 authorize](../src/server/validate.ts) 校验，写入时使用组 ID 与原版本作为 SQL 条件。计划、成员授权和历史摘要一起提交，版本加一。预览不写入。申请注册由 [accounts.mjs](../src/server/accounts.mjs) 暂存凭据，独立版站点管理员通过 [registrations.mjs](../portable/registrations.mjs) 审核。通过时在同一事务内创建账号、按工作组版本只读入组并记录结果。受邀注册在 [accounts.mjs](../src/server/accounts.mjs) 内用 SQLite 事务消费邀请码并加入工作组。
 5. 版本冲突返回 HTTP 409。编辑器保持打开，重新读取后核对差异，仍须用户保存。即使改的是不同项目，也不能拿新版本重发旧的整组快照。授权表单采用更严格的策略，编辑期间版本改变就要求重新核对。
 
+## 发布边界
+
+[发布工具](../scripts/production.py)制作独立版本，启动任务只解析生产配置和当前版本清单。切换使用同一站点数据库，保留完整历史，旧程序无法读取新库时停止降级。[身份检查](../portable/database-identity.mjs)从原 SQL 派生必要结构，[SQLite 适配器](../portable/sqlite.mjs)在写入前及迁移锁内各核对一次。数据库应用标记与实例编号属于独立版，无需修改 D1 表或已发布 SQL。
+
+[健康检查](../portable/health.mjs)复用电脑回环监听，[账号队列](../portable/login-queue.mjs)共享计算上限。独立定时任务只负责巡检、恢复和备份，主服务卡住时仍可运行，无需增加常驻网络入口。操作步骤见[隔离部署与版本切换](environment.md#隔离部署与版本切换)。
+
 ## 独立版监听与隔离
 
 [统一启动器](../portable/unified.mjs) 在一个进程内复用三个入口、同一份 SQLite 连接和提交通知。这样只需维护一份启动配置，同一来源地址的登录、申请限流也可跨入口生效。进程退出会同时中断所有入口，部署时应保留可恢复的程序和启动配置。原有脚本仍支持按需单独启动。切换和回退见[环境说明](environment.md#统一启动三个入口)。

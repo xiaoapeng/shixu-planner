@@ -5,6 +5,7 @@ import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loginLimits } from "./access.mjs";
+import { createHealth } from "./health.mjs";
 import { planEvents } from "./events.mjs";
 import { ipv6Server, tlsOptions } from "./ipv6.mjs";
 import { mobileServers, redirectServer } from "./mobile.mjs";
@@ -44,8 +45,10 @@ export async function startUnified(db, options) {
   const events = planEvents(db);
   const limits = loginLimits();
   const channel = () => ({ events: events.channel(), limits });
+  const health = createHealth(db, { service: () => service, limits });
   const servers = new Map();
   function track(server) {
+    health.observe(server);
     const sockets = new Set();
     servers.set(server, sockets);
     server.on("connection", (socket) => {
@@ -55,7 +58,7 @@ export async function startUnified(db, options) {
     server.once("close", () => servers.delete(server));
     return server;
   }
-  const desktop = track(makeServer(db, channel()));
+  const desktop = track(makeServer(db, { ...channel(), health }));
   const timers = new Set();
   const starting = new Set();
   let closing;
@@ -74,6 +77,7 @@ export async function startUnified(db, options) {
   async function shutdown() {
     for (const timer of timers) clearTimeout(timer);
     await Promise.allSettled(starting);
+    health.stop();
     events.stop();
     await Promise.all(
       [...servers].map(([server, sockets]) => drain(server, sockets, drainMs)),
@@ -100,6 +104,7 @@ export async function startUnified(db, options) {
       throw error;
     }
     control.once("close", () => {
+      if (!closing) service.mobileStopped = true;
       if (redirect.listening) redirect.close();
     });
     Object.assign(service, { phone, control, redirect, certificate });
@@ -173,7 +178,12 @@ if (
   const existing = statSync(filename, { throwIfNoEntry: false });
   if (!existing?.isFile() || !existing.size)
     throw Error("请指定已有数据库。新站点请先通过本机工作台初始化");
-  const db = connect(filename);
+  const instanceId = process.env.SHIXU_INSTANCE_ID;
+  const db = connect(filename, {
+    requireExisting: true,
+    instanceId,
+    allowLegacy: instanceId === undefined,
+  });
   const service = await startUnified(db, {
     ip,
     address,

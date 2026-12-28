@@ -9,6 +9,8 @@ import {
 } from "../src/server/accounts.mjs";
 import { factorySummary, resetFactory, owner } from "./factory.mjs";
 import { check } from "../src/server/validate.ts";
+import { loginLimits } from "./login-queue.mjs";
+export { loginLimits };
 
 export async function phoneRequest(db, mode, body, member = null) {
   if (
@@ -240,10 +242,6 @@ function json(res, status, data) {
   return res.end(JSON.stringify(data));
 }
 
-export function loginLimits() {
-  return { attempts: new Map(), active: 0 };
-}
-
 export function access(
   store,
   events,
@@ -325,6 +323,11 @@ export function access(
       res.writeHead(result.status, Object.fromEntries(result.headers));
       return res.end(Buffer.from(await result.arrayBuffer()));
     }
+    // Finish reading the bounded form before checking the session for queue admission.
+    const memberForm =
+      req.method === "POST" && path === "/member"
+        ? Object.fromEntries(new URLSearchParams(await body(req, 4096)))
+        : null;
     const user = configured ? await identify() : null;
     const isAdmin = user === owner;
     if (req.method === "POST" && path === "/registrations") {
@@ -339,8 +342,8 @@ export function access(
         });
       }
     }
-    if (req.method === "POST" && path === "/member") {
-      const f = Object.fromEntries(new URLSearchParams(await body(req, 4096)));
+    if (memberForm) {
+      const f = memberForm;
       if (f.mode === "logout") {
         await logout();
         setCookies();
@@ -348,22 +351,9 @@ export function access(
           return res.writeHead(204, { "x-shixu-session": "ended" }).end();
         return res.writeHead(303, { location: "/login" }).end();
       }
-      if (f.mode === "inspect" || f.mode === "reset") {
-        if (!isAdmin) return json(res, 403, { error: "仅超级管理员可操作" });
-        try {
-          if (f.mode === "inspect")
-            return json(res, 200, factorySummary(db, admin));
-          const file = await resetFactory(db, admin, f);
-          setCookies();
-          return json(res, 200, { file });
-        } catch (e) {
-          return json(res, e.status || 500, {
-            error: e.status
-              ? e.message
-              : "备份或重置失败，原数据已保留。请检查存储空间和目录权限。",
-          });
-        }
-      }
+      const factory = f.mode === "inspect" || f.mode === "reset";
+      if (factory && !isAdmin)
+        return json(res, 403, { error: "仅超级管理员可操作" });
       const managing = [
         "recoveryStatus",
         "issueRecovery",
@@ -383,22 +373,53 @@ export function access(
       const now = Date.now();
       for (const [k, r] of attempts) if (r.until <= now) attempts.delete(k);
       const stats = attempts.get(ip) ?? { until: now + 600000, n: 0 };
-      if (stats.n >= (mode === "apply" ? 5 : 10) || limits.active >= 3) {
-        const error = "尝试过多，请稍后再试";
-        if (managing) return json(res, 429, { error });
+      function unavailable(status, error, seconds) {
+        res.statusCode = status;
+        res.setHeader("Retry-After", seconds);
+        if (managing || factory) return json(res, status, { error });
         if (recovery) return recoveryPage(res, error);
         if (finish) return changePage(res, error);
-        return loginPage(res, mode, error);
+        return loginPage(res, mode, error, "", f, !!receipt);
       }
+      if (stats.n >= (mode === "apply" ? 5 : 10)) {
+        limits.rateLimited++;
+        return unavailable(
+          429,
+          "尝试过多，请稍后再试",
+          Math.ceil((stats.until - now) / 1000),
+        );
+      }
+      // Reserve source quota while waiting so concurrent submissions cannot
+      // bypass it. A cancelled or busy request has not attempted verification.
       stats.n++;
       attempts.set(ip, stats);
-      limits.active++;
+      const release = await limits.acquire(
+        isAdmin && (managing || factory),
+        res,
+      );
+      if (!release || res.destroyed) {
+        release?.();
+        stats.n--;
+        if (res.destroyed) return;
+        return unavailable(503, "账号服务繁忙，请稍后重试", 2);
+      }
       let back = "";
       try {
+        if (factory) {
+          if (f.mode === "inspect") {
+            const summary = factorySummary(db, admin);
+            stats.n--;
+            return json(res, 200, summary);
+          }
+          const file = await resetFactory(db, admin, f);
+          attempts.clear();
+          setCookies();
+          return json(res, 200, { file });
+        }
         if (recovery) {
           check(configured, "站点尚未初始化", 409);
           await passwordRequest(db, {}, f);
-          attempts.delete(ip);
+          if (attempts.get(ip) === stats) attempts.delete(ip);
           await logout();
           setCookies();
           return res.writeHead(303, { location: "/login?changed=1" }).end();
@@ -410,7 +431,7 @@ export function access(
             { admin: isAdmin ? admin : "", member },
             f,
           );
-          attempts.delete(ip);
+          if (attempts.get(ip) === stats) attempts.delete(ip);
           if (result.changed) setCookies();
           if (finish)
             return res.writeHead(303, { location: "/login?changed=1" }).end();
@@ -471,7 +492,7 @@ export function access(
         } else {
           ({ key, group } = await authenticate(db, f));
         }
-        attempts.delete(ip);
+        if (attempts.get(ip) === stats) attempts.delete(ip);
         await logout();
         setCookies(token, key);
         const location = group
@@ -481,6 +502,12 @@ export function access(
             : "/";
         return res.writeHead(303, { location }).end();
       } catch (e) {
+        if (factory)
+          return json(res, e.status || 500, {
+            error: e.status
+              ? e.message
+              : "备份或重置失败，原数据已保留。请检查存储空间和目录权限。",
+          });
         const error = e.status ? e.message : "操作失败，请稍后重试";
         if (recovery) return recoveryPage(res, error);
         if (managing) return json(res, e.status || 500, { error });
@@ -502,7 +529,7 @@ export function access(
           !!receipt,
         );
       } finally {
-        limits.active--;
+        release();
       }
     }
     if (req.method === "POST") {
