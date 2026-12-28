@@ -110,6 +110,15 @@ if (
 
 export function serveFile(res, pathname) {
   const path = pathname === "/" ? "index.html" : pathname.slice(1);
+  if (path === "shixu-planner.zip") {
+    const body = readFileSync(resolve(dir, path));
+    res.writeHead(200, {
+      "Content-Type": "application/zip",
+      "Content-Disposition": 'attachment; filename="shixu-planner.zip"',
+      "Cache-Control": "no-store",
+    });
+    return res.end(body);
+  }
   if (
     !/^(index\.html|favicon\.svg|api-guide\.md|assets\/[\w.-]+)$/.test(path) ||
     !types[extname(path)]

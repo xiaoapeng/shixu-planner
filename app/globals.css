@@ -1065,6 +1065,18 @@ fieldset,
 .body button.plain {
   width: fit-content;
 }
+.aiDownloads {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.aiDownloads .plain {
+  min-height: 44px;
+  justify-content: flex-start;
+}
+.aiDownloads small {
+  display: block;
+  padding-left: 28px;
+}
 .body small,
 .hint,
 .help p,

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
+import { unzipSync } from "fflate";
 import { tokenOperations } from "../src/server/service.ts";
 import { planUnassigned } from "../src/domain/autoSchedule.ts";
 import { replay } from "./skill/fixture.mjs";
@@ -8,6 +9,25 @@ import { replay } from "./skill/fixture.mjs";
 const skill = new URL("../skills/shixu-planner/", import.meta.url);
 const file = (path) => readFileSync(new URL(path, skill), "utf8");
 const guide = file("references/api.md");
+test("L1 下载的 Skill 仅含一个完整的助手目录，内容与源码逐字节一致", async () => {
+  const { skillArchive } = await import("../scripts/skill-archive.mjs");
+  const zip = skillArchive();
+  const files = unzipSync(zip);
+  const paths = [
+    "SKILL.md",
+    "agents/openai.yaml",
+    "assets/icon.svg",
+    "references/api.md",
+    "scripts/client.py",
+  ];
+  assert.deepEqual(Object.keys(files).sort(), paths.map((p) => "shixu-planner/" + p));
+  for (const path of paths)
+    assert.deepEqual(
+      Buffer.from(files["shixu-planner/" + path]),
+      readFileSync(new URL(path, skill)),
+    );
+});
+
 const documented = [...guide.matchAll(/^\| (\w+) \|/gm)]
   .map((m) => m[1])
   .filter((op) => op !== "op")

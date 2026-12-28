@@ -90,7 +90,7 @@ npm run standalone
 
 ## 用 AI 查询和预演排期
 
-仓库自带 [时序排期助手](skills/shixu-planner/SKILL.md)。将整个 `skills/shixu-planner/` 目录安装到支持本地 Skill 的工具中，或直接使用其中的 Python 3 客户端。
+点击头像 →「AI 接入与个人 Token」→「下载时序排期助手（Skill ZIP）」。支持导入 ZIP 的工具可直接导入，使用本地目录时请解压并保留整个 `shixu-planner/` 文件夹。压缩包包含[助手指令](skills/shixu-planner/SKILL.md)、配置、图标、接口说明和 Python 3 客户端，不含个人 Token 或项目数据。自行对接 API 时可单独下载 Markdown 接口说明。
 
 > 查询示例　「检查产品研发组中周宁在 2027 年 1 月的超载，按项目列出原因。仅预演调整，不保存。」
 

@@ -1,6 +1,8 @@
 // Create a portable source distribution without user data or deployment identity.
 import { execFileSync } from "node:child_process";
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { skillFiles, writeSkillArchive } from "./skill-archive.mjs";
+writeSkillArchive();
 const staging = "outputs/source";
 mkdirSync(staging + "/.openai", { recursive: true });
 writeFileSync(
@@ -31,11 +33,7 @@ const files = [
   "vendor",
   "portable",
   "tests",
-  "skills/shixu-planner/SKILL.md",
-  "skills/shixu-planner/agents/openai.yaml",
-  "skills/shixu-planner/assets/icon.svg",
-  "skills/shixu-planner/references/api.md",
-  "skills/shixu-planner/scripts/client.py",
+  ...skillFiles,
   "app",
 ];
 const out = "outputs/shixu-source.tar.gz";
@@ -43,6 +41,7 @@ execFileSync("tar", [
   "-czf",
   out,
   "--exclude=portable/web",
+  "--exclude=public/shixu-planner.zip",
   "--exclude=app/qa",
   "--exclude=archive.generated.ts",
   "--exclude=.env*",

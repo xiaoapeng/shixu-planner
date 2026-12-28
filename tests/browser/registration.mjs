@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { skillArchive } from "../../scripts/skill-archive.mjs";
 import { signIn } from "../session-client.mjs";
 import { makeServer } from "../../portable/server.mjs";
 import { connect } from "../../portable/sqlite.mjs";
@@ -14,6 +16,7 @@ try {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
+  assert.equal((await fetch(origin + "/shixu-planner.zip")).status, 403);
   browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH,
     headless: true,
@@ -176,6 +179,18 @@ try {
   });
   await button(member, "AI 接入与个人 Token").tap();
   const tokens = member.getByRole("dialog", { name: /个人 Token/ });
+  for (const [name, expected] of [
+    ["shixu-planner.zip", Buffer.from(skillArchive())],
+    ["api-guide.md", readFileSync("public/api-guide.md")],
+  ]) {
+    const link = tokens.locator('a[download][href="/' + name + '"]');
+    const [download] = await Promise.all([
+      member.waitForEvent("download"),
+      link.tap(),
+    ]);
+    assert.equal(download.suggestedFilename(), name);
+    assert.deepEqual(readFileSync(await download.path()), expected);
+  }
   await tokens.getByLabel("用途").fill("排期查询");
   const scope = tokens.getByLabel("权限上限");
   assert.equal(await scope.inputValue(), "read");

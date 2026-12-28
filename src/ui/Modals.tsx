@@ -185,15 +185,22 @@ function Tokens({
   return (
     <Dialog title="AI 接入 · 个人 Token" close={close}>
       <div className="body">
+        <section className="aiDownloads" aria-label="AI 接入文件">
+          <a href="/shixu-planner.zip" download className="plain blue">
+            <Download />
+            下载时序排期助手（Skill ZIP）
+          </a>
+          <small>包含助手指令、Python 客户端和接口说明。个人 Token 需单独配置。</small>
+          <a href="/api-guide.md" download className="plain blue">
+            <Download />
+            下载 AI 接口说明（Markdown）
+          </a>
+        </section>
         {secret ? (
           <TokenSecret secret={secret} done={() => setSecret("")} />
         ) : (
           <TokenManager viewer={viewer} admin={admin} created={setSecret} />
         )}
-        <a href="/api-guide.md" download className="plain blue">
-          <Download />
-          下载 AI 接口说明
-        </a>
         {localAdmin && location.protocol === "https:" ? (
           <small>
             此管理员账号签发的 Token 仅适用于电脑本机

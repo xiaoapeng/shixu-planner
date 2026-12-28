@@ -20,6 +20,8 @@
 
 ## 注册审核和个人 AI Token
 
+- 在手机视口进入「AI 接入与个人 Token」，创建 Token 前即可分别下载 Skill ZIP 和 Markdown 接口说明。核对文件名、内容与未登录访问限制。运行 `npm run test:skill` 校验 ZIP 仅含助手目录下的五个发布文件。
+
 - 用 `registration.test.mjs` 验证旧库重开、原账号和邀请、审批事务失败回滚、过期和重复审批。用 `member-token.test.mjs`、`passwords.test.mjs` 和 `mobile.test.mjs` 验证成员权限实时变化、禁止自行入组、HTTPS 凭据隔离、改密或撤销后立即失效。
 - 运行 `node --experimental-strip-types tests/browser/registration.mjs`，覆盖手机申请、同浏览器查结果、管理员审批前切换组版本、拒绝、已有邀请、只读入组、个人 Token 一次显示与撤销。另跑 admin-directory、passwords 和 collaboration 确认既有授权、密码和协作流程。
 

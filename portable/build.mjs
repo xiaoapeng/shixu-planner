@@ -4,6 +4,8 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { renderDocs } from "./docs.mjs";
+import { writeSkillArchive } from "../scripts/skill-archive.mjs";
+writeSkillArchive();
 await build({
   configFile: false,
   define: { "process.env.NEXT_PUBLIC_PORTABLE": JSON.stringify("true") },

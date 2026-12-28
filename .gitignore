@@ -45,6 +45,7 @@ yarn-error.log*
 # OS metadata
 .DS_Store
 /portable/web/
+/public/shixu-planner.zip
 /data/
 /app/api/source/archive.generated.ts
 
