@@ -1,3 +1,6 @@
+import { GapButton, useScheduleGaps } from "./ScheduleGaps";
+import { useScheduleDivider } from "./ScheduleDivider";
+import "./ScheduleLayout.css";
 import { historyKeys } from "./shortcuts";
 import {
   projectBaseline,
@@ -16,6 +19,7 @@ import { useHierarchy } from "./Hierarchy";
 import { RestToggle, TimeRuler, useTimeline, ZoomButtons } from "./Timeline";
 import {
   delivery,
+  dateWindow,
   varianceLabel,
   detailSpan,
   withinPeriod,
@@ -88,6 +92,7 @@ import {
   toggleOption,
 } from "../domain/scheduleFilters";
 type MarkerKind = "phase" | "mark";
+const minDragDayWidth = 5;
 type Source =
   | { kind: "task"; item: Task; handle?: "title" | "placeholder" }
   | { kind: MarkerKind; item: Mark };
@@ -128,6 +133,8 @@ class MatrixViewport extends React.Component<MatrixProps> {
     if (previous.tree === this.props.tree || !panel?.scrollTop) return null;
     const top = headerBottom(panel);
     for (const row of panel.querySelectorAll<HTMLElement>("[data-rel-row]")) {
+      // The spanning group shares its vertical range with the task rows.
+      if (row.matches("[data-columns] .scheduleGroup > .parent")) continue;
       const rect = row.getBoundingClientRect();
       if (rect.bottom > top + 1 && rect.top <= top + 1) {
         return {
@@ -180,6 +187,7 @@ function shortVariance(
   return (delta > 0 ? "+" : "") + delta + unit;
 }
 function PlanLabel({
+  start,
   comparisonNote,
   risk,
   locked,
@@ -189,6 +197,7 @@ function PlanLabel({
   description,
   release,
 }: {
+  start?: string;
   comparisonNote?: string;
   release?: ReturnType<typeof releaseDates>;
   description?: string;
@@ -205,6 +214,7 @@ function PlanLabel({
       className="planLabel"
       title={[
         name,
+        start && "计划开始 " + start,
         label,
         due ? caption + " " + due : "交期待定",
         release &&
@@ -371,6 +381,12 @@ export function Schedule() {
     ),
     [toolsOpen, setToolsOpen] = useState(false),
     [drag, preview] = useState<Drag | null>(null),
+    [waiting, setWaiting] = useState<{
+      first: string;
+      last: string;
+      x: number;
+      y: number;
+    } | null>(null),
     [picking, setPicking] = useState<{
       task: Task;
       date: string;
@@ -383,8 +399,7 @@ export function Schedule() {
       y: number;
       name: string;
       placing: boolean;
-    } | null>(null),
-    [w, width] = useState(1100);
+    } | null>(null);
   const [fold, foldSet] =
     query.trim() || Object.keys(filter).length
       ? ([searchFold, setSearchFold] as const)
@@ -393,6 +408,13 @@ export function Schedule() {
     localStorage.setItem("sx-compact", String(compact));
   }, [compact]);
   const left = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const {
+    split,
+    side: sideWidth,
+    timeline: w,
+    divider,
+  } = useScheduleDivider(scroll);
   const tree = view === "特性树";
   // Project comparison is a view preference. It must never end up in a
   // draft, a drag update or an exported copy of the team's plan.
@@ -461,7 +483,7 @@ export function Schedule() {
     setAnchor(v === "全局" ? "" : first);
     setScale(v);
   }
-  const scroll = useRef<HTMLDivElement>(null);
+  const breaks = useScheduleGaps(span, displayItems, baseline);
   const axis = useTimeline(
     scroll,
     span,
@@ -470,22 +492,61 @@ export function Schedule() {
       else navigate(next);
     },
     projectDays,
-    tree || !!drag,
+    tree || !!drag || !!waiting,
     period,
     locked && count === projectDays,
+    breaks.win,
   );
   const { win } = axis;
   const columns = win.dates.length,
     size = w / Math.max(1, columns),
     total = w;
+  // Pointer capture survives a gap opening. Use only the scale already painted
+  // by React for both preview and drop, including a second gap in the same drag.
+  const liveAxis = useRef({ win, size, reveal: breaks.reveal });
+  React.useLayoutEffect(() => {
+    liveAxis.current = { win, size, reveal: breaks.reveal };
+  });
   const layout = useMemo(
-    () => ruler({ first, count }, w, win.dates),
-    [first, count, w, win],
+    () => ruler({ first, count }, w, win.dates, breaks.gaps),
+    [first, count, w, win, breaks.gaps],
   );
   const cal = s.data.calendar,
     now = today(),
     right = add(first, count - 1);
   const x = (d: string) => win.position(d) * size;
+  // Extend the same calendar behind the translucent labels. This part is
+  // visual context only, outside the interactive date grid.
+  const past = useMemo(() => {
+    if (tree || !columns || first <= start) return;
+    const from = win.at(-Math.ceil(sideWidth / size));
+    const left = from < start ? start : from;
+    return dateWindow(
+      { first: left, count: diff(first, left) },
+      showRest ? null : cal,
+    );
+  }, [tree, columns, first, start, win, sideWidth, size, showRest, cal]);
+  function pastRange(i: Item) {
+    if (!past?.dates.length) return null;
+    const active = drag?.id === i.task.id ? drag : i;
+    const { start, end } = active;
+    if (!start || start >= first || end < past.dates[0]) return null;
+    const last = past.dates.length;
+    const a = Math.max(0, past.position(start));
+    const b =
+      end >= first ? last : past.position(end) + Number(past.visible(end));
+    if (b <= a) return null;
+    const width = Math.min(sideWidth, (last - a) * size) - (last - b) * size;
+    if (width <= 0) return null;
+    return (
+      <i
+        key={i.task.id}
+        className={"pastRange c" + i.feature.color}
+        aria-hidden="true"
+        style={{ right: total + (last - b) * size, width }}
+      />
+    );
+  }
   const relations = useMemo(
     () => (s.planning ? groupSchedule(s.data) : null),
     [s.planning, s.data],
@@ -539,7 +600,7 @@ export function Schedule() {
     summaries.filter(
       (f) => f.baseline && (f.baseline < p.from || f.baseline > p.to),
     ).length;
-  const overview = size < 5;
+  const overview = size < minDragDayWidth;
   const dragEnabled = edit && columns > 0 && !overview;
   const conflict = displayed.filter((i) => m.errors.has(i.task.id));
   const pending = list.filter((i) => !i.start && i.task.mode !== "unknown");
@@ -613,7 +674,7 @@ export function Schedule() {
   // In compact mode keep the located item in its own row after the flash ends.
   const separate = focus || located;
   const rows: (TreeNode | Item[])[] = [];
-  for (let i = 0; i < visible.length; ) {
+  for (let i = 0; i < visible.length;) {
     const n = visible[i++];
     if (n.feature) rows.push(n);
     else {
@@ -670,9 +731,10 @@ export function Schedule() {
     if (!result.end) return notify("排期超过日期范围，请调整开始日");
     const n = overloads(task, m, result.slots).length;
     change("排期 · " + task.name, (data) => {
-      taskList(data.projects.find((a) => a.id === p.id)!, item.feature.id).find(
-        (t) => t.id === task.id,
-      )!.start = result.start;
+      taskList(
+        data.projects.find((a) => a.id === p.id)!,
+        item.feature.id,
+      ).find((t) => t.id === task.id)!.start = result.start;
     }).then((ok) => {
       if (ok && n)
         notify(
@@ -751,12 +813,23 @@ export function Schedule() {
       lastX = NaN,
       lastY = NaN,
       lastOffset = NaN;
+    let hovering = "",
+      entered = 0,
+      expanded = false;
+    const scaleAtDrag = () =>
+      breaks.gaps.length
+        ? liveAxis.current
+        : { win, size, reveal: breaks.reveal };
     function position(x: number, y: number, l: number): Drag | null {
-      if (!touch && placeByColumn && x < l) return null;
+      const { win, size } = scaleAtDrag();
+      const columns = win.dates.length;
+      if (!columns || (!touch && placeByColumn && x < l)) return null;
       const dx = x - origin + track.scrollLeft - offset;
       const steps = Math.round(dx / size);
       const delta = shift + steps;
       const column = Math.floor((x - l + track.scrollLeft) / size);
+      const day = win.dates[column];
+      if ((day && win.gapAt(day)) || (expanded && !day)) return null;
       const base = {
         kind: source.kind,
         id: source.item.id,
@@ -765,22 +838,33 @@ export function Schedule() {
         y,
       };
       if (source.kind !== "task") {
-        const target = win.marker(actual, delta, shift, source.kind);
+        const target = expanded
+          ? day
+          : win.marker(actual, delta, shift, source.kind);
         const start = markerDate(source.kind, source.item, target);
+        if (win.gapAt(target) || win.gapAt(start)) return null;
         return { ...base, start, end: "", errors: 0 };
       }
       // A thumb on the fixed name column may never enter the date grid.
       // For first placement give it room to move in either direction.
       const startingColumn =
         titleTouch && !actual ? centerColumn + steps : column;
-      const target =
-        placeByColumn || !actual
+      const target = expanded
+        ? day
+        : placeByColumn || !actual
           ? win.at(shift + Math.max(0, Math.min(columns - 1, startingColumn)))
           : win.step(actual, delta);
+      if (win.gapAt(target)) return null;
       let d = target;
-      if (delta < 0 && !placeByColumn && !usesCalendarDays(source.item))
+      if (
+        !expanded &&
+        delta < 0 &&
+        !placeByColumn &&
+        !usesCalendarDays(source.item)
+      )
         while (!work(d, cal) && diff(target, d) < 370) d = add(d, -1);
       const q = schedule({ ...source.item, start: d }, cal);
+      if (win.gapAt(q.start)) return null;
       return {
         ...base,
         start: q.start,
@@ -792,11 +876,60 @@ export function Schedule() {
     }
     const move = () => {
       if (!track.isConnected || (!touch && !el.isConnected)) {
-        preview(null);
+        stop();
         return;
       }
       const edge = track.getBoundingClientRect(),
         l = edge.left + side.offsetWidth;
+      if (breaks.gaps.length) {
+        const current = scaleAtDrag();
+        const offsetX = px - l + track.scrollLeft;
+        const col = Math.floor(offsetX / current.size);
+        const day = current.win.dates[col];
+        const gap =
+          day && py >= edge.top && py < edge.bottom
+            ? current.win.gapAt(day)
+            : undefined;
+        if (gap) {
+          const now = performance.now();
+          if (hovering !== gap.first) {
+            hovering = gap.first;
+            entered = now;
+            preview(null);
+            lastX = NaN;
+          }
+          if (now - entered >= 2000) {
+            expanded = true;
+            entered = Infinity;
+            current.reveal(gap);
+          } else if (entered !== Infinity && (px !== lastX || py !== lastY)) {
+            setWaiting({ ...gap, x: px, y: py });
+            lastX = px;
+            lastY = py;
+          }
+          frame = requestAnimationFrame(move);
+          return;
+        }
+        if (hovering) {
+          hovering = "";
+          setWaiting(null);
+          lastX = NaN;
+          // Opening a long gap may put the chart into read-only overview.
+          // Zoom about the same day before letting this gesture commit.
+          if (expanded && current.size < minDragDayWidth && day) {
+            const ratio = offsetX / (current.size * current.win.dates.length);
+            navigate(
+              current.win.zoom(
+                1,
+                ratio,
+                projectDays,
+                period,
+                32 / current.size,
+              ),
+            );
+          }
+        }
+      }
       const direction =
         px > edge.right - 30
           ? 1
@@ -808,6 +941,7 @@ export function Schedule() {
         track.scrollLeft += direction * 11;
         if (
           previous === track.scrollLeft &&
+          !breaks.gaps.length &&
           (scale === "日" || spanDays) &&
           performance.now() - pannedAt > 310
         ) {
@@ -842,13 +976,22 @@ export function Schedule() {
     };
     const onDrop = (x: number, y: number) => {
       const l = track.getBoundingClientRect().left + side.offsetWidth;
+      if (scaleAtDrag().size < minDragDayWidth) {
+        notify("未改期，请放大时间轴后再拖动");
+        return;
+      }
       const result = position(x, y, l);
-      if (!result?.start) return;
+      if (!result?.start) {
+        if (breaks.gaps.length && x >= l)
+          notify("未改期，拖到空档停留 2 秒即可展开");
+        return;
+      }
       if (source.kind === "task") update(source.item, result.start);
       else saveMarker(source.kind, source.item, result.start);
     };
     const stop = () => {
       cancelAnimationFrame(frame);
+      setWaiting(null);
       preview(null);
       setHeld(null);
     };
@@ -877,20 +1020,6 @@ export function Schedule() {
       });
     } else trackDrag(e, onMove, onDrop, stop);
   }
-  useEffect(() => {
-    const el = scroll.current;
-    const sidebar = left.current;
-    if (!el || !sidebar) return;
-    const obs = new ResizeObserver(() => {
-      if (!el.isConnected || !sidebar.isConnected) return;
-      width(
-        Math.max(1, el.clientWidth - sidebar.getBoundingClientRect().width),
-      );
-    });
-    obs.observe(el);
-    obs.observe(sidebar);
-    return () => obs.disconnect();
-  }, [tree]);
   const showLocated = React.useEffectEvent((id: string) => {
     revealPath(id);
     if (m.items.get(id)?.overhead) setShowOverheads(true);
@@ -1036,6 +1165,7 @@ export function Schedule() {
       overview &&
       shown.length > 1 &&
       !drag &&
+      !waiting &&
       shown.some((v, i) => i && x(v.start) - x(shown[i - 1].start) < 42)
     ) {
       return cluster(
@@ -1135,7 +1265,9 @@ export function Schedule() {
             onClick={() =>
               setPicking({
                 task: t,
-                date: win.at(Math.floor(columns / 2)),
+                date: win.dates.filter((d) => !win.gapAt(d))[
+                  Math.floor((columns - breaks.gaps.length) / 2)
+                ],
                 revision: s.revision,
                 group: s.id,
                 project: p.id,
@@ -1172,8 +1304,10 @@ export function Schedule() {
       endPx = point ? pos + pointWidth : edge,
       gap = Math.min(5, Math.max(0, (endPx - pos) * 0.17)),
       length = Math.max(1, endPx - pos - gap),
-      narrow = length < (errors.length ? 76 : 56),
-      room = next - endPx - 10;
+      narrow = length < (errors.length ? 76 : 56);
+    const nextGap = narrow && breaks.gaps.find((gap) => gap.first > b);
+    const room =
+      Math.min(next, nextGap ? x(nextGap.first) : total) - endPx - 10;
     return (
       <React.Fragment key={t.id}>
         {placement}
@@ -1386,14 +1520,17 @@ export function Schedule() {
   );
   const phaseGroup =
     overview &&
+    !waiting &&
     drag?.kind !== "phase" &&
     visiblePhases.some(
       (v, i) => i && x(v.date) - x(visiblePhases[i - 1].date) < 22,
     );
-  const markGroup = overview && drag?.kind !== "mark" && markerRows.length > 1;
+  const markGroup =
+    overview && !waiting && drag?.kind !== "mark" && markerRows.length > 1;
   const markerHeight = markGroup
     ? 36
     : Math.max(36, Math.min(3, markerRows.length) * 30 + 6);
+  const headerHeight = 100 + markerHeight;
   function status(items: Item[], baseline?: string) {
     return delivery(
       items,
@@ -1463,6 +1600,7 @@ export function Schedule() {
                     : undefined
               }
               name={f.name}
+              start={a}
               comparisonNote={note}
               description={f.description}
               info={group}
@@ -1596,6 +1734,7 @@ export function Schedule() {
         {...(tree ? controls.props(t.id) : {})}
         style={indent(node)}
       >
+        {!tree && past && lane.map(pastRange)}
         <div
           className={"side nodeTitle" + (focus === t.id ? " highlight" : "")}
         >
@@ -1645,6 +1784,7 @@ export function Schedule() {
                 }
                 locked={t.locked}
                 name={t.name}
+                start={i.start}
                 description={t.description}
                 comparisonNote={note}
                 release={
@@ -1713,22 +1853,15 @@ export function Schedule() {
             className="lane"
             onPointerDown={axis.background}
             onDoubleClick={(e) => {
-              if (dragEnabled && e.target === e.currentTarget)
-                open(
-                  "task",
-                  "",
-                  f.id,
-                  win.at(
-                    Math.min(
-                      columns - 1,
-                      Math.floor(
-                        (e.clientX -
-                          e.currentTarget.getBoundingClientRect().left) /
-                          size,
-                      ),
-                    ),
-                  ),
-                );
+              if (!dragEnabled || e.target !== e.currentTarget) return;
+              const offset =
+                e.clientX - e.currentTarget.getBoundingClientRect().left;
+              const date = win.at(
+                Math.min(columns - 1, Math.floor(offset / size)),
+              );
+              const gap = win.gapAt(date);
+              if (gap) breaks.reveal(gap);
+              else open("task", "", f.id, date);
             }}
           >
             {laneBars(lane)}
@@ -1782,6 +1915,35 @@ export function Schedule() {
       : undefined;
   const conflicts =
     picking && proposal ? overloads(picking.task, m, proposal.slots).length : 0;
+  // Preserve outline order and one relation anchor per logical row. Branches
+  // containing subgroups keep their own header so nesting stays unambiguous.
+  const renderedRows: React.ReactNode[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (Array.isArray(row)) {
+      renderedRows.push(leafRow(row, i));
+    } else if (
+      !tree &&
+      row.children.length &&
+      row.children.every((child) => child.task)
+    ) {
+      const children = [];
+      while (i + 1 < rows.length) {
+        const next = rows[i + 1];
+        if (!Array.isArray(next) || next[0].feature.id !== row.id) break;
+        children.push(leafRow(next, ++i));
+      }
+      renderedRows.push(
+        <div
+          key={row.id}
+          className={children.length ? "scheduleGroup" : undefined}
+        >
+          {summaryRow(row)}
+          {!!children.length && <div className="groupItems">{children}</div>}
+        </div>,
+      );
+    } else renderedRows.push(summaryRow(row));
+  }
   const closePicker = () => setPicking(undefined);
   return (
     <section className="panel sheet">
@@ -1944,7 +2106,9 @@ export function Schedule() {
           <button
             className={
               "plain mobileOnly viewButton" +
-              (locked || showRest || compact ? " blue" : "")
+              (locked || showRest || compact || breaks.gaps.length
+                ? " blue"
+                : "")
             }
             aria-expanded={toolsOpen}
             onClick={() => setToolsOpen(!toolsOpen)}
@@ -1953,19 +2117,23 @@ export function Schedule() {
           </button>
         )}
         {!tree && (
-          <button
-            className={"icon compactButton " + (compact ? "blue" : "")}
-            title={compact ? "展开为单行" : "自动紧凑排列 · 合并不重叠的特性"}
-            aria-pressed={compact}
-            onClick={() => {
-              if (focus) clearFocus();
-              locate("");
-              stack(!compact);
-            }}
-          >
-            {compact ? <Rows2 /> : <Rows3 />}
-            <span className="mobileOnly">紧凑</span>
-          </button>
+          <div className="axisTools">
+            <button
+              className={"icon compactButton " + (compact ? "blue" : "")}
+              aria-label={compact ? "展开为单行" : "自动紧凑排列"}
+              title={compact ? "展开为单行" : "自动紧凑排列 · 合并不重叠的特性"}
+              aria-pressed={compact}
+              onClick={() => {
+                if (focus) clearFocus();
+                locate("");
+                stack(!compact);
+              }}
+            >
+              {compact ? <Rows2 /> : <Rows3 />}
+              <span className="mobileOnly">紧凑</span>
+            </button>
+            {breaks.toggle}
+          </div>
         )}
         <button
           className="icon hideSmall undoButton"
@@ -1995,10 +2163,13 @@ export function Schedule() {
       <MatrixViewport tree={tree} viewport={scroll} rows={rows}>
         <div
           className="matrix"
+          data-columns={!tree && split ? "split" : undefined}
           style={
             {
               "--total": tree ? "700px" : total + "px",
+              "--side": tree ? undefined : sideWidth + "px",
               "--day": size + "px",
+              "--head-height": headerHeight + "px",
             } as React.CSSProperties
           }
         >
@@ -2009,7 +2180,11 @@ export function Schedule() {
                   key={t.date}
                   style={{ left: t.offset * size, width: t.count * size }}
                   className={
-                    layout.unit === "day" && !work(t.date, cal) ? "rest" : ""
+                    win.gapAt(t.date)
+                      ? "gapColumn"
+                      : layout.unit === "day" && !work(t.date, cal)
+                        ? "rest"
+                        : ""
                   }
                 />
               ))}
@@ -2027,13 +2202,19 @@ export function Schedule() {
                     key={v.id}
                     style={{
                       left: v.pos,
-                      top: Math.min(112 + v.row * 30, 100 + markerHeight),
+                      top: Math.min(112 + v.row * 30, headerHeight),
                     }}
                   />
                 ))}
-              {first <= now && right >= now && win.visible(now) && (
-                <i className="todayLine" style={{ left: x(now) + size / 2 }} />
-              )}
+              {first <= now &&
+                right >= now &&
+                win.visible(now) &&
+                !win.gapAt(now) && (
+                  <i
+                    className="todayLine"
+                    style={{ left: x(now) + size / 2 }}
+                  />
+                )}
             </div>
           )}
           <div className="matrixHead">
@@ -2046,20 +2227,25 @@ export function Schedule() {
                     foldSet(fold.length ? [] : p.features.map((f) => f.id));
                   }}
                   title="全部折叠或展开"
+                  aria-label="特性名称"
                 >
                   {fold.length ? <ChevronsUpDown /> : <ChevronsDownUp />}
-                  特性名称
+                  <span>
+                    特性<span className="nameSuffix">名称</span>
+                  </span>
                 </button>
                 {edit && (
                   <button
                     title="新建根汇总"
-                    className="plain blue"
+                    aria-label={s.featureTree ? "汇总" : "L2"}
+                    className="plain blue addSummary"
                     onClick={() => open("feature")}
                   >
                     <Plus />
-                    {s.featureTree ? "汇总" : "L2"}
+                    <span>{s.featureTree ? "汇总" : "L2"}</span>
                   </button>
                 )}
+                {!tree && divider}
               </div>
               {tree ? (
                 <div className="treeDetail">
@@ -2085,6 +2271,16 @@ export function Schedule() {
                   reset={() => preset("全局")}
                 />
               )}
+              {!tree &&
+                breaks.gaps.map((gap) => (
+                  <GapButton
+                    key={gap.first}
+                    gap={gap}
+                    left={x(gap.first)}
+                    width={size}
+                    reveal={breaks.reveal}
+                  />
+                ))}
             </div>
             {!tree && (
               <>
@@ -2106,6 +2302,7 @@ export function Schedule() {
                               (d) =>
                                 d >= p.from &&
                                 d <= p.to &&
+                                !win.gapAt(d) &&
                                 !p.phases.some((v) => v.date === d),
                             ),
                           )
@@ -2215,7 +2412,12 @@ export function Schedule() {
                         title="添加里程碑，也可点击上方日期直接添加"
                         aria-label="添加里程碑"
                         onClick={() =>
-                          open("mark", undefined, undefined, win.dates[0])
+                          open(
+                            "mark",
+                            undefined,
+                            undefined,
+                            win.dates.find((d) => !win.gapAt(d)),
+                          )
                         }
                       >
                         <Plus />
@@ -2244,7 +2446,10 @@ export function Schedule() {
                             ((e.clientX - rect.left) * columns) / rect.width,
                           )
                         ];
-                      if (day) open("mark", undefined, undefined, day);
+                      if (!day) return;
+                      const gap = win.gapAt(day);
+                      if (gap) breaks.reveal(gap);
+                      else open("mark", undefined, undefined, day);
                     }}
                   >
                     {markGroup
@@ -2291,9 +2496,7 @@ export function Schedule() {
               size={size}
             />
           )}
-          {rows.map((v, i) =>
-            Array.isArray(v) ? leafRow(v, i) : summaryRow(v),
-          )}
+          {renderedRows}
           {!!reservations.length && (
             <>
               <div className="row parent c5 overheadGroup">
@@ -2335,6 +2538,7 @@ export function Schedule() {
               {overheadOpen &&
                 reservations.map((i) => (
                   <div key={i.task.id} className="row child overheadRow">
+                    {pastRange(i)}
                     <div
                       className={
                         "side nodeTitle" +
@@ -2499,7 +2703,22 @@ export function Schedule() {
           </footer>
         </Dialog>
       )}
-      {held && !drag && (
+      {waiting && (
+        <div
+          key={waiting.first}
+          className="dragTip gapCountdown"
+          role="status"
+          style={{
+            left: Math.min(innerWidth - 222, Math.max(5, waiting.x - 80)),
+            top: Math.max(8, waiting.y - (held ? 112 : 76)),
+          }}
+        >
+          {md(waiting.first)} – {md(waiting.last)} · 空档
+          <br />
+          停留 2 秒展开，松开取消
+        </div>
+      )}
+      {held && !drag && !waiting && (
         <div
           className="dragTip"
           role="status"

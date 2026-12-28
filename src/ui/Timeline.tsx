@@ -126,13 +126,14 @@ export function useTimeline(
   disabled = false,
   fit?: Span,
   fixed = false,
+  override?: ReturnType<typeof dateWindow>,
 ) {
   const { s, showRest } = usePlan();
   const { first, count } = span;
   const calendar = showRest ? null : s.data.calendar;
   const win = React.useMemo(
-    () => dateWindow({ first, count }, calendar),
-    [first, count, calendar],
+    () => override ?? dateWindow({ first, count }, calendar),
+    [first, count, calendar, override],
   );
   const columns = win.dates.length || count;
   const pan = (n: number) => {
@@ -296,6 +297,11 @@ export function TimeRuler({
     return () => events.abort();
   }, [date]);
   function choose(index: number) {
+    // A placeholder has no editable date. Keyboard selection skips over it.
+    const direction = active >= 0 && index < active ? -1 : 1;
+    if (dates[index] && axis.win.gapAt(dates[index])) {
+      index += active < 0 && !dates[index + 1] ? -1 : direction;
+    }
     if (enabled && dates[index]) pick({ index, layout, project: p.id });
   }
   function create(kind: "phase" | "mark") {
@@ -328,7 +334,10 @@ export function TimeRuler({
             el.querySelector(".timeTicks")!.getBoundingClientRect().top
           )
             return;
-          choose(Math.floor(((e.clientX - r.left) * dates.length) / r.width));
+          const index = Math.floor(
+            ((e.clientX - r.left) * dates.length) / r.width,
+          );
+          if (dates[index] && !axis.win.gapAt(dates[index])) choose(index);
         }}
         onKeyDown={(e) => {
           if (enabled && e.key === "Enter") {
@@ -379,7 +388,7 @@ export function TimeRuler({
                 }
                 title={title + " · " + hint}
               >
-                {daily && (
+                {daily && !axis.win.gapAt(d) && (
                   <small>
                     {work(d, calendar) === natural(d) ? (
                       "日一二三四五六"[week(d)]

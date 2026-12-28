@@ -205,12 +205,13 @@ function ProjectHead() {
       containers(p).some((f) => f.tasks.some((t) => t.owner === x.id)),
   );
   return (
-    <>
+    <div className="projectBar">
       <div className="heading projectHeading">
         <div className="popupbase">
           <button
             ref={projectButton}
             className="projectName"
+            title={p.name}
             aria-expanded={menu}
             onClick={() => set(!menu)}
           >
@@ -375,7 +376,7 @@ function ProjectHead() {
           })}
         </div>
       )}
-    </>
+    </div>
   );
 }
 type SavedStep = {

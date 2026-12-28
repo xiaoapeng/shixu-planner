@@ -79,18 +79,41 @@ export function zoomSpan(
 }
 
 // Date spans retain natural start/end boundaries. Only the screen columns are compressed.
-export function dateWindow(span: Span, calendar: Calendar | null) {
+export function dateWindow(
+  span: Span,
+  calendar: Calendar | null,
+  gaps: readonly { first: string; last: string }[] = [],
+) {
   const { first, count } = span;
   const last = add(first, count - 1);
-  const visible = (d: string) => !calendar || work(d, calendar);
+  // Gaps are ordered, inclusive and disjoint. Each first day represents one
+  // screen column, even when the interval spans several work weeks.
+  function gapAt(d: string) {
+    let lo = 0,
+      hi = gaps.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const gap = gaps[mid];
+      if (d < gap.first) hi = mid;
+      else if (d > gap.last) lo = mid + 1;
+      else return gap;
+    }
+  }
+  const visible = (d: string) => {
+    const gap = gapAt(d);
+    return gap ? d === gap.first : !calendar || work(d, calendar);
+  };
+  const compressed = calendar !== null || gaps.length > 0;
   const dates = range(count)
     .map((n) => add(first, n))
     .filter(visible);
   const columns = dates.length;
-  // A hidden date is the boundary just before the next displayed column.
+  // Folded days share their placeholder. Other hidden dates are boundaries
+  // just before the next displayed column.
   function position(d: string) {
     if (d < first) return -1;
     if (d > last) return columns;
+    d = gapAt(d)?.first ?? d;
     let lo = 0,
       hi = columns;
     while (lo < hi) {
@@ -101,11 +124,14 @@ export function dateWindow(span: Span, calendar: Calendar | null) {
     return lo;
   }
   function step(d: string, n: number) {
-    if (!calendar) return add(d, n);
+    if (!compressed) return add(d, n);
     const direction = Math.sign(n);
-    for (let remaining = Math.abs(n); remaining; ) {
+    for (let remaining = Math.abs(n); remaining > 0;) {
+      const gap = gapAt(d);
+      if (gap) d = direction > 0 ? gap.last : gap.first;
       if (direction > 0 ? d >= max : d <= min) break;
       d = add(d, direction);
+      if (direction < 0) d = gapAt(d)?.first ?? d;
       if (visible(d)) remaining--;
     }
     return d;
@@ -118,13 +144,24 @@ export function dateWindow(span: Span, calendar: Calendar | null) {
     );
   }
   function frame(offset: number, length: number) {
-    const left = at(offset),
+    let left = at(offset),
       right = at(offset + length - 1);
+    if (gaps.length) {
+      // At the year limits, fill from the reachable edge in screen columns.
+      // Never truncate a placeholder at the right edge to just its first day.
+      if (left === min && offset < 0)
+        right = step(min, length - Number(visible(min)));
+      else if (right === max && offset + length > columns)
+        left = step(max, Number(visible(max) || !!gapAt(max)) - length);
+      left = gapAt(left)?.first ?? left;
+      right = gapAt(right)?.last ?? right;
+    }
     return { first: left, count: diff(right, left) + 1 };
   }
   function pan(n: number) {
-    if (!calendar || !columns || !n) return shiftSpan(span, n);
+    if (!compressed || !columns || !n) return shiftSpan(span, n);
     const next = frame(n, columns);
+    if (gaps.length) return next;
     if (next.first === min || add(next.first, next.count - 1) === max)
       return shiftSpan(span, diff(next.first, first));
     return next;
@@ -142,7 +179,7 @@ export function dateWindow(span: Span, calendar: Calendar | null) {
     // still take just one step. At maximum extent reset to the actual bounds.
     const cap = Math.max(limit, count);
     let next: Span;
-    if (!calendar || !columns)
+    if (!compressed || !columns)
       next = zoomSpan(span, dir, ratio, cap, magnification);
     else {
       const z = zoomCells(
@@ -155,6 +192,7 @@ export function dateWindow(span: Span, calendar: Calendar | null) {
       );
       if (z.count === columns) return span;
       next = frame(z.delta, z.count);
+      if (gaps.length && dir < 0 && fit && next.count >= limit) return fit;
       if (next.count > cap)
         next = zoomSpan(span, dir, ratio, cap, magnification);
     }
@@ -169,11 +207,12 @@ export function dateWindow(span: Span, calendar: Calendar | null) {
   ) {
     if (!delta || !columns) return actual;
     // Milestones are centered in a cell. Phase dividers sit at its leading edge.
-    const onGap = kind === "mark" && !visible(actual) && delta > 0;
-    const index = position(actual) + delta - (onGap ? 1 : 0);
+    const betweenColumns =
+      kind === "mark" && !visible(actual) && !gapAt(actual) && delta > 0;
+    const index = position(actual) + delta - (betweenColumns ? 1 : 0);
     return at(clamp(index, shift, shift + columns - 1));
   }
-  return { dates, position, step, at, pan, zoom, visible, marker };
+  return { dates, position, step, at, pan, zoom, visible, marker, gapAt };
 }
 type Tick = {
   date: string;
@@ -186,9 +225,12 @@ export function ruler(
   { first, count }: Span,
   width: number,
   dates = range(count).map((i) => add(first, i)),
+  gaps: readonly { first: string; last: string }[] = [],
 ) {
   const size = width / Math.max(1, dates.length);
-  const naturalSize = width / count;
+  const breaks = new Map(gaps.map((gap) => [gap.first, gap.last]));
+  const omitted = gaps.reduce((n, gap) => n + diff(gap.last, gap.first), 0);
+  const naturalSize = width / Math.max(1, count - omitted);
   const unit =
     size >= 26
       ? "day"
@@ -204,18 +246,26 @@ export function ruler(
     label: (day: string, pixels: number) => string,
   ) => {
     const parts: Tick[] = [];
-    for (let offset = 0; offset < dates.length; ) {
+    for (let offset = 0; offset < dates.length;) {
       const date = dates[offset],
         end = next(date);
       let stop = offset + 1;
-      while (stop < dates.length && dates[stop] < end) stop++;
+      // A break owns one column in both bands, even across years.
+      const gapEnd = breaks.get(date);
+      if (!gapEnd)
+        while (
+          stop < dates.length &&
+          dates[stop] < end &&
+          !breaks.has(dates[stop])
+        )
+          stop++;
       const length = stop - offset;
       parts.push({
         date,
-        last: dates[stop - 1],
+        last: gapEnd ?? dates[stop - 1],
         offset,
         count: length,
-        label: label(date, length * size),
+        label: gapEnd ? "" : label(date, length * size),
       });
       offset = stop;
     }

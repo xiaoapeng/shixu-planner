@@ -230,12 +230,12 @@
   }
   .sheet .toolbar .viewOptions,
   .sheet .toolbar .today,
-  .sheet .toolbar .compactButton {
+  .sheet .toolbar .axisTools {
     display: none;
   }
   .sheet
     .toolbar[data-options]
-    :is(.viewOptions, .today, .compactButton, .undoButton) {
+    :is(.viewOptions, .today, .axisTools, .undoButton) {
     display: flex;
     order: 4;
   }
@@ -248,7 +248,7 @@
   .toolbar .viewOptions label {
     height: 36px;
   }
-  .sheet .toolbar .compactButton {
+  .sheet .toolbar .axisTools .icon {
     gap: 3px;
     width: auto;
     font-size: 12px;

@@ -4,7 +4,13 @@ import { trackDrag } from "../src/ui/drag.ts";
 
 function fixture() {
   const button = new EventTarget();
-  button.setPointerCapture = () => {};
+  const doc = new EventTarget();
+  doc.defaultView = new EventTarget();
+  button.ownerDocument = doc;
+  let captured = false;
+  button.setPointerCapture = () => (captured = true);
+  button.hasPointerCapture = () => captured;
+  button.releasePointerCapture = () => (captured = false);
   const emit = (type, x, detail = 1, y = 20) =>
     button.dispatchEvent(
       Object.assign(new Event(type, { cancelable: true }), {
@@ -24,8 +30,22 @@ function fixture() {
     ),
   );
   emit("pointerdown", 10);
-  return { emit, drops };
+  return { emit, drops, doc, button };
 }
+
+test("窗口失焦或页面隐藏会取消捕获，迟到的松手不能保存", () => {
+  for (const event of ["blur", "visibilitychange"]) {
+    const { emit, drops, doc, button } = fixture();
+    emit("pointermove", 55);
+    (event === "blur" ? doc.defaultView : doc).dispatchEvent(new Event(event));
+    assert.equal(button.hasPointerCapture(), false);
+    emit("pointerup", 55);
+    assert.deepEqual(drops, []);
+    emit("pointerdown", 10);
+    emit("pointerup", 65);
+    assert.deepEqual(drops, [65]);
+  }
+});
 
 test("拖动后延迟派发的点击不能打开编辑器，下次单击正常", async () => {
   const { emit, drops } = fixture();

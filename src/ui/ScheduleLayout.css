@@ -1,0 +1,472 @@
+/* Let the list take the actual remaining height, including when tools wrap. */
+@media (min-width: 681px) {
+  .app:has(.schedulePage) {
+    height: 100dvh;
+  }
+  .app .schedulePage {
+    min-height: 0;
+    padding-bottom: 12px;
+  }
+  .app.full .schedulePage {
+    padding: 0;
+  }
+  .schedulePage .sheet {
+    flex: 1 1 0;
+    min-height: 330px;
+    height: auto;
+  }
+  .schedulePage .projectHeading {
+    min-height: 60px;
+    padding-block: 6px;
+  }
+  .schedulePage .subnav {
+    height: 38px;
+    margin-bottom: 10px;
+  }
+  .schedulePage .subnav button {
+    padding-bottom: 3px;
+  }
+  .schedulePage .sheet .toolbar {
+    min-height: 50px;
+    padding-block: 7px;
+  }
+  .schedulePage .sheet > footer {
+    min-height: 36px;
+    padding-block: 5px;
+  }
+  .schedulePage .scroll:not(.tree) .matrix .row.child:not(.withDelivery) {
+    height: 49px;
+  }
+}
+@media (min-width: 921px) {
+  .app:has(.projectBar .subnav) .top {
+    height: 54px;
+  }
+}
+@media (681px <= width < 1150px) {
+  .schedulePage .sheet .toolbar {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .schedulePage .toolbar .divider {
+    display: none;
+  }
+  .schedulePage .toolbar .dates {
+    gap: 1px;
+  }
+  .schedulePage .toolbar .segments button {
+    padding-inline: 9px;
+    min-width: 32px;
+  }
+}
+@media (921px <= width < 1090px) {
+  .schedulePage .sheet .toolbar .baselineButton svg {
+    display: none;
+  }
+  .schedulePage .sheet .toolbar .viewOptions {
+    gap: 5px;
+  }
+  .schedulePage .sheet .toolbar .warning {
+    padding-inline: 6px;
+  }
+}
+.scroll:not(.tree) .datesRow .side {
+  padding-right: 28px;
+}
+.scheduleDivider {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 20px;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  color: #7286a5;
+}
+.scheduleDivider svg.lucide {
+  width: 16px;
+  height: 29px;
+  background: #eef3fb;
+  border: 1px solid #d5dfef;
+  border-radius: 5px;
+}
+.scheduleDivider:is(:hover, :focus-visible, .resizing) svg {
+  color: white;
+  background: var(--blue);
+  border-color: var(--blue);
+}
+.scheduleDivider.resizing::before {
+  content: "";
+  position: absolute;
+  height: var(--head-height);
+  right: -1px;
+  top: 0;
+  border-left: 2px solid var(--blue);
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* A summary can grow for names, badges and both delivery checkpoints. */
+.sheet .matrix .row.parent:has(.nodeTitle) {
+  height: auto;
+  min-height: 52px;
+}
+.sheet .matrix .row.parent .side.nodeTitle {
+  height: auto;
+  padding-block: 5px;
+}
+.sheet .parent .featureName {
+  height: auto;
+  align-self: stretch;
+}
+.sheet .featureName .planName {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.sheet .featureName .planName strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.sheet .parent .planMeta {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.sheet .matrix .row.parent.withDelivery {
+  min-height: 72px;
+}
+.sheet .matrix .row.parent.dualRow {
+  min-height: 86px;
+}
+.sheet .matrix .row.parent .side .more {
+  display: flex;
+  opacity: 1;
+}
+
+/* The summary cell spans the visible lanes. Only its range line and, when
+   present, baseline markers run over the date grid. */
+.matrix[data-columns="split"] {
+  --group: calc(var(--side) * 0.42);
+}
+.matrix[data-columns] .scheduleGroup {
+  display: grid;
+  grid-template-columns: var(--group) minmax(0, 1fr);
+  position: relative;
+}
+.matrix[data-columns] .scheduleGroup > .row.parent {
+  --group-bg: color-mix(in srgb, var(--accent) 6%, white);
+  background: var(--group-bg);
+  box-shadow: inset 3px 0 var(--accent);
+  border-right: 1px solid var(--edge);
+  border-bottom: 1px solid var(--edge);
+}
+.sheet .matrix[data-columns] .scheduleGroup > .parent .side.nodeTitle {
+  position: sticky;
+  top: var(--head-height);
+  align-self: flex-start;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 6px 7px;
+  border: none;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 4px;
+  background: linear-gradient(
+    90deg,
+    transparent 3px,
+    color-mix(in srgb, var(--group-bg) 52%, transparent) 3px
+  );
+}
+.matrix[data-columns] .scheduleGroup .featureName {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--dark);
+}
+.matrix[data-columns] .scheduleGroup .featureName svg:first-child {
+  margin-top: 2px;
+  color: var(--dark);
+}
+.matrix[data-columns] .scheduleGroup .featureName .folder,
+.matrix[data-columns] .groupItems .branch,
+.matrix[data-columns] .scheduleGroup .completion {
+  display: none;
+}
+.matrix[data-columns] .scheduleGroup .featureName .planLabel {
+  flex-basis: 75%;
+  gap: 5px;
+}
+.matrix[data-columns] .scheduleGroup .planName {
+  align-items: flex-start;
+}
+.matrix[data-columns] .scheduleGroup .planName:not(:has(.riskTag, .descIcon)) {
+  flex-wrap: nowrap;
+}
+.matrix[data-columns] .scheduleGroup .featureName small:not(.riskTag) {
+  padding-inline: 4px;
+  background: var(--light);
+  color: var(--dark);
+}
+.matrix[data-columns] .scheduleGroup .more {
+  margin-left: 17px;
+}
+/* A single visible lane also needs room for its own title and actions. */
+.sheet
+  .matrix[data-columns]
+  .scheduleGroup:has(.child:only-child)
+  .parent
+  .side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 25px;
+  padding: 4px 5px;
+  gap: 0;
+}
+.matrix[data-columns] .scheduleGroup:has(.child:only-child) .featureName {
+  grid-row: 1 / 3;
+  align-content: center;
+}
+.matrix[data-columns] .scheduleGroup:has(.child:only-child) .more {
+  margin: 0;
+}
+.matrix[data-columns] .scheduleGroup .side .icon:hover {
+  background: var(--light);
+}
+.matrix[data-columns] .scheduleGroup .parent > .lane {
+  position: absolute;
+  left: var(--side);
+  width: var(--total);
+  top: 0;
+  height: var(--strip, 8px);
+  pointer-events: none;
+  z-index: 1;
+}
+.matrix[data-columns] .scheduleGroup .parent .bracket {
+  transform: none;
+  top: 2px;
+  height: 5px;
+  border-color: var(--accent);
+  opacity: 0.65;
+}
+.matrix[data-columns] .scheduleGroup:has(.parent.withDelivery) {
+  --strip: 29px;
+}
+.matrix[data-columns] .scheduleGroup:has(.parent.dualRow) {
+  --strip: 45px;
+}
+.matrix[data-columns] .groupItems {
+  padding-top: var(--strip, 0);
+  display: flex;
+  flex-direction: column;
+}
+.matrix[data-columns] .groupItems .row {
+  flex: 1 0 auto;
+}
+.matrix[data-columns] .groupItems .row:last-child {
+  border-color: var(--edge);
+}
+.sheet .matrix[data-columns] .groupItems .row .side.nodeTitle {
+  flex-basis: calc(var(--side) - var(--group));
+  width: calc(var(--side) - var(--group));
+  padding-inline: 11px 7px;
+  gap: 4px;
+}
+.matrix[data-columns] .groupItems .childName {
+  gap: 4px;
+}
+.matrix[data-columns] .groupItems .planMeta {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+/* A panned bar continues below the names, without moving the hit area of
+   either the labels or the first editable day. */
+.scroll:not(.tree) .matrix .row.child .side.nodeTitle:not(.highlight) {
+  background: linear-gradient(90deg, #ffffffdf, #ffffff9c);
+}
+.scroll:not(.tree) .matrix .row.child:hover .side.nodeTitle:not(.highlight) {
+  background: #f4f8ffad;
+}
+.matrix .pastRange {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  height: 32px;
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  border-bottom: 3px solid color-mix(in srgb, var(--accent) 58%, transparent);
+  border-radius: 6px 0 0 6px;
+  mask-image: linear-gradient(90deg, #0003, #000);
+}
+.matrix .row.withDelivery .pastRange {
+  top: 37%;
+}
+.matrix .row.dualRow .pastRange {
+  top: 32%;
+}
+
+/* On phones keep one readable strip across the available width. */
+.sheet
+  .matrix:not([data-columns])
+  .scheduleGroup
+  .row.parent:not(.withDelivery) {
+  min-height: 36px;
+  background: color-mix(in srgb, var(--accent) 8%, white);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.sheet
+  .matrix:not([data-columns])
+  .scheduleGroup
+  .parent:not(.withDelivery)
+  .side {
+  flex: 1;
+  background: transparent;
+  border: none;
+  padding: 0 6px;
+}
+.matrix:not([data-columns]) .scheduleGroup .parent:not(.withDelivery) .lane {
+  display: none;
+}
+.matrix:not([data-columns])
+  .scheduleGroup
+  .parent:not(.withDelivery)
+  .planLabel {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding-block: 6px;
+}
+.matrix:not([data-columns]) .scheduleGroup .planName {
+  flex: 1;
+}
+.matrix:not([data-columns]) .scheduleGroup .planMeta {
+  flex: none;
+  font-size: 11px;
+}
+.matrix:not([data-columns]) .scheduleGroup .planMeta :is(.dueYear, .duePrefix) {
+  display: none;
+}
+
+/* Save feedback sits over the footer, clear of the last draggable lane. */
+@media (min-width: 681px) {
+  .app:has(.schedulePage) ~ .toast {
+    bottom: 6px;
+    padding-block: 7px;
+  }
+}
+
+.matrix[data-columns] .datesRow .addSummary {
+  margin-left: auto;
+}
+@media (max-width: 680px) {
+  .sheet .scroll:not(.tree) .datesRow .side {
+    padding: 0 21px 0 4px;
+    gap: 1px;
+  }
+  .scroll:not(.tree) .datesRow :is(.addSummary span, .nameSuffix) {
+    display: none;
+  }
+  .scroll:not(.tree) .datesRow .addSummary {
+    width: 28px;
+    min-height: 30px;
+    justify-content: center;
+  }
+}
+
+/* On phones the existing title and tab rows remain separate. */
+.projectBar {
+  display: contents;
+}
+@media (min-width: 921px) {
+  .app:not(.full) .projectBar:has(.subnav) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 64px;
+    flex-shrink: 0;
+    reading-flow: flex-visual;
+  }
+  .app:not(.full) .projectBar:has(.subnav) .projectHeading {
+    display: contents;
+  }
+  .projectBar .popupbase {
+    min-width: 0;
+  }
+  .projectBar .projectName {
+    max-width: 100%;
+    gap: 7px;
+  }
+  .projectBar .projectName h1 {
+    font-size: 21px;
+  }
+  .projectBar .projectIcon {
+    flex: none;
+    width: 33px;
+    height: 33px;
+  }
+  .projectBar .status,
+  .projectBar .projectHeading small {
+    flex: none;
+    white-space: nowrap;
+  }
+  .projectBar .right {
+    order: 2;
+    gap: 7px;
+  }
+  .projectBar .projectAction {
+    height: 34px;
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .app .projectBar .subnav {
+    height: 38px;
+    padding: 3px;
+    gap: 2px;
+    background: #e8edf5;
+    border: 0;
+    border-radius: 10px;
+    margin: 0 0 0 8px;
+  }
+  .app .projectBar .subnav button {
+    font-size: 14px;
+    gap: 6px;
+    padding: 0 12px;
+    border-radius: 8px;
+  }
+  .projectBar .subnav .active {
+    background: white;
+    box-shadow: 0 1px 4px #17264e18;
+  }
+  .projectBar .subnav .active::after {
+    display: none;
+  }
+}
+@media (921px <= width < 1360px) {
+  .projectBar .avatars {
+    display: none;
+  }
+  .app .projectBar .subnav button {
+    padding-inline: 9px;
+  }
+}
+@media (921px <= width < 1170px) {
+  .app:not(.full) .projectBar:has(.subnav) {
+    gap: 6px;
+  }
+  .app .projectBar .subnav {
+    margin: 0;
+  }
+  .projectBar .subnav svg,
+  .projectBar .decisionTrigger span {
+    display: none;
+  }
+  .projectBar .projectAction {
+    padding-inline: 8px;
+  }
+  .projectBar .projectName h1 {
+    font-size: 19px;
+  }
+}

@@ -76,12 +76,17 @@ export function DependencyLines({
         const px =
           x(day) +
           (visibleDay(day) ? (event ? size / 2 : start ? 0 : size) : 0);
+        // Expanded groups span several tasks. Their date range runs along
+        // the top edge, not through the middle task.
+        const bracket = row.querySelector<HTMLElement>(".bracket");
+        const bounds =
+          bracket?.getClientRects()[0] ?? row.getBoundingClientRect();
         return {
           x: px,
           y:
-            row.getBoundingClientRect().top -
+            bounds.top -
             svg.current!.getBoundingClientRect().top +
-            row.offsetHeight / 2,
+            bounds.height / 2,
         };
       }
       function draw() {
@@ -143,7 +148,14 @@ export function DependencyLines({
     }
     // Layout changes need not fire pointer/focus events. Preserve the most
     // recently used row if focus and the stationary pointer are on different rows.
-    const over = (e: Event) => select(markerOf(e.target) ?? focused());
+    const over = (e: MouseEvent) => {
+      // Reflow can dispatch mouseover on the text now under a stationary
+      // pointer. Let real mouse motion take over from keyboard focus.
+      const keyboard = focused();
+      if (e.type === "mouseover" && keyboard && selected.current === keyboard)
+        return;
+      select(markerOf(e.target) ?? keyboard);
+    };
     const focus = (e: Event) => select(markerOf(e.target) ?? hovered());
     const leave = () => select(focused());
     const blur = () => select(hovered());
@@ -155,12 +167,14 @@ export function DependencyLines({
     );
     panel?.addEventListener("scroll", scroll);
     matrix.addEventListener("mouseover", over);
+    matrix.addEventListener("mousemove", over);
     matrix.addEventListener("focusin", focus);
     matrix.addEventListener("mouseleave", leave);
     matrix.addEventListener("focusout", blur);
     return () => {
       panel?.removeEventListener("scroll", scroll);
       matrix.removeEventListener("mouseover", over);
+      matrix.removeEventListener("mousemove", over);
       matrix.removeEventListener("focusin", focus);
       matrix.removeEventListener("mouseleave", leave);
       matrix.removeEventListener("focusout", blur);

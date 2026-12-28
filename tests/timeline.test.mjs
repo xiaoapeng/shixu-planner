@@ -205,6 +205,97 @@ test("隐藏休息日时按工作日定位、平移和缩放，保留周末补�
     win.dates,
   );
 });
+test("折叠空档只保留一格，左右拖动、里程碑与阶段按同一列定位", () => {
+  const span = { first: "2027-01-04", count: 12 };
+  const gaps = [
+    { first: "2027-01-05", last: "2027-01-08" },
+    { first: "2027-01-12", last: "2027-01-14" },
+  ];
+  const cal = { "2027-01-06": false, "2027-01-09": true };
+  for (const calendar of [cal, null]) {
+    const win = dateWindow(span, calendar, gaps);
+    assert.deepEqual(win.dates, [
+      "2027-01-04",
+      "2027-01-05",
+      "2027-01-09",
+      ...(calendar ? [] : ["2027-01-10"]),
+      "2027-01-11",
+      "2027-01-12",
+      "2027-01-15",
+    ]);
+    assert.equal(win.gapAt("2027-01-04"), undefined);
+    assert.equal(win.gapAt("2027-01-09"), undefined);
+    for (const gap of gaps) {
+      for (let d = gap.first; d <= gap.last; d = add(d, 1)) {
+        assert.equal(win.gapAt(d), gap);
+        assert.equal(win.position(d), win.position(gap.first));
+        assert.equal(win.visible(d), d === gap.first);
+      }
+    }
+    win.dates.forEach((d, i) => {
+      assert.equal(win.at(i), d);
+      assert.equal(win.position(d), i);
+      win.dates.forEach((target, j) => {
+        assert.equal(win.step(d, j - i), target);
+        for (const kind of ["phase", "mark"])
+          assert.equal(win.marker(d, j - i, 0, kind), target);
+      });
+    });
+    assert.equal(win.step("2027-01-07", 0), "2027-01-07");
+    assert.equal(win.step("2027-01-07", -1), "2027-01-04");
+    assert.equal(win.step("2027-01-07", 1), "2027-01-09");
+  }
+});
+
+test("平移和缩放保留折叠列首尾和光标锚点，恢复全局时保留自然日期", () => {
+  const span = { first: "2027-01-04", count: 19 };
+  const gaps = [
+    { first: "2027-01-04", last: "2027-01-08" },
+    { first: "2027-01-18", last: "2027-01-22" },
+  ];
+  const full = { first: "2027-01-01", count: 31 };
+  for (const calendar of [null, {}]) {
+    const win = dateWindow(span, calendar, gaps);
+    assert.equal(
+      win.at(win.dates.length),
+      calendar ? "2027-01-25" : "2027-01-23",
+    );
+    for (const n of [-4, -1, 1, 4]) {
+      const next = dateWindow(win.pan(n), calendar, gaps);
+      assert.deepEqual(next.dates, win.dates.map((_, i) => win.at(i + n)));
+    }
+    for (const ratio of [0, 0.2, 0.5, 0.9, 1]) {
+      const pick = (dates) =>
+        dates[Math.min(dates.length - 1, Math.floor(dates.length * ratio))];
+      const zoom = win.zoom(1, ratio, full.count, full, 2);
+      const next = dateWindow(zoom, calendar, gaps);
+      assert.equal(next.dates.length, Math.round(win.dates.length / 2));
+      assert.equal(pick(next.dates), pick(win.dates));
+      if (ratio === 1)
+        assert.equal(add(zoom.first, zoom.count - 1), gaps[1].last);
+      assert.deepEqual(win.zoom(-1, ratio, full.count, full, 0.1), full);
+    }
+  }
+});
+
+test("折叠边界和极端手势不会越过允许年份，整窗一格仍可缩小", () => {
+  for (const first of ["2000-01-01", "2099-12-22"]) {
+    const span = { first, count: 10 };
+    const gap = { first, last: add(first, 9) };
+    const win = dateWindow(span, null, [gap]);
+    assert.deepEqual(win.dates, [first]);
+    assert.equal(win.step(first, -99999), "2000-01-01");
+    assert.equal(win.step(first, 99999), "2099-12-31");
+    assert.deepEqual(win.zoom(1, 0.5, 31, undefined, 20), span);
+    assert.ok(win.zoom(-1, 0.5, 31).count > span.count);
+    for (const n of [-99999, 99999]) {
+      const next = win.pan(n);
+      assert.ok(next.first >= "2000-01-01");
+      assert.ok(add(next.first, next.count - 1) <= "2099-12-31");
+    }
+  }
+});
+
 test("整段休假、年界、月度人力和全局刻度能处理隐藏日", () => {
   const empty = { first: "2027-01-02", count: 2 };
   const win = dateWindow(empty, {});

@@ -46,16 +46,25 @@ export function trackDrag(
     },
     options,
   );
-  const finish = (e: PointerEvent) => {
-    if (e.pointerId !== pointerId) return;
+  const cancel = () => {
     controller.abort();
     stop();
-    if (e.type !== "pointerup") return;
-    measure(e);
     if (moved || vertical) suppressClick(el);
+    if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
+  };
+  const finish = (e: PointerEvent) => {
+    if (e.pointerId !== pointerId) return;
+    measure(e);
+    cancel();
+    if (e.type !== "pointerup") return;
     if (moved) drop(e.clientX, e.clientY);
   };
+  const doc = el.ownerDocument;
+  doc.defaultView?.addEventListener("blur", cancel, options);
+  doc.addEventListener("visibilitychange", cancel, options);
   el.addEventListener("pointerup", finish, options);
   el.addEventListener("pointercancel", finish, options);
   el.addEventListener("lostpointercapture", finish, options);
+  // Detached nodes no longer receive the capture-loss event themselves.
+  doc.addEventListener("lostpointercapture", finish, options);
 }
