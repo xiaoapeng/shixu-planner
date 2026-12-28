@@ -1,3 +1,4 @@
+import { TaskPath } from "./TaskPath";
 import { GapButton, useScheduleGaps } from "./ScheduleGaps";
 import { useScheduleDivider } from "./ScheduleDivider";
 import "./ScheduleLayout.css";
@@ -38,6 +39,8 @@ import {
   TriangleAlert,
   Expand,
   Shrink,
+  ListChecks,
+  ListTree,
   Rows3,
   Rows2,
   Undo2,
@@ -111,6 +114,8 @@ type Drag = {
 import { DependencyLines } from "./DependencyLines";
 import { groupSchedule } from "../domain/dependencies";
 type MatrixProps = {
+  tasksOnly: boolean;
+  hierarchy: ReturnType<typeof indexTree>;
   tree: boolean;
   viewport: React.RefObject<HTMLDivElement | null>;
   rows: (TreeNode | Item[])[];
@@ -130,7 +135,12 @@ function headerBottom(panel: HTMLElement) {
 class MatrixViewport extends React.Component<MatrixProps> {
   getSnapshotBeforeUpdate(previous: MatrixProps): RowAnchor {
     const panel = this.props.viewport.current;
-    if (previous.tree === this.props.tree || !panel?.scrollTop) return null;
+    if (
+      !panel?.scrollTop ||
+      (previous.tree === this.props.tree &&
+        previous.tasksOnly === this.props.tasksOnly)
+    )
+      return null;
     const top = headerBottom(panel);
     for (const row of panel.querySelectorAll<HTMLElement>("[data-rel-row]")) {
       // The spanning group shares its vertical range with the task rows.
@@ -148,11 +158,30 @@ class MatrixViewport extends React.Component<MatrixProps> {
   componentDidUpdate(_prev: MatrixProps, _state: unknown, anchor: RowAnchor) {
     const panel = this.props.viewport.current;
     if (!panel || !anchor) return;
-    const index = this.props.rows.findIndex((row) =>
+    const { rows, hierarchy } = this.props;
+    const node = hierarchy.byId.get(anchor.id);
+    // Follow the same leaf through packed rows, or its nearest visible
+    // ancestor when the user returns to a collapsed branch.
+    const ids = new Set([anchor.id]);
+    if (this.props.tasksOnly && node?.feature)
+      for (const t of node.leaves) ids.add(t.id);
+    let index = rows.findIndex((row) =>
       Array.isArray(row)
-        ? row.some((i) => i.task.id === anchor.id)
-        : row.id === anchor.id,
+        ? row.some((i) => ids.has(i.task.id))
+        : ids.has(row.id),
     );
+    if (index < 0 && node) {
+      const parents = new Set<string>();
+      for (
+        let n = hierarchy.byId.get(node.parentId);
+        n;
+        n = hierarchy.byId.get(n.parentId)
+      )
+        parents.add(n.id);
+      index = rows.findLastIndex(
+        (row) => !Array.isArray(row) && parents.has(row.id),
+      );
+    }
     if (index < 0) return;
     const target = panel.querySelectorAll("[data-rel-row]").item(index);
     if (!target) return;
@@ -187,6 +216,7 @@ function shortVariance(
   return (delta > 0 ? "+" : "") + delta + unit;
 }
 function PlanLabel({
+  path,
   start,
   comparisonNote,
   risk,
@@ -197,6 +227,7 @@ function PlanLabel({
   description,
   release,
 }: {
+  path?: string;
   start?: string;
   comparisonNote?: string;
   release?: ReturnType<typeof releaseDates>;
@@ -213,7 +244,7 @@ function PlanLabel({
     <span
       className="planLabel"
       title={[
-        name,
+        path || name,
         start && "计划开始 " + start,
         label,
         due ? caption + " " + due : "交期待定",
@@ -376,6 +407,9 @@ export function Schedule() {
     [located, locate] = useState(""),
     [showOverheads, setShowOverheads] = useState(false),
     [closedSearch, closeSearchGroup] = useState(""),
+    [only, setOnly] = useState(
+      () => localStorage.getItem("sx-tasks-only") === "true",
+    ),
     [compact, stack] = useState(
       () => localStorage.getItem("sx-compact") === "true",
     ),
@@ -417,6 +451,14 @@ export function Schedule() {
     divider,
   } = useScheduleDivider(scroll);
   const tree = view === "特性树";
+  // An explicit jump from the workload chart must still reveal a reservation.
+  const tasksOnly = !tree && only && !m.items.get(focus)?.overhead;
+  function toggleTasks() {
+    if (focus) clearFocus();
+    locate("");
+    setOnly(!tasksOnly);
+    localStorage.setItem("sx-tasks-only", String(!tasksOnly));
+  }
   // Project comparison is a view preference. It must never end up in a
   // draft, a drag update or an exported copy of the team's plan.
   const [originalFor, showOriginalFor] = useState("");
@@ -582,9 +624,12 @@ export function Schedule() {
   const list = hierarchy.rows.flatMap((n) =>
     n.task ? [displayItems.get(n.id)!] : [],
   );
-  const overheads = tree
-    ? []
-    : [...m.items.values()].filter((i) => i.project.id === p.id && i.overhead);
+  const overheads =
+    tree || tasksOnly
+      ? []
+      : [...m.items.values()].filter(
+          (i) => i.project.id === p.id && i.overhead,
+        );
   const displayed = [...list, ...overheads];
   const outsideCount =
     displayed.filter((i) =>
@@ -647,7 +692,9 @@ export function Schedule() {
     ),
   );
   const matches = new Set(filterItems(facts, filter).map((r) => r.id));
+  const publicFilterHidden = tasksOnly && filter.type?.includes("公共投入");
   const filterProps = {
+    tasksOnly,
     rows: facts,
     total: displayed.length,
     matched: matches.size,
@@ -665,13 +712,17 @@ export function Schedule() {
     (overheadSearch ? closedSearch !== overheadSearch : showOverheads) ||
     reservations.some((i) => i.task.id === focus);
   const showing = focus ? ancestors(focus) : null;
-  const visible = outline(
-    hierarchy,
-    showing ? fold.filter((id) => !showing.has(id)) : fold,
-    matchName,
-    (t) => matches.has(t.id),
-    !hasFilters,
-  );
+  // matches already includes the descendants of matching summary names.
+  // Do not change either of the two sets of collapsed groups.
+  const visible = tasksOnly
+    ? hierarchy.rows.filter((n) => n.task && matches.has(n.id))
+    : outline(
+        hierarchy,
+        showing ? fold.filter((id) => !showing.has(id)) : fold,
+        matchName,
+        (t) => matches.has(t.id),
+        !hasFilters,
+      );
   // In compact mode keep the located item in its own row after the flash ends.
   const separate = focus || located;
   // Only visible subgroups need a separate heading. A filtered branch can
@@ -1027,8 +1078,11 @@ export function Schedule() {
     } else trackDrag(e, onMove, onDrop, stop);
   }
   const showLocated = React.useEffectEvent((id: string) => {
-    revealPath(id);
-    if (m.items.get(id)?.overhead) setShowOverheads(true);
+    if (!tasksOnly) revealPath(id);
+    if (m.items.get(id)?.overhead) {
+      setOnly(false);
+      setShowOverheads(true);
+    }
     locate(id);
     const panel = scroll.current;
     const target = panel?.querySelector<HTMLElement>(".nodeTitle.highlight");
@@ -1206,7 +1260,7 @@ export function Schedule() {
     const release = ghost?.release ?? i.release;
     const continued = !ghost ? breaks.continuations.get(t.id) : undefined;
     const tip = [
-      t.name,
+      tasksOnly ? pathOf(hierarchy, t.id) : t.name,
       taskOwner(t, person?.name),
       taskMeasure(t, amount),
       unassigned && "待分配，不占用人力",
@@ -1713,6 +1767,10 @@ export function Schedule() {
   function leafRow(lane: Item[], n: number) {
     const node = hierarchy.byId.get(lane[0].task.id)!;
     const f = lane[0].feature;
+    const previous = rows[n - 1];
+    const boundary =
+      tasksOnly && Array.isArray(previous) && previous[0].feature.id !== f.id;
+    const path = tasksOnly ? pathOf(hierarchy, node.id) : undefined;
     const i = lane[0],
       t = i.task,
       person = m.people.get(t.owner),
@@ -1748,6 +1806,7 @@ export function Schedule() {
       <div
         className={
           "row child" +
+          (boundary ? " groupBoundary" : "") +
           (dual ? " withDelivery dualRow" : tracked ? " withDelivery" : "")
         }
         key={t.id}
@@ -1757,7 +1816,11 @@ export function Schedule() {
       >
         {!tree && past && lane.map(pastRange)}
         <div
-          className={"side nodeTitle" + (focus === t.id ? " highlight" : "")}
+          className={
+            "side nodeTitle" +
+            (tasksOnly ? " taskTitle c" + f.color : "") +
+            (focus === t.id ? " highlight" : "")
+          }
         >
           {tree && controls.handle(node)}
           {lane.length === 1 ? (
@@ -1774,7 +1837,7 @@ export function Schedule() {
                   : "")
               }
               title={
-                t.name +
+                (path || t.name) +
                 " · " +
                 taskOwner(t, person?.name) +
                 " · " +
@@ -1786,9 +1849,10 @@ export function Schedule() {
                   pointer(e, { kind: "task", item: t, handle: "title" });
               }}
             >
-              {!tree && <span className="branch" />}
-              {badge(node)}
+              {!tree && !tasksOnly && <span className="branch" />}
+              {!tasksOnly && badge(node)}
               <PlanLabel
+                path={path}
                 risk={
                   warning(t) ??
                   (t.mode === "event"
@@ -1819,12 +1883,15 @@ export function Schedule() {
             </button>
           ) : (
             <button className="childName" onClick={() => stack(false)}>
-              <span className="branch" />
+              {!tasksOnly && <span className="branch" />}
               <PlanLabel
                 name={"排期 " + (n + 1) + " · " + lane.length + " 项"}
                 info={info}
               />
             </button>
+          )}
+          {tasksOnly && (
+            <TaskPath tree={hierarchy} lane={lane} narrow={sideWidth < 258} />
           )}
           {!tree && execution}
           {tree && edit && s.featureTree && (
@@ -2050,11 +2117,11 @@ export function Schedule() {
             </div>
             {toolsOpen && (
               <small className="mobileOnly gestureHint">
-                横向滑动平移 · 双指缩放
+                横滑平移 · 双指缩放
                 {edit
                   ? overview
                     ? " · 放大后长按改期"
-                    : " · 点击日期添加 · 长按改期"
+                    : " · 点日期添加 · 长按改期"
                   : " · 只读"}
               </small>
             )}
@@ -2106,10 +2173,18 @@ export function Schedule() {
         )}
         {!!conflict.length && (
           <button
-            title="此项目有冲突的执行项和公共投入数量"
+            title={
+              tree || tasksOnly
+                ? "此项目有冲突的执行项数量"
+                : "此项目有冲突的执行项和公共投入数量"
+            }
             className="warning"
             onClick={() =>
-              open("conflicts", undefined, tree ? "features" : undefined)
+              open(
+                "conflicts",
+                undefined,
+                tree || tasksOnly ? "features" : undefined,
+              )
             }
           >
             <TriangleAlert />
@@ -2121,7 +2196,7 @@ export function Schedule() {
           <button
             className={
               "plain mobileOnly viewButton" +
-              (locked || showRest || compact || breaks.gaps.length
+              (locked || showRest || tasksOnly || compact || breaks.gaps.length
                 ? " blue"
                 : "")
             }
@@ -2132,7 +2207,21 @@ export function Schedule() {
           </button>
         )}
         {!tree && (
-          <div className="axisTools">
+          <div className="axisTools" role="group" aria-label="时间轴布局">
+            <button
+              className="icon onlyTasks"
+              aria-label="仅执行项"
+              title={
+                tasksOnly
+                  ? "关闭仅执行项，恢复分组"
+                  : "仅执行项 · 展开各级任务，隐藏汇总和公共投入"
+              }
+              aria-pressed={tasksOnly}
+              onClick={toggleTasks}
+            >
+              <ListChecks />
+              <span className="mobileOnly">仅执行项</span>
+            </button>
             <button
               className={"icon compactButton " + (compact ? "blue" : "")}
               aria-label={compact ? "展开为单行" : "自动紧凑排列"}
@@ -2175,7 +2264,13 @@ export function Schedule() {
         </button>
       </div>
       <SelectedFilters {...filterProps} />
-      <MatrixViewport tree={tree} viewport={scroll} rows={rows}>
+      <MatrixViewport
+        tree={tree}
+        tasksOnly={tasksOnly}
+        hierarchy={hierarchy}
+        viewport={scroll}
+        rows={rows}
+      >
         <div
           className="matrix"
           data-columns={!tree && split ? "split" : undefined}
@@ -2237,21 +2332,33 @@ export function Schedule() {
           <div className="matrixHead">
             <div className="row datesRow" {...(tree ? controls.props("") : {})}>
               <div className="side" ref={left}>
-                <button
-                  className="plain"
-                  onClick={() => {
-                    if (focus) clearFocus();
-                    foldSet(fold.length ? [] : p.features.map((f) => f.id));
-                  }}
-                  title="全部折叠或展开"
-                  aria-label="特性名称"
-                >
-                  {fold.length ? <ChevronsUpDown /> : <ChevronsDownUp />}
-                  <span>
-                    特性<span className="nameSuffix">名称</span>
-                  </span>
-                </button>
-                {edit && (
+                {tasksOnly ? (
+                  <button
+                    className="plain returnGroups"
+                    title="恢复分组"
+                    aria-label="恢复分组"
+                    onClick={toggleTasks}
+                  >
+                    <ListTree />
+                    <span>执行项</span>
+                  </button>
+                ) : (
+                  <button
+                    className="plain"
+                    onClick={() => {
+                      if (focus) clearFocus();
+                      foldSet(fold.length ? [] : p.features.map((f) => f.id));
+                    }}
+                    title="全部折叠或展开"
+                    aria-label="特性名称"
+                  >
+                    {fold.length ? <ChevronsUpDown /> : <ChevronsDownUp />}
+                    <span>
+                      特性<span className="nameSuffix">名称</span>
+                    </span>
+                  </button>
+                )}
+                {edit && !tasksOnly && (
                   <button
                     title="新建根汇总"
                     aria-label={s.featureTree ? "汇总" : "L2"}
@@ -2593,22 +2700,38 @@ export function Schedule() {
           )}
           {!visible.length && !reservations.length && (
             <div className="noRows">
-              {!hierarchy.rows.length ? "尚未添加特性" : "暂无匹配的特性"}
-              {edit && !hierarchy.rows.length ? (
-                <button
-                  title="新建根汇总"
-                  className="plain blue"
-                  onClick={() => open("feature")}
-                >
-                  添加汇总节点
-                </button>
+              {tasksOnly && (publicFilterHidden || !list.length) ? (
+                <>
+                  {publicFilterHidden ? "仅执行项已隐藏公共投入" : "暂无执行项"}
+                  <button className="plain blue" onClick={toggleTasks}>
+                    显示分组
+                  </button>
+                </>
+              ) : edit && !hierarchy.rows.length ? (
+                <>
+                  尚未添加特性
+                  <button
+                    title="新建根汇总"
+                    className="plain blue"
+                    onClick={() => open("feature")}
+                  >
+                    添加汇总节点
+                  </button>
+                </>
               ) : (
-                <button
-                  className="plain blue"
-                  onClick={() => filterProps.change({}, "")}
-                >
-                  清除筛选
-                </button>
+                <>
+                  {tasksOnly
+                    ? "暂无匹配的执行项"
+                    : !hierarchy.rows.length
+                      ? "尚未添加特性"
+                      : "暂无匹配的特性"}
+                  <button
+                    className="plain blue"
+                    onClick={() => filterProps.change({}, "")}
+                  >
+                    清除筛选
+                  </button>
+                </>
               )}
             </div>
           )}

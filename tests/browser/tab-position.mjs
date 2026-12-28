@@ -133,6 +133,24 @@ try {
       assert.equal(await firstVisible(), anchor, "时间轴切换后首条特性变了");
       await press(btn("特性树"));
       assert.equal(await firstVisible(), anchor, "特性树切换后首条特性变了");
+      await press(btn("时间轴"));
+      await press(btn("视图"));
+      const sibling = page.locator(".child[data-rel-row]").nth(4);
+      await sibling.evaluate((el) => {
+        const panel = el.closest(".scroll");
+        const bottom = Math.max(
+          ...[".matrixHead", ".datesRow"].map(
+            (q) => panel.querySelector(q).getBoundingClientRect().bottom,
+          ),
+        );
+        panel.scrollTop += el.getBoundingClientRect().top - bottom + 5;
+      });
+      const leaf = await firstVisible();
+      assert.equal(leaf, await sibling.getAttribute("data-rel-row"));
+      await press(btn("仅执行项"));
+      assert.equal(await firstVisible(), leaf, "切换仅执行项后首条任务变了");
+      await press(btn("仅执行项"));
+      assert.equal(await firstVisible(), leaf, "恢复分组后首条任务变了");
     }
     await page.close();
     console.log(width + "px 编辑页签、滚动与返回 OK");

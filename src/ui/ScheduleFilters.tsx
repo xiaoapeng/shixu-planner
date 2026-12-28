@@ -13,6 +13,7 @@ import { duplicateNames } from "./Binding";
 import "./ScheduleFilters.css";
 
 type Props = {
+  tasksOnly: boolean;
   rows: ScheduleRow[];
   total: number;
   matched: number;
@@ -26,7 +27,7 @@ const labels: Record<Dimension, string> = {
   type: "事项类型",
   progress: "执行反馈",
 };
-function useOptions(rows: ScheduleRow[]) {
+function useOptions(rows: ScheduleRow[], tasksOnly: boolean) {
   const { s, view, filter, edit } = usePlan();
   const duplicates = duplicateNames(s.data.people);
   const owners = new Set(rows.map((r) => r.owner));
@@ -45,7 +46,12 @@ function useOptions(rows: ScheduleRow[]) {
       ...(s.planning ? ["前置冲突", "依赖待定", "锁定排期"] : []),
     ],
     type: s.resources
-      ? ["工作", "事件", "等待", ...(view === "时间轴" ? ["公共投入"] : [])]
+      ? [
+          "工作",
+          "事件",
+          "等待",
+          ...(view === "时间轴" && !tasksOnly ? ["公共投入"] : []),
+        ]
       : [],
     progress:
       s.work && (edit || s.work.person)
@@ -78,11 +84,17 @@ function useOptions(rows: ScheduleRow[]) {
   return { options, label };
 }
 
-export function ScheduleFilters({ rows, matched, total, change }: Props) {
+export function ScheduleFilters({
+  tasksOnly,
+  rows,
+  matched,
+  total,
+  change,
+}: Props) {
   const { filter, query, view, s, edit } = usePlan();
   const [open, show] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const { options, label } = useOptions(rows);
+  const { options, label } = useOptions(rows, tasksOnly);
   const fields = Object.keys(labels) as Dimension[];
   const count = Object.values(filter).flat().length + Number(!!query.trim());
   function close() {
@@ -194,9 +206,14 @@ export function ScheduleFilters({ rows, matched, total, change }: Props) {
                   </section>
                 );
               })}
-              {view === "特性树" && filter.type?.includes("公共投入") && (
-                <p className="hint">公共投入仅在时间轴中展示。</p>
-              )}
+              {(view === "特性树" || tasksOnly) &&
+                filter.type?.includes("公共投入") && (
+                  <p className="hint">
+                    {tasksOnly
+                      ? "关闭「仅执行项」即可查看公共投入。"
+                      : "公共投入仅在时间轴中展示。"}
+                  </p>
+                )}
             </div>
             <footer className="filterFooter">
               <button
@@ -220,9 +237,15 @@ export function ScheduleFilters({ rows, matched, total, change }: Props) {
   );
 }
 
-export function SelectedFilters({ rows, matched, total, change }: Props) {
+export function SelectedFilters({
+  tasksOnly,
+  rows,
+  matched,
+  total,
+  change,
+}: Props) {
   const { filter, query } = usePlan();
-  const { label } = useOptions(rows);
+  const { label } = useOptions(rows, tasksOnly);
   if (!query.trim() && !Object.keys(filter).length) return null;
   return (
     <div className="filterSummary">

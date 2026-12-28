@@ -43,7 +43,7 @@
     height: 54px;
   }
 }
-@media (681px <= width < 1150px) {
+@media (681px <= width < 1260px) {
   .schedulePage .sheet .toolbar {
     gap: 5px;
     padding-inline: 8px;
@@ -59,7 +59,12 @@
     min-width: 32px;
   }
 }
-@media (921px <= width < 1090px) {
+@media (921px <= width < 1120px) {
+  .schedulePage .sheet .toolbar .segments button {
+    padding-inline: 5px;
+    min-width: 29px;
+  }
+  .schedulePage .sheet .toolbar .filterMenu > button svg,
   .schedulePage .sheet .toolbar .baselineButton svg {
     display: none;
   }
