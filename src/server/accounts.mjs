@@ -29,9 +29,13 @@ export async function signOut(db, key) {
     );
   }
 }
-export async function authenticate(db, { mode, name, password, code = "" }) {
+export async function authenticate(
+  db,
+  { mode, name, password, code = "", repeat, note = "" },
+  priorReceipt = "",
+) {
   check(
-    ["login", "register"].includes(mode) &&
+    ["login", "register", "apply"].includes(mode) &&
       typeof name === "string" &&
       typeof code === "string",
     "请检查账号和邀请码",
@@ -53,24 +57,93 @@ export async function authenticate(db, { mode, name, password, code = "" }) {
     "密码需 9–128 位",
   );
   const registering = mode === "register";
+  const applying = mode === "apply";
+  if (applying) {
+    check(!code && password === repeat, "请确认两次密码一致");
+    check(
+      typeof note === "string" && note.length <= 120 && !/\p{Cc}/u.test(note),
+      "申请说明最多 120 字，请勿输入控制字符",
+    );
+  }
   const invite = code.trim() ? await fingerprint(code.trim()) : "";
   const findInvite =
     "SELECT id FROM security WHERE id LIKE 'invite-%' AND value=? AND expiry>?";
   if (registering || invite)
     check(invite && (await db.one(findInvite, invite, Date.now())), invalid);
   const id = "account-" + name.toLowerCase();
+  const pendingId = "signup-" + name.toLowerCase();
   const record = await db.one("SELECT value FROM security WHERE id=?", id);
-  const account = record && JSON.parse(record.value);
+  const pending =
+    mode === "login" &&
+    !record &&
+    (await db.one(
+      "SELECT value FROM security WHERE id=? AND expiry>?",
+      pendingId,
+      Date.now(),
+    ));
+  const account = record
+    ? JSON.parse(record.value)
+    : pending && JSON.parse(pending.value);
   if (registering)
     check(!account, "账号已存在，请登录并填写邀请码，或更换账号");
-  const salt = account?.salt ?? secret();
+  const salt = applying ? secret() : (account?.salt ?? secret());
   const hash = await memberHash(password, salt);
+  if (applying) {
+    const receipt = secret();
+    const digest = await fingerprint(receipt);
+    const previous = priorReceipt && (await fingerprint(priorReceipt));
+    const result = db.transaction((sql) => {
+      const at = Date.now();
+      sql
+        .prepare(
+          "DELETE FROM security WHERE (id LIKE 'signup-%' OR id LIKE 'review-result-%') AND expiry<=?",
+        )
+        .run(at);
+      // A second submission in the same browser must not lose its original receipt.
+      if (
+        previous &&
+        sql
+          .prepare(
+            "SELECT 1 FROM security WHERE id=? AND json_extract(value,'$.digest')=?",
+          )
+          .get(pendingId, previous)
+      )
+        return priorReceipt;
+      check(
+        sql
+          .prepare(
+            "SELECT count(*) AS n FROM security WHERE id LIKE 'signup-%'",
+          )
+          .get().n < 200,
+        "待审核申请已满，请联系管理员处理或使用邀请码",
+        429,
+      );
+      // Return the same acknowledgement for duplicates. Never replace a pending
+      // password or expose an existing account through the public form.
+      const value = JSON.stringify({
+        user: { id: "member-" + randomUUID(), name },
+        salt,
+        hash: hash.toString("hex"),
+        at,
+        note: note.trim(),
+        digest,
+      });
+      sql
+        .prepare(
+          "INSERT OR IGNORE INTO security SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM security WHERE id=?)",
+        )
+        .run(pendingId, value, at + 7 * 86400000, id);
+      return receipt;
+    });
+    return { pending: true, receipt: result };
+  }
   if (!registering)
     check(
       account && timingSafeEqual(hash, Buffer.from(account.hash, "hex")),
       "账号或密码错误",
       401,
     );
+  check(!pending, "注册申请正在等待管理员审核，请稍后再登录", 403);
   const user = account?.user ?? { id: "member-" + randomUUID(), name };
   const temporary = account?.temporaryUntil;
   if (temporary) {
@@ -90,7 +163,7 @@ export async function authenticate(db, { mode, name, password, code = "" }) {
     const add = sql.prepare("INSERT INTO security VALUES (?,?,?)");
     const ticket = invite && sql.prepare(findInvite).get(invite, now);
     if (invite) check(ticket, invalid);
-    if (registering)
+    if (registering) {
       check(
         sql
           .prepare("INSERT OR IGNORE INTO security VALUES (?,?,0)")
@@ -99,7 +172,8 @@ export async function authenticate(db, { mode, name, password, code = "" }) {
         "账号已存在，请登录",
         409,
       );
-    else {
+      sql.prepare("DELETE FROM security WHERE id=?").run(pendingId);
+    } else {
       // Hash verification yielded. Never issue a session for a replaced credential.
       check(
         sql

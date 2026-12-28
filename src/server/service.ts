@@ -198,11 +198,16 @@ export async function handle(
     const pat = bearer ? await resolveToken(db, bearer) : null;
     if (pat) {
       user = pat.user;
-      check(
-        tokenOperations.includes(b.op),
-        "该请求仅支持网页身份验证",
-        403,
-      );
+      if (pat.personal)
+        check(
+          localAccounts &&
+            user.id.startsWith("member-") &&
+            ["read", "write"].includes(pat.scope) &&
+            b.op !== "join",
+          "个人 Token 仅可访问本人已加入的工作组",
+          403,
+        );
+      check(tokenOperations.includes(b.op), "该请求仅支持网页身份验证", 403);
       if (pat.scope === "read")
         check(
           [
@@ -367,11 +372,15 @@ export async function handle(
         user,
         admin,
         setup,
-        groups: rows.map((r) => ({
-          id: r.id,
-          name: r.name,
-          joined: JSON.parse(r.members).some((m: Member) => m.id === user!.id),
-        })),
+        groups: rows
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            joined: JSON.parse(r.members).some(
+              (m: Member) => m.id === user!.id,
+            ),
+          }))
+          .filter((g) => !pat?.personal || g.joined),
       });
     }
     const row = await db.one<{
@@ -579,7 +588,7 @@ export async function handle(
             !pat &&
             target.id !== user.id &&
             target.id.startsWith("member-"),
-          "只能移除其他受邀账号",
+          "只能移除本组的其他普通账号",
           403,
         );
         members.splice(members.indexOf(target), 1);

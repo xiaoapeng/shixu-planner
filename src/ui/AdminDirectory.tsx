@@ -240,7 +240,7 @@ export default function AdminDirectory({
           {!(users ? filtered : shown).length && (
             <p className="hint directoryEmpty">
               {users && !accounts.length
-                ? "暂无注册账号。新用户可凭邀请码注册。"
+                ? "暂无注册账号。新用户可提交注册申请或凭邀请码注册。"
                 : query.trim()
                   ? "没有匹配结果，请尝试其他关键词。"
                   : users
@@ -408,7 +408,7 @@ function DirectoryForm({
         ) : none ? (
           <p className="hint">
             {!accounts.length
-              ? "暂无可添加的账号，请先邀请新用户注册。"
+              ? "暂无可添加的账号，请先审批注册申请或邀请新用户注册。"
               : action.kind === "forAccount"
                 ? "此账号已加入全部工作组。"
                 : "所有注册账号都已加入本组。"}

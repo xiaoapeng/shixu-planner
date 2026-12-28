@@ -1,5 +1,15 @@
 # 验收清单
 
+## 独立版 IPv6 入口
+
+- 运行 `tests/ipv6.test.mjs` 和 `tests/mobile.test.mjs`。使用回环地址、临时证书和内存库核对域名、来源、初始化隔离、登录与退出、版本及数据校验。仅未携带凭据的首页 GET 允许同名 SNI 与省略端口的 Host，其他访问仍要求完整域名及端口。
+- 分别核对电脑、手机和 IPv6 监听地址。外网验收从独立 IPv6 网络只读取公开登录页，核对状态、页面标题和证书指纹。单独记录是否受浏览器信任。
+
+## 注册审核和个人 AI Token
+
+- 用 `registration.test.mjs` 验证旧库重开、原账号和邀请、审批事务失败回滚、过期和重复审批。用 `member-token.test.mjs`、`passwords.test.mjs` 和 `mobile.test.mjs` 验证成员权限实时变化、禁止自行入组、HTTPS 凭据隔离、改密或撤销后立即失效。
+- 运行 `node --experimental-strip-types tests/browser/registration.mjs`，覆盖手机申请、同浏览器查结果、管理员审批前切换组版本、拒绝、已有邀请、只读入组、个人 Token 一次显示与撤销。另跑 admin-directory、passwords 和 collaboration 确认既有授权、密码和协作流程。
+
 ## 人力缺口与管理员目录
 
 - 用 gapTrend 与浏览器 gap-trend 验证项目和整组的月季人日守恒、同日叠加与错峰、跨年空月、调休与零工作日。检查只读账号切换周期和项目、最近缺口与历史峰值定位、逐日滑动、明细与摘要，验证键盘和 320px 触摸。

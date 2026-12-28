@@ -43,6 +43,7 @@ type Responses = {
   publish: State;
   snapshot: State;
   list: {
+    user: { id: string };
     groups: { id: string; name: string; joined: boolean }[];
     mobile?: State["mobile"];
     localAccounts?: boolean;
@@ -106,9 +107,9 @@ type Requests = {
       | { remove: true }
       | { manager: boolean; projects: string[] }
     );
-  tokens: undefined;
-  revoke: { id: string };
-  mint: { name: string; scope: string; days: number };
+  tokens: { viewer: string };
+  revoke: { viewer: string; id: string };
+  mint: { viewer: string; name: string; scope: string; days: number };
   unlock: { password: string };
   logout: undefined;
 };

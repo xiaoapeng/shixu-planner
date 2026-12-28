@@ -12,20 +12,40 @@ export async function fingerprint(key: string) {
   ).join("");
 }
 export async function resolveToken(db: Store, key: string) {
+  const personal = key.startsWith("sx_member_");
   const row = await db.one<{ value: string }>(
     "SELECT value FROM security WHERE id=? AND expiry>?",
-    "pat-" + (await fingerprint(key)),
+    (personal ? "member-pat-" : "pat-") + (await fingerprint(key)),
     Date.now(),
   );
   check(row, "Token 无效、已撤销或已过期", 401);
-  return JSON.parse(row.value) as { user: User; scope: string; name: string };
+  const value = JSON.parse(row.value) as {
+    user: User;
+    scope: string;
+    name: string;
+  };
+  return { ...value, personal };
 }
 export async function tokens(
   db: Store,
   user: User,
   b: Record<string, unknown>,
   admin: boolean,
+  memberSession?: string,
 ) {
+  check(
+    b.viewer === undefined || b.viewer === user.id,
+    "登录账号已切换，请刷新后再管理个人 Token",
+    409,
+  );
+  // Separate keys prevent older standalone processes from accepting member
+  // credentials with the hosted self-join policy during an upgrade.
+  const prefix = memberSession ? "member-pat-" : "pat-";
+  const guard = memberSession
+    ? " AND EXISTS(SELECT 1 FROM security WHERE id=? AND expiry>? AND json_extract(value,'$.id')=?)"
+    : "";
+  const sessionArgs = () =>
+    memberSession ? [memberSession, Date.now(), user.id] : [];
   if (b.op === "mint") {
     check(
       typeof b.scope === "string" &&
@@ -35,29 +55,52 @@ export async function tokens(
         b.name.length <= 60,
       "请填写用途并选择权限",
     );
-    check(b.scope !== "admin" || admin, "管理员授权已失效", 403);
+    check(
+      b.scope !== "admin" || (admin && !memberSession),
+      "仅站点管理员可创建管理员 Token",
+      403,
+    );
     check(
       typeof b.days === "number" && [1, 7, 30, 90].includes(b.days),
       "无效的有效期",
     );
-    const key = "sx_" + uid().replaceAll("-", "") + uid().replaceAll("-", "");
-    const id = "pat-" + (await fingerprint(key));
+    const key =
+      (memberSession ? "sx_member_" : "sx_") +
+      uid().replaceAll("-", "") +
+      uid().replaceAll("-", "");
+    const id = prefix + (await fingerprint(key));
     const value = JSON.stringify({ user, scope: b.scope, name: b.name.trim() });
     const expiry = Date.now() + b.days * 86400000;
-    await db.write("INSERT INTO security VALUES (?,?,?)", id, value, expiry);
+    check(
+      await db.write(
+        "INSERT INTO security SELECT ?,?,? WHERE 1" + guard,
+        id,
+        value,
+        expiry,
+        ...sessionArgs(),
+      ),
+      "会话已失效，请重新登录",
+      401,
+    );
     return { key, expiry };
   }
   if (b.op === "revoke") {
-    check(typeof b.id === "string" && b.id.startsWith("pat-"), "编号错误");
+    check(typeof b.id === "string" && b.id.startsWith(prefix), "编号错误");
     await db.write(
-      "DELETE FROM security WHERE id=? AND json_extract(value,'$.user.id')=?",
+      "DELETE FROM security WHERE id=? AND json_extract(value,'$.user.id')=?" +
+        guard,
       b.id,
       user.id,
+      ...sessionArgs(),
     );
   }
   const rows = await db.all<{ id: string; value: string; expiry: number }>(
-    "SELECT * FROM security WHERE id LIKE 'pat-%' AND json_extract(value,'$.user.id')=? ORDER BY expiry DESC",
+    "SELECT * FROM security WHERE id LIKE ? AND json_extract(value,'$.user.id')=?" +
+      guard +
+      " ORDER BY expiry DESC",
+    prefix + "%",
     user.id,
+    ...sessionArgs(),
   );
   return {
     tokens: rows.map((r) => ({

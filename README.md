@@ -24,7 +24,7 @@ npm run standalone
 独立版使用 SQLite，默认数据库为 `data/plans.sqlite`。前端没有改动时，再次启动可直接运行 `node --experimental-strip-types portable/server.mjs`。升级或迁移前先按[备份与恢复演练](docs/operations.md#备份与恢复演练)保存副本。
 
 > [!IMPORTANT]
-> 电脑与手机均需登录。首次设置密码前请限制访问。手机访问请按[局域网设置](docs/environment.md#家庭局域网与邀请注册)启用独立入口并核对证书。已有账号可从「本组成员 → 添加成员」直接入组。新账号使用一次性邀请码注册。点击头像可修改密码或退出登录。成员忘记密码时请联系超级管理员[重置成员密码](docs/operations.md#重置成员密码)。建议 admin 提前[保存一次性恢复码](docs/operations.md#管理员恢复码)。公司部署请接入[身份网关](docs/environment.md#公司登录)。
+> 电脑与手机均需登录。首次设置密码前请限制访问。手机访问请按[局域网设置](docs/environment.md#家庭局域网与邀请注册)启用独立入口并核对证书。已有账号可从「本组成员 → 添加成员」直接入组。新用户可在登录页「申请注册」，由 admin [审核并分配工作组](docs/operations.md#审核注册申请)，也可凭一次性邀请码注册。点击头像可修改密码或退出登录。成员忘记密码时请联系超级管理员[重置成员密码](docs/operations.md#重置成员密码)。建议 admin 提前[保存一次性恢复码](docs/operations.md#管理员恢复码)。公司部署请接入[身份网关](docs/environment.md#公司登录)。
 
 ## 试排一次跨项目冲突
 
@@ -92,7 +92,7 @@ npm run standalone
 
 > 查询示例　「检查产品研发组中周宁在 2027 年 1 月的超载，按项目列出原因。仅预演调整，不保存。」
 
-在电脑端点击头像 →「AI 接入与个人 Token」，按[环境说明](docs/environment.md#ai-操作)安全配置 `SHIXU_TOKEN`。只查询时使用只读权限。下例从仓库根目录列出工作组。
+普通成员在电脑或手机点击头像 →「AI 接入与个人 Token」自行创建，按[环境说明](docs/environment.md#ai-操作)安全配置 `SHIXU_TOKEN`。只查询时使用只读权限。下例从仓库根目录列出工作组。
 
 ```sh
 export SHIXU_URL=http://127.0.0.1:8787

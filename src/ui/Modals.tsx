@@ -65,6 +65,8 @@ export function Groups({
     ),
     [err, E] = useState("");
   const [reload, load] = useState(0);
+  const [viewer, setViewer] = useState("");
+  const [showTokens, setShowTokens] = useState(false);
   useEffect(() => {
     let active = true;
     api("list")
@@ -73,6 +75,7 @@ export function Groups({
         E("");
         G(v.groups);
         setMobile(v.mobile);
+        setViewer(v.user.id);
         setLocal(!!v.localAccounts);
       })
       .catch((e) => {
@@ -96,6 +99,18 @@ export function Groups({
           </button>
           <a href="/login">使用邀请码加入其他工作组或切换账号</a>
         </div>
+      )}
+      {!close && mobile === "member" && (
+        <>
+          <TokenButton open={() => setShowTokens(true)} />
+          {showTokens && (
+            <Tokens
+              key={viewer}
+              viewer={viewer}
+              close={() => setShowTokens(false)}
+            />
+          )}
+        </>
       )}
       {(mobile || local) && (
         <>
@@ -146,73 +161,154 @@ export function Groups({
     </div>
   );
 }
-function Tokens() {
-  const { s } = usePlan();
-  const [items, I] = useState<
-      { id: string; name: string; scope: string; expiry: number }[]
-    >([]),
+function TokenButton({ open }: { open: () => void }) {
+  return (
+    <button className="listRow" onClick={open}>
+      <KeyRound />
+      AI 接入与个人 Token
+      <ChevronRight className="push" />
+    </button>
+  );
+}
+function Tokens({
+  viewer,
+  close,
+  admin = false,
+  localAdmin = false,
+}: {
+  close: () => void;
+  admin?: boolean;
+  viewer: string;
+  localAdmin?: boolean;
+}) {
+  const [secret, setSecret] = useState("");
+  return (
+    <Dialog title="AI 接入 · 个人 Token" close={close}>
+      <div className="body">
+        {secret ? (
+          <TokenSecret secret={secret} done={() => setSecret("")} />
+        ) : (
+          <TokenManager viewer={viewer} admin={admin} created={setSecret} />
+        )}
+        <a href="/api-guide.md" download className="plain blue">
+          <Download />
+          下载 AI 接口说明
+        </a>
+        {localAdmin && location.protocol === "https:" ? (
+          <small>
+            此管理员账号签发的 Token 仅适用于电脑本机
+            API。需要远程使用时，请登录普通成员账号创建个人 Token。
+          </small>
+        ) : (
+          <small>接口地址　{location.origin}/api/plan</small>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+function TokenSecret({ secret, done }: { secret: string; done: () => void }) {
+  const field = React.useRef<HTMLTextAreaElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(secret);
+      setCopied(true);
+      setError("");
+    } catch {
+      setCopied(false);
+      field.current?.select();
+      setError("无法自动复制，请手动复制上方的 Token。");
+    }
+  }
+  return (
+    <div className="note fields">
+      <strong role="status">仅显示一次，请立即保存，切勿分享给他人。</strong>
+      <textarea
+        ref={field}
+        aria-label="新建的个人 Token"
+        readOnly
+        autoComplete="off"
+        spellCheck={false}
+        style={{ height: "7em", fontFamily: "monospace" }}
+        value={secret}
+        onFocus={(e) => e.target.select()}
+      />
+      <div className="flex wrap">
+        <button className="btn" onClick={copy}>
+          <Copy />
+          {copied ? "已复制" : "复制 Token"}
+        </button>
+        <button className="plain" onClick={done}>
+          我已保存
+        </button>
+      </div>
+      <ErrorLine text={error} />
+    </div>
+  );
+}
+function TokenManager({
+  viewer,
+  admin,
+  created,
+}: {
+  admin: boolean;
+  created: (secret: string) => void;
+  viewer: string;
+}) {
+  const [items, I] =
+      useState<{ id: string; name: string; scope: string; expiry: number }[]>(),
     [name, N] = useState(""),
     [scope, S] = useState("read"),
     [days, D] = useState(30),
-    [secret, K] = useState(""),
     [err, E] = useState(""),
-    [copied, C] = useState(false);
-  const list = () =>
-    api("tokens")
-      .then((x) => I(x.tokens))
-      .catch((e) => E(e.message));
+    [busy, setBusy] = useState(false),
+    [reload, load] = useState(0);
+  const permission = !admin && scope === "admin" ? "read" : scope;
   useEffect(() => {
-    list();
-  }, []);
+    let active = true;
+    api("tokens", { viewer })
+      .then((x) => {
+        if (active) I(x.tokens);
+      })
+      .catch((e) => {
+        if (active) E(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reload, viewer]);
   return (
-    <div className="body">
+    <>
       <p className="hint">
-        供 AI Skill 调用项目接口。读写范围受当前账号的组内权限限制，管理员 Token
-        还可管理工作组与权限。托管私有站点另需平台访问凭据。
+        AI
+        可访问你已加入的工作组。读写范围随你的授权实时变化，选择「组内读写」也只能修改你有权编辑的内容。
+        {admin && "管理员 Token 还可管理工作组与权限。"}
+        {process.env.NEXT_PUBLIC_PORTABLE !== "true" &&
+          "托管私有站点另需平台访问凭据。"}
       </p>
-      {secret ? (
-        <div className="note">
-          <strong>仅显示一次，请立即保存</strong>
-          <textarea
-            readOnly
-            value={secret}
-            onFocus={(e) => e.target.select()}
-          />
-          <div className="flex">
-            <button
-              className="btn"
-              onClick={() =>
-                navigator.clipboard
-                  .writeText(secret)
-                  .then(() => C(true))
-                  .catch(() => E("请手动复制"))
-              }
-            >
-              <Copy />
-              {copied ? "已复制" : "复制 Token"}
-            </button>
-            <button className="plain" onClick={() => K("")}>
-              我已保存
-            </button>
-          </div>
-        </div>
-      ) : (
-        <form
-          className="fields"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              const x = await api("mint", { name, scope, days });
-              K(x.key);
-              C(false);
-              N("");
-              E("");
-              list();
-            } catch (e) {
-              E(e instanceof Error ? e.message : "操作失败");
-            }
-          }}
-        >
+      <form
+        className="fields"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!items || busy || !name.trim()) return;
+          setBusy(true);
+          E("");
+          try {
+            const x = await api("mint", {
+              viewer,
+              name: name.trim(),
+              scope: permission,
+              days,
+            });
+            created(x.key);
+          } catch (e) {
+            E(e instanceof Error ? e.message : "操作失败");
+            setBusy(false);
+          }
+        }}
+      >
+        <fieldset disabled={!items || busy}>
           <label>
             用途
             <input
@@ -225,11 +321,11 @@ function Tokens() {
           </label>
           <div className="two">
             <label>
-              权限
-              <Select value={scope} onChange={(e) => S(e.target.value)}>
+              权限上限
+              <Select value={permission} onChange={(e) => S(e.target.value)}>
                 <option value="read">只读</option>
                 <option value="write">组内读写</option>
-                {s.admin && <option value="admin">管理员</option>}
+                {admin && <option value="admin">管理员</option>}
               </Select>
             </label>
             <label>
@@ -243,43 +339,71 @@ function Tokens() {
               </Select>
             </label>
           </div>
-          <button className="primary">
+          <button className="primary" disabled={!name.trim()}>
             <KeyRound />
             创建 Token
           </button>
-        </form>
-      )}
+        </fieldset>
+      </form>
       <ErrorLine text={err} />
-      {items.map((x) => (
+      {!items &&
+        (err ? (
+          <button
+            className="btn"
+            onClick={() => {
+              E("");
+              load((n) => n + 1);
+            }}
+          >
+            重新加载 Token
+          </button>
+        ) : (
+          <small role="status">正在加载个人 Token…</small>
+        ))}
+      {items && <strong>我的 Token（{items.length}）</strong>}
+      {items?.map((x) => (
         <div className="listRow" key={x.id}>
           <div>
             {x.name}
             <br />
             <small>
-              {x.scope} · {new Date(x.expiry).toLocaleString("zh-CN")} 到期
+              {x.scope === "read"
+                ? "只读"
+                : x.scope === "write"
+                  ? "组内读写"
+                  : "管理员"}
+              {" · "}
+              {new Date(x.expiry).toLocaleString("zh-CN", {
+                timeZone: "Asia/Shanghai",
+              })}{" "}
+              到期（北京时间）
             </small>
           </div>
           <button
-            className="plain red push"
+            className="btn red push"
+            disabled={busy}
             onClick={async () => {
-              if (confirm("确认撤销 " + x.name + "？"))
-                try {
-                  I((await api("revoke", { id: x.id })).tokens);
-                } catch (e) {
-                  E(e instanceof Error ? e.message : "操作失败");
-                }
+              if (
+                busy ||
+                !confirm("确认撤销「" + x.name + "」？撤销后立即失效。")
+              )
+                return;
+              setBusy(true);
+              E("");
+              try {
+                I((await api("revoke", { id: x.id, viewer })).tokens);
+              } catch (e) {
+                E(e instanceof Error ? e.message : "操作失败");
+              } finally {
+                setBusy(false);
+              }
             }}
           >
             撤销
           </button>
         </div>
       ))}
-      <a href="/api-guide.md" download className="plain blue">
-        <Download />
-        下载 AI 接口说明
-      </a>
-      <small>接口地址　{location.origin}/api/plan</small>
-    </div>
+    </>
   );
 }
 export function Modals() {
@@ -299,6 +423,7 @@ export function Modals() {
       sourceRevision: number;
     } | null>(null);
   const close = () => open();
+  const canManageTokens = !s.mobile || s.mobile === "member";
   if (["task", "feature", "project", "person", "phase", "mark"].includes(kind))
     return (
       <FeaturePeekProvider>
@@ -341,11 +466,15 @@ export function Modals() {
     );
   if (["conflicts", "allConflicts", "cell"].includes(kind))
     return <ConflictCards />;
-  if (kind === "tokens")
+  if (kind === "tokens" && canManageTokens)
     return (
-      <Dialog title="AI 接入 · 个人 Token" close={close}>
-        <Tokens />
-      </Dialog>
+      <Tokens
+        key={s.me.id}
+        viewer={s.me.id}
+        close={close}
+        admin={!s.mobile && s.admin}
+        localAdmin={s.localAccounts && s.admin}
+      />
     );
   if (kind === "unlock" || (kind === "admin" && !s.admin))
     return (
@@ -452,34 +581,25 @@ export function Modals() {
             使用帮助
             <ChevronRight className="push" />
           </button>
+          {canManageTokens && <TokenButton open={() => open("tokens")} />}
           {s.mobile === "member" ? (
-            <>
-              <p className="hint">
-                独立账号 · 仅可访问已加入的工作组，权限由站点管理员分配。
-              </p>
-            </>
+            <p className="hint">
+              独立账号 · 仅可访问已加入的工作组，权限由站点管理员分配。
+            </p>
           ) : s.mobile ? (
             <p className="hint">
               已与电脑配对 · 管理员和令牌功能仅在电脑端开放。
             </p>
           ) : (
-            <>
-              {" "}
-              <button className="listRow" onClick={() => open("tokens")}>
-                <KeyRound />
-                AI 接入与个人 Token
-                <ChevronRight className="push" />
-              </button>
-              <button
-                className="listRow"
-                onClick={() => open(s.admin ? "admin" : "unlock")}
-              >
-                <ShieldCheck />
-                管理员系统
-                <ChevronRight className="push" />
-              </button>
-            </>
-          )}{" "}
+            <button
+              className="listRow"
+              onClick={() => open(s.admin ? "admin" : "unlock")}
+            >
+              <ShieldCheck />
+              管理员系统
+              <ChevronRight className="push" />
+            </button>
+          )}
           <button
             className="listRow"
             onClick={() =>
@@ -656,11 +776,11 @@ export function Modals() {
         </p>
         <strong>协作与 AI</strong>
         <p>
-          通过邀请加入工作组的成员默认只有读取权限。独立版保存后实时通知同组在线页面，托管版或推送断开时每
+          通过注册审核或邀请入组的成员默认只有读取权限。独立版保存后实时通知同组在线页面，托管版或推送断开时每
           2.5
           秒检查一次。未保存的描述仅自己可见。多人修改同一项时，先核对差异再保存。
         </p>
-        {!s.mobile && (
+        {canManageTokens && (
           <button className="plain blue" onClick={() => open("tokens")}>
             <KeyRound />
             AI 接入与 Token

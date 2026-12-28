@@ -1,5 +1,7 @@
+import { reviewRequests } from "./registrations.mjs";
 import { passwordRequest, pendingChange } from "./passwords.mjs";
-import { handle } from "../src/server/service.ts";
+import { handle, endpoint } from "../src/server/service.ts";
+import { fingerprint, tokens } from "../src/server/tokens.ts";
 import {
   authenticate,
   memberIdentity,
@@ -54,6 +56,8 @@ export function page(res, content, title = "局域网入口") {
  p,small{font-size:14px;color:#52647f}p{margin:12px 0 20px}
  strong,small{display:block;overflow-wrap:anywhere}strong[role=alert]{color:#b72e37;font-size:14px}
  a{color:#174fc2;font-size:14px;display:block;text-align:center;text-underline-offset:3px}
+ .signup{display:flex;justify-content:center;gap:22px;flex-wrap:wrap;margin:6px 0 14px}
+ .signup a{padding:6px 0;font-weight:550}
  label,summary{font-size:14px;font-weight:550}summary{color:#52647f}
  input,button{font:16px/1.4 system-ui;width:100%;padding:11px 12px;border:1px solid #c8d3e1;border-radius:9px;margin:6px 0 14px}
  input:read-only{background:#f4f7fc}button{margin:18px 0 14px;background:#2357ce;color:white;border:0;font-weight:600}
@@ -83,7 +87,9 @@ export function guard(origin, handler) {
     if (
       req.headers.host !== new URL(origin).host ||
       !["GET", "POST"].includes(req.method) ||
-      (req.method === "POST" && req.headers.origin !== origin)
+      (req.method === "POST" &&
+        req.headers.origin !== origin &&
+        !(req.headers.origin === undefined && personalRequest(req)))
     )
       return res.writeHead(403).end();
     try {
@@ -94,6 +100,19 @@ export function guard(origin, handler) {
   };
 }
 
+// A CLI carries no ambient browser credentials and can only use the member
+// namespace. Legacy administrator keys remain local to the desktop adapter.
+function personalRequest(req) {
+  return (
+    req.method === "POST" &&
+    req.url === "/api/plan" &&
+    !req.headers.cookie &&
+    !req.headers.authorization &&
+    req.headers["x-shixu"] === "1" &&
+    /^sx_member_[a-f0-9]{64}$/.test(req.headers["x-shixu-token"])
+  );
+}
+
 function safe(s) {
   return s
     .replaceAll("&", "&amp;")
@@ -102,7 +121,30 @@ function safe(s) {
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 }
-function loginPage(res, mode, message = "", back = "") {
+function loginPage(
+  res,
+  mode,
+  message = "",
+  back = "",
+  fields = {},
+  hasReceipt = false,
+) {
+  if (mode === "apply")
+    return page(
+      res,
+      `
+    <p>无需邀请码。管理员审核通过并分配工作组后，用下方账号和密码登录。申请保留 7 天。</p>
+    <form method="post" action="/member">
+      <input type="hidden" name="mode" value="apply">
+      <label>账号<input name="name" required autocomplete="username" minlength="2" maxlength="32" value="${safe(fields.name ?? "")}" placeholder="2–32 位，支持中文"></label>
+      <label>设置密码<input type="password" name="password" required autocomplete="new-password" minlength="9" maxlength="128" placeholder="至少 9 位"></label>
+      <label>确认密码<input type="password" name="repeat" required autocomplete="new-password" minlength="9" maxlength="128"></label>
+      <label>申请说明（选填）<input name="note" maxlength="120" value="${safe(fields.note ?? "")}" placeholder="姓名、团队或希望加入的工作组"></label>
+      <strong role="alert">${safe(message)}</strong>
+      <button>提交申请</button>
+    </form><div class="signup"><a href="/login">返回登录</a><a href="/register">凭邀请注册</a></div>`,
+      "申请注册",
+    );
   const setup = mode === "setup",
     register = mode === "register",
     newPassword = setup || register;
@@ -119,10 +161,48 @@ function loginPage(res, mode, message = "", back = "") {
     <strong role="alert" ${message.startsWith("密码已更新，请使用") ? 'style="color:#12744b"' : ""}>${safe(message)}</strong>
     <button>${setup ? "设置密码并登录" : register ? "注册并加入工作组" : "登录"}</button>
   </form>
-  ${setup ? "" : register ? '<a href="/login">已有账号，返回登录</a>' : '<a href="/register">首次使用，凭邀请注册</a><details style="margin-top:18px"><summary>忘记密码？</summary><p>成员请联系超级管理员核实身份，领取 15 分钟内有效的一次性临时密码。在上方登录后设置新密码。</p><a href="/recover">使用离线恢复码找回 admin</a></details>'}`,
+  ${hasReceipt && !setup && !register ? '<a href="/apply/submitted">查看注册申请进度</a>' : ""}
+  ${setup ? "" : register ? '<div class="signup"><a href="/login">返回登录</a><a href="/apply">没有邀请码？申请注册</a></div>' : '<div class="signup"><a href="/apply">申请注册</a><a href="/register">凭邀请注册</a></div><details style="margin-top:18px"><summary>忘记密码？</summary><p>成员请联系超级管理员核实身份，领取 15 分钟内有效的一次性临时密码。在上方登录后设置新密码。</p><a href="/recover">使用离线恢复码找回 admin</a></details>'}`,
     setup ? "设置管理员密码" : register ? "受邀注册" : "成员登录",
   );
 }
+async function applicationStatus(db, res, receipt) {
+  if (!receipt)
+    return page(
+      res,
+      '<p>未找到有效申请。请在提交申请的浏览器查看，或直接登录。</p><a href="/login">返回登录</a>',
+      "查询注册申请",
+    );
+  const digest = await fingerprint(receipt);
+  const row = await db.one(
+    "SELECT value FROM security WHERE id=? AND expiry>?",
+    "review-result-" + digest,
+    Date.now(),
+  );
+  const reference =
+    "<strong>申请编号 " + digest.slice(0, 8).toUpperCase() + "</strong>";
+  if (row?.value === "approved")
+    return page(
+      res,
+      reference +
+        '<p>已加入管理员指定的工作组，请使用申请时设置的密码登录。</p><a href="/login">前往登录</a>',
+      "审核已通过",
+    );
+  if (row?.value === "rejected")
+    return page(
+      res,
+      reference +
+        '<p>本次申请未创建账号。请与管理员核实身份和所属工作组后重新申请。</p><a href="/apply">重新申请</a>',
+      "申请未通过",
+    );
+  return page(
+    res,
+    reference +
+      '<p>请在此浏览器查看审核结果，申请有效期为 7 天。管理员如需核实身份，可提供上方编号，无需提供密码。</p><p>重复申请不会覆盖原申请或已有账号。若之前申请过，请用原密码登录或联系管理员。</p><div class="signup"><a href="/apply/submitted">刷新审核结果</a><a href="/login">返回登录</a></div>',
+    "申请已提交",
+  );
+}
+
 function recoveryPage(res, message = "") {
   return page(
     res,
@@ -160,7 +240,7 @@ function json(res, status, data) {
   return res.end(JSON.stringify(data));
 }
 
-export function access(store, events, serveFile) {
+export function access(store, events, serveFile, { allowSetup = true } = {}) {
   const attempts = new Map();
   let active = 0;
   return async function route(req, res, path, origin) {
@@ -174,6 +254,7 @@ export function access(store, events, serveFile) {
         ?.slice((prefix + name + "=").length) ?? "";
     const admin = cookie("admin");
     const member = cookie("member");
+    const receipt = cookie("application");
     function setCookies(token = "", key = "") {
       const opts =
         "; Path=/; HttpOnly; SameSite=Lax; " +
@@ -182,6 +263,7 @@ export function access(store, events, serveFile) {
       res.setHeader("Set-Cookie", [
         prefix + "admin=" + token + opts + (token ? 1800 : 0),
         prefix + "member=" + key + opts + (key ? 604800 : 0),
+        ...(receipt ? [prefix + "application=" + opts + "0"] : []),
       ]);
     }
     async function identify() {
@@ -209,8 +291,46 @@ export function access(store, events, serveFile) {
     const configured = !!(await db.one(
       "SELECT 1 FROM security WHERE id='password'",
     ));
+    // Also fail closed after a reset while the external listener is running.
+    if (!configured && !allowSetup)
+      return res.writeHead(503).end("Service unavailable");
+    if (
+      req.method === "POST" &&
+      path === "/api/plan" &&
+      (req.headers["x-shixu-token"] || req.headers.authorization)
+    ) {
+      if (!configured || !personalRequest(req))
+        return json(res, 403, { error: "请单独使用成员个人 Token" });
+      const result = await endpoint(
+        new Request(origin + path, {
+          method: "POST",
+          headers: {
+            "x-shixu": "1",
+            "x-shixu-token": req.headers["x-shixu-token"],
+          },
+          body: await body(req, 3000000),
+        }),
+        db,
+        null,
+        true,
+      );
+      res.writeHead(result.status, Object.fromEntries(result.headers));
+      return res.end(Buffer.from(await result.arrayBuffer()));
+    }
     const user = configured ? await identify() : null;
     const isAdmin = user === owner;
+    if (req.method === "POST" && path === "/registrations") {
+      const f = Object.fromEntries(new URLSearchParams(await body(req, 4096)));
+      if (!isAdmin)
+        return json(res, 403, { error: "仅超级管理员可审核注册申请" });
+      try {
+        return json(res, 200, reviewRequests(db, admin, f));
+      } catch (e) {
+        return json(res, e.status || 500, {
+          error: e.status ? e.message : "审核未完成，请刷新后重试",
+        });
+      }
+    }
     if (req.method === "POST" && path === "/member") {
       const f = Object.fromEntries(new URLSearchParams(await body(req, 4096)));
       if (f.mode === "logout") {
@@ -248,14 +368,14 @@ export function access(store, events, serveFile) {
       const finish = f.mode === "finishPassword";
       const mode = !configured
         ? "setup"
-        : f.mode === "register"
-          ? "register"
+        : ["register", "apply"].includes(f.mode)
+          ? f.mode
           : "login";
-      const ip = req.socket.remoteAddress;
+      const ip = (mode === "apply" ? "apply:" : "") + req.socket.remoteAddress;
       const now = Date.now();
       for (const [k, r] of attempts) if (r.until <= now) attempts.delete(k);
       const stats = attempts.get(ip) ?? { until: now + 600000, n: 0 };
-      if (stats.n >= 10 || active >= 3) {
+      if (stats.n >= (mode === "apply" ? 5 : 10) || active >= 3) {
         const error = "尝试过多，请稍后再试";
         if (managing) return json(res, 429, { error });
         if (recovery) return recoveryPage(res, error);
@@ -290,6 +410,19 @@ export function access(store, events, serveFile) {
         }
         back = decodeURIComponent(f.back || "");
         check(f.mode === mode, "站点状态已变化，请重新确认登录方式", 409);
+        if (mode === "apply") {
+          const submission = await authenticate(db, f, receipt);
+          res.setHeader(
+            "Set-Cookie",
+            prefix +
+              "application=" +
+              submission.receipt +
+              "; Path=/; HttpOnly; SameSite=Lax; " +
+              (tls ? "Secure; " : "") +
+              "Max-Age=604800",
+          );
+          return res.writeHead(303, { location: "/apply/submitted" }).end();
+        }
         const name = f.name?.normalize("NFKC").trim().toLowerCase();
         let token = "",
           key = "",
@@ -357,6 +490,8 @@ export function access(store, events, serveFile) {
           mode,
           e.status ? e.message : "暂时无法登录，请稍后重试",
           back,
+          f,
+          !!receipt,
         );
       } finally {
         active--;
@@ -367,6 +502,16 @@ export function access(store, events, serveFile) {
         return json(res, 403, { error: "请求无效" });
       if (!user) return json(res, 401, { error: "请重新登录" });
       const data = JSON.parse(await body(req, 3000000));
+      if (!isAdmin && ["tokens", "mint", "revoke"].includes(data?.op)) {
+        try {
+          const sid = "member-session-" + (await fingerprint(member));
+          return json(res, 200, await tokens(db, user, data, false, sid));
+        } catch (e) {
+          return json(res, e.status || 500, {
+            error: e.status ? e.message : "暂时无法管理 Token，请稍后再试",
+          });
+        }
+      }
       if (["unlock", "logout"].includes(data?.op))
         return json(res, 403, { error: "请使用账号登录页" });
       const reply = isAdmin
@@ -386,7 +531,7 @@ export function access(store, events, serveFile) {
     }
     if (
       !user &&
-      ["/", "/login", "/register"].includes(path) &&
+      ["/", "/login", "/register", "/apply"].includes(path) &&
       (await pendingChange(db, member))
     )
       return changePage(res);
@@ -397,15 +542,30 @@ export function access(store, events, serveFile) {
         new URL(req.url, origin).searchParams.get("group"),
         identify,
       );
-    if (path === "/login" || path === "/register" || (!user && path === "/"))
+    if (configured && path === "/apply/submitted")
+      return applicationStatus(db, res, receipt);
+    if (
+      path === "/login" ||
+      path === "/register" ||
+      path === "/apply" ||
+      (!user && path === "/")
+    )
       return loginPage(
         res,
-        !configured ? "setup" : path === "/register" ? "register" : "login",
+        !configured
+          ? "setup"
+          : path === "/apply"
+            ? "apply"
+            : path === "/register"
+              ? "register"
+              : "login",
         path === "/login" &&
           new URL(req.url, origin).searchParams.get("changed") === "1"
           ? "密码已更新，请使用新密码登录。"
           : "",
         path === "/" ? req.url : "",
+        {},
+        !!receipt,
       );
     if (!user || path === "/pair") return res.writeHead(403).end();
     return serveFile(res, path);

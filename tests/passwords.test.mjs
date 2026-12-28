@@ -5,6 +5,7 @@ import { connect } from "../portable/sqlite.mjs";
 import { handle } from "../src/server/service.ts";
 import { authenticate, memberIdentity } from "../src/server/accounts.mjs";
 import { owner } from "../portable/factory.mjs";
+import { tokens, fingerprint } from "../src/server/tokens.ts";
 import { passwordRequest } from "../portable/passwords.mjs";
 
 async function fixture(t) {
@@ -66,7 +67,20 @@ test("验证身份、管理员权限与版本，临时密码仅能领取一次�
     request({ admin }, "resetPassword", { ...target, password: randomUUID() }),
   );
   await assert.rejects(reset({ ...target, id: owner.id }));
+  const sid = "member-session-" + (await fingerprint(member));
+  const user = await memberIdentity(db, member);
+  const mint = { op: "mint", scope: "write", name: "改密前", days: 1 };
+  const { key: memberToken } = await tokens(db, user, mint, false, sid);
+  assert.equal(
+    (await handle(db, null, { op: "list" }, "", memberToken, true)).status,
+    200,
+  );
   const { temporary } = await reset(target);
+  assert.equal(
+    (await handle(db, null, { op: "list" }, "", memberToken, true)).status,
+    401,
+  );
+  await assert.rejects(tokens(db, user, mint, false, sid), { status: 401 });
   await assert.rejects(reset(target), { status: 409 });
   assert.equal(await memberIdentity(db, member), null);
   await assert.rejects(login(original));

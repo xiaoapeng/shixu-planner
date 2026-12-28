@@ -15,6 +15,8 @@ import { FactoryReset, SignOut } from "./SignOut";
 import { AdminRecovery, Passwords } from "./Passwords";
 import { confirmDiscard } from "./discard";
 import AdminDirectory from "./AdminDirectory";
+import RegistrationReview from "./RegistrationReview";
+import { registrationRequests } from "./registrations";
 import "./AdminConsole.css";
 
 function Invite() {
@@ -126,7 +128,7 @@ function Invite() {
             </button>
           </div>
           <small>
-            新用户可在登录页选择「首次使用，凭邀请注册」。已有账号可在登录时填写邀请码。关闭窗口后无法再次查看此邀请码。
+            新用户可在登录页选择「凭邀请注册」。已有账号可在登录时填写邀请码。关闭窗口后无法再次查看此邀请码。
           </small>
         </>
       )}
@@ -319,6 +321,7 @@ function Grant({ user, visible }: { user: Member; visible: boolean }) {
 const tabs = {
   members: "本组成员",
   accounts: "用户管理",
+  registrations: "注册申请",
   groups: "工作组管理",
   security: "安全设置",
 };
@@ -400,9 +403,24 @@ export function AdminConsole({ startGroups }: { startGroups: boolean }) {
   const [name, rename] = useState("");
   const [creating, wait] = useState(false);
   const [loading, pending] = useState(startGroups && !!s.localAccounts);
+  const [requestCount, setRequestCount] = useState<number>();
   const serial = useRef(0);
   const body = useRef<HTMLDivElement>(null);
   const listing = s.localAccounts && (page === "accounts" || page === "groups");
+  const reviewing = page === "registrations";
+  useEffect(() => {
+    // Keep the existing admin tools usable even on servers without registration requests.
+    if (!s.localAccounts || reviewing || requestCount !== undefined) return;
+    let active = true;
+    registrationRequests()
+      .then((requests) => {
+        if (active) setRequestCount(requests.length);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [s.localAccounts, reviewing, requestCount]);
   const fetchDirectory = React.useCallback(() => {
     const request = ++serial.current;
     return api("adminDirectory")
@@ -489,13 +507,24 @@ export function AdminConsole({ startGroups }: { startGroups: boolean }) {
       tabs={
         <nav className="adminNav" aria-label="管理功能">
           {(Object.keys(tabs) as Page[]).map((k) =>
-            k === "accounts" && !s.localAccounts ? null : (
+            (k === "accounts" || k === "registrations") &&
+            !s.localAccounts ? null : (
               <button
                 key={k}
                 aria-pressed={page === k}
+                aria-description={
+                  k === "registrations" && requestCount
+                    ? requestCount + " 条申请待审批"
+                    : undefined
+                }
                 onClick={() => void go(k)}
               >
                 {tabs[k]}
+                {k === "registrations" && !!requestCount && (
+                  <span className="registrationCount" aria-hidden="true">
+                    {requestCount > 99 ? "99+" : requestCount}
+                  </span>
+                )}
               </button>
             ),
           )}
@@ -506,6 +535,9 @@ export function AdminConsole({ startGroups }: { startGroups: boolean }) {
         <ErrorLine text={error} />
         {page === "members" && (
           <MemberList add={() => void go("accounts", true)} />
+        )}
+        {s.localAccounts && reviewing && (
+          <RegistrationReview onCount={setRequestCount} />
         )}
         {listing && (
           <>

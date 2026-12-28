@@ -75,7 +75,7 @@ export function mobileServers(db, ip, phonePort = 8789, localPort = 8790) {
       page(
         res,
         `<p>在可信 Wi-Fi 上打开</p><strong>${mobile}/</strong><p>请先核对手机上的自签名证书 SHA-256 指纹，再登录。无法核对或不一致时请停止连接。</p><small>${fingerprint}</small>
-    <p>使用 admin 或自己的受邀账号登录。个人设备配对已停用。</p>
+    <p>已有账号可直接登录。新用户可申请注册，等待管理员审批，也可凭邀请码注册。个人设备配对已停用。</p>
     <form method="post"><button class="stop" name="action" value="stop">关闭手机入口</button></form>`,
       );
     }),

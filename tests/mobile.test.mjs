@@ -132,6 +132,47 @@ test("统一登录禁止配对旁路，HTTPS 仅允许同源退出，旧会话�
   assert.equal(payload.mobile, "member");
   assert.equal(payload.me.manager, false);
   assert.equal(payload.me.name, "新成员");
+  async function postToken(body, headers) {
+    return new Promise((resolve, reject) => {
+      const req = request(
+        mobile + "/api/plan",
+        {
+          ca: certificate.toString(),
+          method: "POST",
+          headers: { "x-shixu": "1", ...headers },
+        },
+        (res) => {
+          let text = "";
+          res.on("data", (d) => (text += d));
+          res.on("end", () => resolve({ status: res.statusCode, text }));
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify(body));
+    });
+  }
+  const mint = await postToken(
+    { op: "mint", scope: "read", name: "手机", days: 1 },
+    { cookie: session, origin: mobile },
+  );
+  assert.equal(mint.status, 200);
+  const pat = { "x-shixu-token": JSON.parse(mint.text).key };
+  const read = { op: "read", group: "demo" };
+  assert.equal((await postToken(read, pat)).status, 200);
+  assert.equal(
+    (await postToken(read, { ...pat, cookie: session })).status,
+    403,
+  );
+  assert.equal(
+    (await postToken(read, { ...pat, origin: "https://other.test" })).status,
+    403,
+  );
+  assert.equal((await postToken({ op: "batch" }, pat)).status, 403);
+  assert.equal(
+    (await postToken(read, { "x-shixu-token": "sx_" + crypto.randomUUID() }))
+      .status,
+    403,
+  );
   const signedOut = await visit("/member", session, { mode: "logout" });
   assert.equal(signedOut.status, 303);
   assert.equal(signedOut.headers.location, "/login");

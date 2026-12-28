@@ -7,7 +7,7 @@
 1. [特性编辑器](../src/ui/Editors.tsx)持有表单草稿。[三方合并](../src/ui/draft.ts)比较编辑开始时的数据、当前输入和最新服务端值。汇总节点编辑只修改自身字段，保留最新子项。排期和实际完成一起核对，避免拼出彼此不兼容的字段组合。
 2. [工作台](../src/ui/App.tsx)的 `change` 克隆最新组计划，应用这次修改，经[浏览器 API](../src/ui/api.ts)带上组编号和版本提交。浏览器只持有最近一次可撤销的计划。草稿和撤销快照都不写入本地存储。[保护规则](../src/domain/protection.ts)由服务端按原计划校验，界面按相反方向预检能否还原。
 3. 托管入口 [route.ts](../app/api/plan/route.ts) 和网关模式通过 `endpoint` 校验请求。独立版 [server.mjs](../portable/server.mjs) 与 [mobile.mjs](../portable/mobile.mjs) 共用 [登录适配器](../portable/access.mjs) 校验会话。恢复出厂在持有 SQLite 写锁时校验会话、版本和备份，事务结束时变更站点代号，阻止清空前的异步请求重新写入。三个入口共用 [handle](../src/server/service.ts)，身份和授权均由服务端判断。
-4. `save` 或 `batch` 经 [validate 和 authorize](../src/server/validate.ts) 校验，写入时使用组 ID 与原版本作为 SQL 条件。计划、成员授权和历史摘要一起提交，版本加一。预览不写入。受邀注册在 [accounts.mjs](../src/server/accounts.mjs) 内用 SQLite 事务消费邀请码并加入工作组。
+4. `save` 或 `batch` 经 [validate 和 authorize](../src/server/validate.ts) 校验，写入时使用组 ID 与原版本作为 SQL 条件。计划、成员授权和历史摘要一起提交，版本加一。预览不写入。申请注册由 [accounts.mjs](../src/server/accounts.mjs) 暂存凭据，独立版站点管理员通过 [registrations.mjs](../portable/registrations.mjs) 审核。通过时在同一事务内创建账号、按工作组版本只读入组并记录结果。受邀注册在 [accounts.mjs](../src/server/accounts.mjs) 内用 SQLite 事务消费邀请码并加入工作组。
 5. 版本冲突返回 HTTP 409。编辑器保持打开，重新读取后核对差异，仍须用户保存。即使改的是不同项目，也不能拿新版本重发旧的整组快照。授权表单采用更严格的策略，编辑期间版本改变就要求重新核对。
 
 ## 人力模型兼容

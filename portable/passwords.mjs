@@ -162,12 +162,18 @@ export async function passwordRequest(db, { admin, member }, form) {
       sql
         .prepare("DELETE FROM security WHERE id LIKE 'session-%' AND value=?")
         .run(owner.id);
-    } else
+    } else {
       sql
         .prepare(
           "DELETE FROM security WHERE CASE WHEN id LIKE 'member-session-%' OR id LIKE 'change-session-%' THEN json_extract(value,'$.id')=? ELSE 0 END",
         )
         .run(target);
+      sql
+        .prepare(
+          "DELETE FROM security WHERE CASE WHEN id LIKE 'member-pat-%' THEN json_extract(value,'$.user.id')=? ELSE 0 END",
+        )
+        .run(target);
+    }
   });
   return reset ? { temporary, temporaryUntil } : { changed: true };
 }
