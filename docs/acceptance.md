@@ -1,5 +1,12 @@
 # 验收清单
 
+## 独立版统一服务
+
+- 在隔离库运行 `node --experimental-strip-types --test tests/unified.test.mjs tests/mobile.test.mjs tests/ipv6.test.mjs`。验证 Host、Origin、首次初始化、旧入口兼容、跳转保留项目参数及关闭手机入口的影响范围。运行 `node --experimental-strip-types tests/browser/collaboration.mjs --unified`，使用临时账号验证跨入口保存与刷新、权限变更和触屏交互，勿使用正式计划做写入测试。
+- 在隔离环境模拟端口占用或证书暂时不可用。确认电脑监听失败会阻止启动，局域网或 IPv6 启动失败不影响另一入口，故障解除后能独立恢复。主动关闭手机入口后不应自动重启。
+- 切换前按[整站 SQLite](operations.md#整站-sqlite)备份并验证，保留旧程序、网页和启动项。切换后核对[五个监听地址](environment.md#统一启动三个入口)属于同一 PID，确认没有旧进程占用端口。检查数据库完整性及外键，在无写入期间比对计划、历史、台账和权限。
+- 线上只读取公开页面。电脑打开登录页，局域网检查首页跳转并与本机 8790 页面核对手机证书指纹，再检查 HTTPS 登录页。公网按下节验证。三个入口均应提供申请注册和凭邀请注册，不提交表单。
+
 ## 独立版 IPv6 入口
 
 - 运行 `tests/ipv6.test.mjs` 和 `tests/mobile.test.mjs`。使用回环地址、临时证书和内存库核对域名、来源、初始化隔离、登录与退出、版本及数据校验。仅未携带凭据的首页 GET 允许同名 SNI 与省略端口的 Host，其他访问仍要求完整域名及端口。

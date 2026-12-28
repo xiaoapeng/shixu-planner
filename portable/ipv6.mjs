@@ -11,7 +11,7 @@ import { planEvents } from "./events.mjs";
 import { serveFile } from "./server.mjs";
 import { connect } from "./sqlite.mjs";
 
-function tlsOptions(hostname, cert, key) {
+export function tlsOptions(hostname, cert, key) {
   if (
     !hostname ||
     hostname.length > 253 ||
@@ -29,7 +29,11 @@ function tlsOptions(hostname, cert, key) {
   return { cert, key, minVersion: "TLSv1.2" };
 }
 
-export function ipv6Server(db, { address, hostname, cert, key, port = 8789 }) {
+export function ipv6Server(
+  db,
+  { address, hostname, cert, key, port = 8789 },
+  { events = planEvents(db), limits } = {},
+) {
   if ((process.env.SHIXU_AUTH || "local") !== "local")
     throw Error("IPv6 入口仅支持独立账号模式");
   if (
@@ -38,8 +42,7 @@ export function ipv6Server(db, { address, hostname, cert, key, port = 8789 }) {
     address.includes("%")
   )
     throw Error("请指定本机固定的 IPv6 ULA 地址");
-  const events = planEvents(db);
-  const route = access(db, events, serveFile, { allowSetup: false });
+  const route = access(db, events, serveFile, { allowSetup: false, limits });
   const server = createServer({
     ...tlsOptions(hostname, cert, key),
     headersTimeout: 15000,

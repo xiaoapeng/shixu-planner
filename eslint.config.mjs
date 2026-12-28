@@ -7,6 +7,7 @@ const eslintConfig = defineConfig([
   ...nextTs,
   globalIgnores([
     "dist/**",
+    "data/**", // Local SQLite state and release backups, including bundled JS.
     "portable/web/**",
     ".vinext/**",
     ".wrangler/**",

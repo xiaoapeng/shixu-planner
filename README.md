@@ -21,10 +21,10 @@ npm run standalone
 
 打开 [http://127.0.0.1:8787](http://127.0.0.1:8787/)，首次登录设置超级管理员 `admin` 的密码（9–128 位），进入可编辑的「产品研发组」样例。已有独立版使用原管理员密码登录。试用后，在「管理员系统 → 工作组管理」中新建工作组，单独存放正式计划。
 
-独立版使用 SQLite，默认数据库为 `data/plans.sqlite`。前端没有改动时，再次启动可直接运行 `node --experimental-strip-types portable/server.mjs`。升级或迁移前先按[备份与恢复演练](docs/operations.md#备份与恢复演练)保存副本。
+独立版使用 SQLite，默认数据库为 `data/plans.sqlite`。只在本机使用且前端没有改动时，再次启动可直接运行 `node --experimental-strip-types portable/server.mjs`。升级或迁移前先按[备份与恢复演练](docs/operations.md#备份与恢复演练)保存副本。
 
 > [!IMPORTANT]
-> 电脑与手机均需登录。首次设置密码前请限制访问。手机访问请按[局域网设置](docs/environment.md#家庭局域网与邀请注册)启用独立入口并核对证书。已有账号可从「本组成员 → 添加成员」直接入组。新用户可在登录页「申请注册」，由 admin [审核并分配工作组](docs/operations.md#审核注册申请)，也可凭一次性邀请码注册。点击头像可修改密码或退出登录。成员忘记密码时请联系超级管理员[重置成员密码](docs/operations.md#重置成员密码)。建议 admin 提前[保存一次性恢复码](docs/operations.md#管理员恢复码)。公司部署请接入[身份网关](docs/environment.md#公司登录)。
+> 电脑与手机均需登录。首次设置密码前请限制访问。仅开放家庭 Wi-Fi 时请按[局域网设置](docs/environment.md#家庭局域网与邀请注册)启用手机访问并核对证书。电脑、手机和公网 IPv6 同时使用时，建议[用一个进程启动三个入口](docs/environment.md#统一启动三个入口)。已有账号可从「本组成员 → 添加成员」直接入组。新用户可在登录页「申请注册」，由 admin [审核并分配工作组](docs/operations.md#审核注册申请)，也可凭一次性邀请码注册。点击头像可修改密码或退出登录。成员忘记密码时请联系超级管理员[重置成员密码](docs/operations.md#重置成员密码)。建议 admin 提前[保存一次性恢复码](docs/operations.md#管理员恢复码)。公司部署请接入[身份网关](docs/environment.md#公司登录)。
 
 ## 试排一次跨项目冲突
 

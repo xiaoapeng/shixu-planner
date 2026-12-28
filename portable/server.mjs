@@ -16,9 +16,8 @@ const types = {
   ".svg": "image/svg+xml",
   ".md": "text/markdown; charset=utf-8",
 };
-export function makeServer(db) {
-  const events = planEvents(db);
-  const route = access(db, events, serveFile);
+export function makeServer(db, { events = planEvents(db), limits } = {}) {
+  const route = access(db, events, serveFile, { limits });
   const server = createServer(async (req, res) => {
     try {
       if (

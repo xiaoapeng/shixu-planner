@@ -240,9 +240,17 @@ function json(res, status, data) {
   return res.end(JSON.stringify(data));
 }
 
-export function access(store, events, serveFile, { allowSetup = true } = {}) {
-  const attempts = new Map();
-  let active = 0;
+export function loginLimits() {
+  return { attempts: new Map(), active: 0 };
+}
+
+export function access(
+  store,
+  events,
+  serveFile,
+  { allowSetup = true, limits = loginLimits() } = {},
+) {
+  const { attempts } = limits;
   return async function route(req, res, path, origin) {
     const db = store.scoped();
     const tls = origin.startsWith("https:");
@@ -375,7 +383,7 @@ export function access(store, events, serveFile, { allowSetup = true } = {}) {
       const now = Date.now();
       for (const [k, r] of attempts) if (r.until <= now) attempts.delete(k);
       const stats = attempts.get(ip) ?? { until: now + 600000, n: 0 };
-      if (stats.n >= (mode === "apply" ? 5 : 10) || active >= 3) {
+      if (stats.n >= (mode === "apply" ? 5 : 10) || limits.active >= 3) {
         const error = "尝试过多，请稍后再试";
         if (managing) return json(res, 429, { error });
         if (recovery) return recoveryPage(res, error);
@@ -384,7 +392,7 @@ export function access(store, events, serveFile, { allowSetup = true } = {}) {
       }
       stats.n++;
       attempts.set(ip, stats);
-      active++;
+      limits.active++;
       let back = "";
       try {
         if (recovery) {
@@ -494,7 +502,7 @@ export function access(store, events, serveFile, { allowSetup = true } = {}) {
           !!receipt,
         );
       } finally {
-        active--;
+        limits.active--;
       }
     }
     if (req.method === "POST") {

@@ -4,6 +4,8 @@ import { mobileLayout } from "./mobile-layout.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );
+import { startUnified } from "../../portable/unified.mjs";
+import { testConfig } from "../unified-fixture.mjs";
 import { makeServer } from "../../portable/server.mjs";
 import { mobileServers } from "../../portable/mobile.mjs";
 import { connect } from "../../portable/sqlite.mjs";
@@ -14,10 +16,8 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 const dir = mkdtempSync(join(tmpdir(), "sx-verify-"));
 const file = join(dir, "isolated.sqlite");
-const db = connect(file),
-  other = connect(file);
-const server = makeServer(db);
-const phone = mobileServers(other, "127.0.0.1", 19789, 19790);
+const db = connect(file);
+let unified, other, phone, server;
 const errors = [];
 let browser;
 const listen = async (s, port = 0) => {
@@ -25,9 +25,18 @@ const listen = async (s, port = 0) => {
   await once(s, "listening");
 };
 try {
-  await listen(server);
-  await listen(phone.phone, 19789);
-  await listen(phone.control, 19790);
+  if (process.argv.includes("--unified")) {
+    unified = await startUnified(db, testConfig());
+    server = unified.desktop;
+    phone = { mobile: "https://127.0.0.1:" + unified.phone.address().port };
+  } else {
+    other = connect(file);
+    server = makeServer(db);
+    phone = mobileServers(other, "127.0.0.1", 19789, 19790);
+    await listen(server);
+    await listen(phone.phone, 19789);
+    await listen(phone.control, 19790);
+  }
   const url = "http://127.0.0.1:" + server.address().port;
   browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH,
@@ -356,9 +365,12 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close();
-  phone.stop();
-  server.close();
+  if (unified) await unified.close();
+  else {
+    phone?.stop();
+    server?.close();
+    other?.close();
+  }
   db.close();
-  other.close();
   rmSync(dir, { recursive: true, force: true });
 }

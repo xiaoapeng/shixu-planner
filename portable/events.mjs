@@ -94,14 +94,16 @@ export function planEvents(db) {
     for (const client of clients) close(client);
   }
 
-  async function open(res, group, identify) {
+  async function open(res, group, identify, channel) {
     if (!group) return res.writeHead(400).end();
     const user = await identify();
     const team = user && (await readTeam(group));
     if (res.destroyed) return;
-    if (stopped || !allowed(team, user)) return res.writeHead(403).end();
+    if (stopped || channel?.stopped || !allowed(team, user))
+      return res.writeHead(403).end();
     if (!timer) start();
     const client = {
+      channel,
       group,
       identify,
       id: user.id,
@@ -120,6 +122,18 @@ export function planEvents(db) {
 
   return {
     open,
+    // One commit subscription, with independent shutdown for each listener.
+    channel() {
+      const channel = { stopped: false };
+      return {
+        open: (res, group, identify) => open(res, group, identify, channel),
+        stop() {
+          channel.stopped = true;
+          for (const client of clients)
+            if (client.channel === channel) close(client);
+        },
+      };
+    },
     stop() {
       stopped = true;
       stopClients();

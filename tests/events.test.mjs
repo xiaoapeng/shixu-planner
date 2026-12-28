@@ -91,3 +91,43 @@ test("独立版仅通知授权工作组，跨 SQLite 连接同步，失权或断
   events.stop();
   assert.equal(pending.closed, true);
 });
+
+test("统一服务只订阅一次数据库，关闭手机不会断开电脑或公网事件流", async (t) => {
+  const db = connect();
+  const subscribe = t.mock.method(db, "onCommit");
+  const events = planEvents(db);
+  t.after(() => {
+    events.stop();
+    db.close();
+  });
+  await db.write(
+    "INSERT INTO teams (id,name,revision,data,members,history) VALUES ('demo','demo',1,'{}',?,'[]')",
+    JSON.stringify([{ id: "owner" }]),
+  );
+  const desktop = events.channel(),
+    mobile = events.channel(),
+    publicSite = events.channel();
+  const [a, b, c, pending] = Array.from(
+    { length: 4 },
+    () => new ResponseStream(),
+  );
+  const who = () => ({ id: "owner" });
+  await Promise.all([
+    desktop.open(a, "demo", who),
+    mobile.open(b, "demo", who),
+    publicSite.open(c, "demo", who),
+  ]);
+  assert.equal(subscribe.mock.callCount(), 1);
+  const opening = mobile.open(pending, "demo", who);
+  mobile.stop();
+  await opening;
+  assert.equal(pending.status, 403);
+  assert.equal(b.closed, true);
+  await db.write("UPDATE teams SET revision=revision+1 WHERE id='demo'");
+  await setImmediate();
+  assert.deepEqual(a.chunks, ["data: changed\n\n"]);
+  assert.deepEqual(c.chunks, a.chunks);
+  assert.deepEqual(b.chunks, []);
+  events.stop();
+  assert.ok(a.closed && c.closed);
+});
