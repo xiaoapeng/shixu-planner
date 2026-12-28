@@ -146,6 +146,21 @@ export async function api<K extends keyof Requests>(
         : {}),
     }),
   });
+  if (
+    process.env.NEXT_PUBLIC_PORTABLE === "true" &&
+    typeof window !== "undefined"
+  ) {
+    const clock = response.headers.get("x-shixu-clock");
+    if (clock)
+      window.dispatchEvent(
+        new CustomEvent("sx-clock", { detail: JSON.parse(clock) }),
+      );
+    if (
+      response.status === 401 &&
+      response.headers.get("x-shixu-session") === "expired"
+    )
+      window.dispatchEvent(new Event("sx-expired"));
+  }
   const value: unknown = await response.json();
   if (!response.ok) {
     const message =

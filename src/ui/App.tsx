@@ -1,6 +1,7 @@
 "use client";
 import { confirmDiscard } from "./discard";
-import { leave, useSessionNavigation } from "./SignOut";
+import { useSessionGuard } from "./SessionGuard";
+import { useSessionNavigation } from "./SignOut";
 import {
   changesForPerson,
   transitions,
@@ -445,6 +446,11 @@ export default function App() {
     pendingRefresh = useRef(false),
     refreshing = useRef(false);
   const now = useRef<State | null>(null);
+  const session = useSessionGuard(now, (latest) => {
+    receive(latest);
+    setSaveError("");
+    tell("");
+  });
   const [updates, setUpdates] = useState<string[]>([]);
   const burst = useRef<{
     from: State;
@@ -642,6 +648,7 @@ export default function App() {
     }
     if (
       busy.current ||
+      session.locked.current ||
       (document.querySelector("[data-draft]") &&
         !(await confirmDiscard("离开当前页面后，未保存的修改将丢失。")))
     ) {
@@ -709,7 +716,7 @@ export default function App() {
   }, []);
   async function refresh() {
     const x = now.current;
-    if (!x) return;
+    if (!x || session.locked.current) return;
     if (busy.current || refreshing.current) {
       pendingRefresh.current = true;
       return;
@@ -724,7 +731,13 @@ export default function App() {
         admin: x.admin,
         setup: x.setup,
       });
-      if (ticket !== epoch.current || busy.current || x !== now.current) return;
+      if (
+        session.locked.current ||
+        ticket !== epoch.current ||
+        busy.current ||
+        x !== now.current
+      )
+        return;
       off(false);
       if (!("same" in newer)) {
         receive(newer);
@@ -748,7 +761,8 @@ export default function App() {
         "status" in e &&
         [401, 403].includes(Number(e.status))
       ) {
-        if (Number(e.status) === 401 && (x.mobile || x.localAccounts)) leave();
+        if (Number(e.status) === 401 && (x.mobile || x.localAccounts))
+          session.expire();
         else location.replace("/");
         return;
       }
@@ -1149,6 +1163,7 @@ export default function App() {
   };
   return (
     <Context.Provider value={ctx}>
+      {session.ui}
       <div className={"app" + (full ? " full" : "")}>
         <Top offline={offline} saving={saving} live={live} />
         <main

@@ -295,6 +295,9 @@
 .matrix[data-columns] .groupItems > .row.dualRow:first-child {
   min-height: calc(82px + var(--checkpoints, 0px));
 }
+.matrix[data-columns] .groupItems > .row.shortDual:first-child {
+  min-height: calc(68px + var(--checkpoints, 0px));
+}
 .matrix[data-columns] .groupItems {
   display: flex;
   flex-direction: column;

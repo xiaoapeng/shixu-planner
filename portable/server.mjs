@@ -18,9 +18,9 @@ const types = {
 };
 export function makeServer(
   db,
-  { events = planEvents(db), limits, health } = {},
+  { events = planEvents(db), limits, health, development = false } = {},
 ) {
-  const route = access(db, events, serveFile, { limits });
+  const route = access(db, events, serveFile, { limits, development });
   const server = createServer(async (req, res) => {
     try {
       if (

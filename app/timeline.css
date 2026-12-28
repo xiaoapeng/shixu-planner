@@ -984,6 +984,27 @@ button.memberCell:hover {
 .sheet .scroll:not(.tree) .matrix .row.child.dualRow {
   height: 86px;
 }
+/* Three label lines and two separate checkpoint tracks fit without the baseline line. */
+.sheet .scroll:not(.tree) .matrix .row.child.shortDual {
+  height: 68px;
+}
+.matrix .row.shortDual.withDelivery .lane > .bar,
+.sheet .matrix .row.shortDual .pastRange {
+  top: 29%;
+}
+.sheet .matrix .shortDual .releaseComparison {
+  bottom: 23px;
+}
+.sheet .matrix .shortDual .finalComparison {
+  bottom: 8px;
+}
+.sheet .matrix .shortDual .comparison .actualPin {
+  height: 13px;
+  width: 13px;
+}
+.sheet .matrix .shortDual .planMeta {
+  row-gap: 0;
+}
 .varianceMeta .shortVariance {
   display: none;
 }

@@ -203,6 +203,33 @@ try {
   assert.match(await row(task.id).innerText(), /准出 1\/7/);
   await row(task.id).scrollIntoViewIfNeeded();
   await capture("timeline");
+  const checkHeight = async () => {
+    await row(task.id).scrollIntoViewIfNeeded();
+    const box = await row(task.id).boundingBox();
+    console.log("双阶段行高", page.viewportSize().width, box.height);
+    assert.ok(box.height <= 68, "无基线双阶段不应留出基线对比行");
+    for (const selector of [
+      ".releaseMeta",
+      ".releaseComparison .duePin",
+      ".finalComparison .duePin",
+    ]) {
+      const marker = await row(task.id).locator(selector).boundingBox();
+      assert.ok(
+        marker &&
+          marker.y >= box.y &&
+          marker.y + marker.height <= box.y + box.height,
+        selector,
+      );
+    }
+  };
+  await checkHeight();
+  await btn("仅执行项").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkHeight();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await checkHeight();
+  await page.setViewportSize({ width: 1370, height: 914 });
+  await btn("仅执行项").click();
   await fill("依赖开发准出", "2027-01-08");
   await btn("依赖", dialog).click();
   await dialog.getByLabel("添加前置项").selectOption(task.id);

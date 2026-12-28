@@ -6,6 +6,12 @@
 - 使用临时站点演练完整备份、SHA-256 校验、恢复副本、修改后回退、启动失败和不兼容版本，确认不会覆盖新写入。停止响应连续三次后触发恢复，冷却期内不重复重启。
 - 按[发布流程](environment.md#已安装站点的发布流程)执行。切换前后核实全部业务行及原安全记录，只允许首次绑定增加实例元数据。核对发布目录无开发树依赖、开发端口独立，三个入口仍可访问，正式环境只验公开页与回环健康报告。
 
+## 会话与草稿回归
+
+- 运行 `node --experimental-strip-types --test tests/session.test.mjs`，验证两种账号的续期、上限、旧会话、越权、非法期限、竞争更新、过期和撤销。
+- 构建独立版后运行 `node --experimental-strip-types tests/browser/session.mjs`，验证双站点、其他标签页续期、到期提醒、被动同步、保存失效、窄屏登录、原身份恢复、并发冲突及撤权。恢复时不得自动保存。再跑 passwords、mobile-execution 和 collaboration，验证主动退出、密码变更和跨端同步。
+- 运行 task-only 和 dual-ui 浏览器用例，核对空筛选、两个交付标记和窄屏行高。
+
 ## 独立版统一服务
 
 - 在隔离库运行 `node --experimental-strip-types --test tests/unified.test.mjs tests/mobile.test.mjs tests/ipv6.test.mjs`。验证 Host、Origin、首次初始化、旧入口兼容、跳转保留项目参数及关闭手机入口的影响范围。运行 `node --experimental-strip-types tests/browser/collaboration.mjs --unified`，使用临时账号验证跨入口保存与刷新、权限变更和触屏交互，勿使用正式计划做写入测试。

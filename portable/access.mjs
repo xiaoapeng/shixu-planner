@@ -1,9 +1,15 @@
+import {
+  adminSession,
+  memberSession,
+  sessionClock,
+} from "../src/server/session.ts";
 import { reviewRequests } from "./registrations.mjs";
 import { passwordRequest, pendingChange } from "./passwords.mjs";
 import { handle, endpoint } from "../src/server/service.ts";
 import { fingerprint, tokens } from "../src/server/tokens.ts";
 import {
   authenticate,
+  renewSession,
   memberIdentity,
   signOut,
 } from "../src/server/accounts.mjs";
@@ -246,13 +252,13 @@ export function access(
   store,
   events,
   serveFile,
-  { allowSetup = true, limits = loginLimits() } = {},
+  { allowSetup = true, development = false, limits = loginLimits() } = {},
 ) {
   const { attempts } = limits;
   return async function route(req, res, path, origin) {
     const db = store.scoped();
     const tls = origin.startsWith("https:");
-    const prefix = tls ? "__Host-" : "sx-local-";
+    const prefix = tls ? "__Host-" : development ? "sx-dev-" : "sx-local-";
     const cookie = (name) =>
       req.headers.cookie
         ?.split(/;\s*/)
@@ -267,23 +273,36 @@ export function access(
         (tls ? "Secure; " : "") +
         "Max-Age=";
       res.setHeader("Set-Cookie", [
-        prefix + "admin=" + token + opts + (token ? 1800 : 0),
-        prefix + "member=" + key + opts + (key ? 604800 : 0),
+        prefix +
+          "admin=" +
+          token +
+          opts +
+          (token ? adminSession.limit / 1000 : 0),
+        prefix +
+          "member=" +
+          key +
+          opts +
+          (key ? memberSession.limit / 1000 : 0),
         ...(receipt ? [prefix + "application=" + opts + "0"] : []),
       ]);
     }
+    let clock;
     async function identify() {
-      if (
+      const row =
         admin &&
         (await db.one(
-          "SELECT 1 FROM security WHERE id=? AND value=? AND expiry>?",
+          "SELECT expiry FROM security WHERE id=? AND value=? AND expiry>?",
           "session-" + admin,
           owner.id,
           Date.now(),
-        ))
-      )
+        ));
+      if (row) {
+        clock = sessionClock(admin, row.expiry, true);
         return owner;
-      return memberIdentity(db, member);
+      }
+      return memberIdentity(db, member, (expiry) => {
+        clock = sessionClock(member, expiry, false);
+      });
     }
     async function logout() {
       if (admin)
@@ -342,8 +361,38 @@ export function access(
         });
       }
     }
+    if (memberForm?.mode === "renew") {
+      if (!user) return json(res, 401, { error: "登录已过期" });
+      if (
+        req.headers["x-shixu-session"] !== "renew" ||
+        memberForm.viewer !== user.id
+      )
+        return json(res, 403, { error: "请核对登录账号" });
+      if (!/^\d{13}$/.test(memberForm.expiry))
+        return json(res, 400, { error: "请核对会话期限" });
+      const sid = isAdmin
+        ? "session-" + admin
+        : "member-session-" + (await fingerprint(member));
+      const { status, body } = renewSession(
+        db,
+        sid,
+        clock,
+        Number(memberForm.expiry),
+      );
+      return json(res, status, body);
+    }
     if (memberForm) {
       const f = memberForm;
+      const resume = req.headers["x-shixu-session"] === "resume";
+      if (
+        resume &&
+        (!configured ||
+          f.mode !== "login" ||
+          !f.viewer ||
+          f.code ||
+          (user && user.id !== f.viewer))
+      )
+        return json(res, 403, { error: "请使用原账号登录" });
       if (f.mode === "logout") {
         await logout();
         setCookies();
@@ -376,7 +425,7 @@ export function access(
       function unavailable(status, error, seconds) {
         res.statusCode = status;
         res.setHeader("Retry-After", seconds);
-        if (managing || factory) return json(res, status, { error });
+        if (managing || factory || resume) return json(res, status, { error });
         if (recovery) return recoveryPage(res, error);
         if (finish) return changePage(res, error);
         return loginPage(res, mode, error, "", f, !!receipt);
@@ -466,6 +515,7 @@ export function access(
               f.repeat === f.password && f.password?.trim(),
               "请确认两次密码一致且不全为空格",
             );
+          if (resume) check(f.viewer === owner.id, "请使用原账号登录", 403);
           const auth = await handle(
             db,
             owner,
@@ -490,11 +540,17 @@ export function access(
             );
           }
         } else {
-          ({ key, group } = await authenticate(db, f));
+          ({ key, group } = await authenticate(
+            db,
+            f,
+            "",
+            resume ? f.viewer : "",
+          ));
         }
         if (attempts.get(ip) === stats) attempts.delete(ip);
         await logout();
         setCookies(token, key);
+        if (resume) return json(res, 200, { ok: true });
         const location = group
           ? "/?group=" + encodeURIComponent(group)
           : back.startsWith("/?")
@@ -509,6 +565,7 @@ export function access(
               : "备份或重置失败，原数据已保留。请检查存储空间和目录权限。",
           });
         const error = e.status ? e.message : "操作失败，请稍后重试";
+        if (resume) return json(res, e.status || 500, { error });
         if (recovery) return recoveryPage(res, error);
         if (managing) return json(res, e.status || 500, { error });
         if (finish) {
@@ -535,7 +592,10 @@ export function access(
     if (req.method === "POST") {
       if (path !== "/api/plan" || req.headers["x-shixu"] !== "1")
         return json(res, 403, { error: "请求无效" });
-      if (!user) return json(res, 401, { error: "请重新登录" });
+      if (!user) {
+        res.setHeader("x-shixu-session", "expired");
+        return json(res, 401, { error: "请重新登录" });
+      }
       const data = JSON.parse(await body(req, 3000000));
       if (!isAdmin && ["tokens", "mint", "revoke"].includes(data?.op)) {
         try {
@@ -562,6 +622,18 @@ export function access(
         if (profile.id === owner.id) profile.name = owner.name;
       }
       if (isAdmin && result.groups) result.localAccounts = true;
+      if (reply.ok && ["read", "poll", "join"].includes(data?.op)) {
+        const generation =
+          (
+            await db.one(
+              "SELECT value FROM security WHERE id='site-generation'",
+            )
+          )?.value ?? "";
+        res.setHeader(
+          "x-shixu-clock",
+          JSON.stringify({ ...clock, viewer: user.id, generation }),
+        );
+      }
       return json(res, reply.status, result);
     }
     if (

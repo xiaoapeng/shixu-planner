@@ -11,6 +11,6 @@ await import("../portable/build.mjs");
 const { connect } = await import("../portable/sqlite.mjs");
 const { makeServer } = await import("../portable/server.mjs");
 const db = connect(process.env.SHIXU_DB);
-makeServer(db).listen(18787, "127.0.0.1", () =>
+makeServer(db, { development: true }).listen(18787, "127.0.0.1", () =>
   console.log("时序开发环境 http://127.0.0.1:18787"),
 );

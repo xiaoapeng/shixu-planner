@@ -1,3 +1,4 @@
+import { adminSession } from "./session.ts";
 import {
   adminDirectory,
   prepareDirectoryChange,
@@ -316,13 +317,13 @@ export async function handle(
         setup,
         now,
       );
-      const session = uid();
+      const session = localAccounts ? uid() + "." + now : uid();
       check(
         await db.write(
           "INSERT INTO security SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM security WHERE id='password' AND value=?)",
           "session-" + session,
           user.id,
-          now + 1800000,
+          now + adminSession.idle,
           verified,
         ),
         "密码已更新，请重新登录",
@@ -333,7 +334,8 @@ export async function handle(
         200,
         "sx=" +
           session +
-          "; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800" +
+          "; HttpOnly; SameSite=Strict; Path=/; Max-Age=" +
+          adminSession.idle / 1000 +
           (b.secure ? "; Secure" : ""),
       );
     }

@@ -1,3 +1,4 @@
+import { memberSession } from "./session.ts";
 // Local HTTPS identity adapter. Credentials and sessions never go in team snapshots.
 import { randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -10,15 +11,37 @@ const invalid = "邀请码无效、已使用或已过期";
 export function memberHash(password, salt) {
   return derive(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 67108864 });
 }
-export async function memberIdentity(db, key) {
+export async function memberIdentity(db, key, onSession) {
   if (!key) return null;
   const row = await db.one(
-    "SELECT value FROM security WHERE id=? AND expiry>?",
+    "SELECT value,expiry FROM security WHERE id=? AND expiry>?",
     "member-session-" + (await fingerprint(key)),
     Date.now(),
   );
+  if (row) onSession?.(row.expiry);
   return row ? JSON.parse(row.value) : null;
 }
+// Identity and the session ID come from the verified browser adapter. Compare
+// again under the write lock so logout, reset and expiry always win.
+export function renewSession(db, sid, clock, expected) {
+  return db.transaction((sql) => {
+    const now = Date.now();
+    const row = sql
+      .prepare("SELECT expiry FROM security WHERE id=? AND expiry>?")
+      .get(sid, now);
+    if (!row || clock.limit <= now)
+      return { status: 401, body: { error: "登录已过期" } };
+    const current = { ...clock, expiry: row.expiry, now };
+    if (row.expiry !== expected) return { status: 409, body: current };
+    const expiry = Math.min(now + clock.idle, clock.limit);
+    if (expiry > row.expiry) {
+      sql.prepare("UPDATE security SET expiry=? WHERE id=?").run(expiry, sid);
+      current.expiry = expiry;
+    }
+    return { status: 200, body: current };
+  });
+}
+
 export async function signOut(db, key) {
   if (key) {
     const hash = await fingerprint(key);
@@ -33,6 +56,7 @@ export async function authenticate(
   db,
   { mode, name, password, code = "", repeat, note = "" },
   priorReceipt = "",
+  resumeViewer = "",
 ) {
   check(
     ["login", "register", "apply"].includes(mode) &&
@@ -146,6 +170,8 @@ export async function authenticate(
   check(!pending, "注册申请正在等待管理员审核，请稍后再登录", 403);
   const user = account?.user ?? { id: "member-" + randomUUID(), name };
   const temporary = account?.temporaryUntil;
+  if (resumeViewer)
+    check(!temporary && user.id === resumeViewer, "请使用原账号登录", 403);
   if (temporary) {
     check(!invite, "请先修改临时密码，再使用邀请码加入工作组");
     check(
@@ -154,7 +180,7 @@ export async function authenticate(
       401,
     );
   }
-  const key = secret(),
+  const key = secret() + "." + Date.now(),
     session =
       (temporary ? "change-session-" : "member-session-") +
       (await fingerprint(key));
@@ -224,7 +250,11 @@ export async function authenticate(
         "DELETE FROM security WHERE (id LIKE 'member-session-%' OR id LIKE 'change-session-%') AND expiry<=?",
       )
       .run(now);
-    add.run(session, JSON.stringify(user), temporary || now + 7 * 86400000);
+    add.run(
+      session,
+      JSON.stringify(user),
+      temporary || now + memberSession.idle,
+    );
     return group;
   });
   return { key, group };

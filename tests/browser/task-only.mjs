@@ -187,6 +187,14 @@ try {
   await page.getByText("仅执行项已隐藏公共投入").waitFor();
   await button("显示分组").click();
   assert.ok(await page.locator(".overheadRow").isVisible());
+  await button("筛选").click();
+  await button("工作").click();
+  await page.getByPlaceholder("名称、描述或成员").fill("绝无匹配名称");
+  await button("完成筛选").click();
+  await only.click();
+  assert.match(await page.locator(".noRows").innerText(), /暂无匹配的执行项/);
+  await button("清除筛选").click();
+  assert.deepEqual(await ids(), expected);
   await page.close();
   const viewer = await client(390);
   // UI fixture only; saved state must still be identical after navigation.

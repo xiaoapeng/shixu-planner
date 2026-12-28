@@ -624,12 +624,10 @@ export function Schedule() {
   const list = hierarchy.rows.flatMap((n) =>
     n.task ? [displayItems.get(n.id)!] : [],
   );
-  const overheads =
-    tree || tasksOnly
-      ? []
-      : [...m.items.values()].filter(
-          (i) => i.project.id === p.id && i.overhead,
-        );
+  const allOverheads = tree
+    ? []
+    : [...m.items.values()].filter((i) => i.project.id === p.id && i.overhead);
+  const overheads = tasksOnly ? [] : allOverheads;
   const displayed = [...list, ...overheads];
   const outsideCount =
     displayed.filter((i) =>
@@ -671,17 +669,15 @@ export function Schedule() {
   const textMatches = term
     ? new Set(outline(hierarchy, [], matchName, () => true).map((n) => n.id))
     : null;
-  const candidates = displayed.filter(
-    ({ task, overhead }) =>
-      !textMatches ||
-      (overhead
-        ? ["公共投入", task.name, task.role, m.people.get(task.owner)?.name]
-            .join(" ")
-            .toLowerCase()
-            .includes(term)
-        : textMatches.has(task.id)),
-  );
-  const facts = candidates.map((i) =>
+  const matchText = ({ task, overhead }: Item) =>
+    !textMatches ||
+    (overhead
+      ? ["公共投入", task.name, task.role, m.people.get(task.owner)?.name]
+          .join(" ")
+          .toLowerCase()
+          .includes(term)
+      : textMatches.has(task.id));
+  const fact = (i: Item) =>
     scheduleRow(
       i,
       now,
@@ -689,10 +685,14 @@ export function Schedule() {
       warning(i.task),
       canSeeExecution(s, i.task, edit),
       progress.get(i.task.id),
-    ),
-  );
+    );
+  const facts = displayed.filter(matchText).map(fact);
   const matches = new Set(filterItems(facts, filter).map((r) => r.id));
-  const publicFilterHidden = tasksOnly && filter.type?.includes("公共投入");
+  const publicFilterHidden =
+    tasksOnly &&
+    !matches.size &&
+    filter.type?.includes("公共投入") &&
+    filterItems(allOverheads.filter(matchText).map(fact), filter).length > 0;
   const filterProps = {
     tasksOnly,
     rows: facts,
@@ -729,7 +729,7 @@ export function Schedule() {
   // share its first visible lane without changing the full summary totals.
   const parentsWithGroups = new Set<string>();
   const rows: (TreeNode | Item[])[] = [];
-  for (let i = 0; i < visible.length;) {
+  for (let i = 0; i < visible.length; ) {
     const n = visible[i++];
     if (n.feature) {
       parentsWithGroups.add(n.parentId);
@@ -788,10 +788,9 @@ export function Schedule() {
     if (!result.end) return notify("排期超过日期范围，请调整开始日");
     const n = overloads(task, m, result.slots).length;
     change("排期 · " + task.name, (data) => {
-      taskList(
-        data.projects.find((a) => a.id === p.id)!,
-        item.feature.id,
-      ).find((t) => t.id === task.id)!.start = result.start;
+      taskList(data.projects.find((a) => a.id === p.id)!, item.feature.id).find(
+        (t) => t.id === task.id,
+      )!.start = result.start;
     }).then((ok) => {
       if (ok && n)
         notify(
@@ -1778,6 +1777,11 @@ export function Schedule() {
       dual = lane.some((i) => i.task.delivery),
       note =
         lane.length === 1 ? comparisonNote(baselineNode(baseline, t.id)) : "",
+      shortDual =
+        dual &&
+        !tree &&
+        !note &&
+        !lane.some((i) => i.task.baseline || i.task.delivery?.releaseBaseline),
       tracked =
         !!note || dual || lane.some((i) => i.task.baseline || i.task.actual);
     const label =
@@ -1807,6 +1811,7 @@ export function Schedule() {
         className={
           "row child" +
           (boundary ? " groupBoundary" : "") +
+          (shortDual ? " shortDual" : "") +
           (dual ? " withDelivery dualRow" : tracked ? " withDelivery" : "")
         }
         key={t.id}
@@ -2706,6 +2711,14 @@ export function Schedule() {
                   <button className="plain blue" onClick={toggleTasks}>
                     显示分组
                   </button>
+                  {(hasFilters || term) && (
+                    <button
+                      className="plain blue"
+                      onClick={() => filterProps.change({}, "")}
+                    >
+                      清除筛选
+                    </button>
+                  )}
                 </>
               ) : edit && !hierarchy.rows.length ? (
                 <>
