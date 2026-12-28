@@ -1,0 +1,101 @@
+.readingGuides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.datesRow > .readingGuides {
+  top: 22px;
+  left: var(--side);
+}
+.readingBand {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  --ink: #008463;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border-inline: 1px solid color-mix(in srgb, var(--ink) 19%, transparent);
+}
+.readingBand.releaseDay {
+  --ink: #1964e5;
+}
+.datesRow .readingBand {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  border-bottom: 3px solid var(--ink);
+}
+.readingBand.bothDays {
+  background: linear-gradient(90deg, #1964e522 50%, #00846322 50%);
+  border-left-color: #1964e54d;
+}
+.datesRow .readingBand.bothDays {
+  border: 0;
+  background:
+    linear-gradient(90deg, #1964e5 50%, #008463 50%) bottom/100% 3px no-repeat,
+    linear-gradient(90deg, #1964e528 50%, #00846328 50%);
+}
+.sheet .matrix .row.child[data-reading] .comparison {
+  z-index: 3;
+}
+.sheet .matrix .row.child[data-reading] {
+  background-color: #3676ea0f;
+  box-shadow:
+    inset 0 1px #3676ea29,
+    inset 0 -1px #3676ea29;
+}
+.sheet
+  .scroll:not(.tree)
+  .matrix
+  .row.child[data-reading]
+  .side.nodeTitle:not(.highlight) {
+  background: linear-gradient(90deg, #e9f2ffed, #e9f2ffba);
+}
+/* Suppress matching dates only. A weekend shift with zero workdays still
+   counts as a date change. Reserve space to avoid jumps on hover. */
+.matrix[data-quiet] .row:not([data-reading]) .onSchedule,
+.matrix[data-quiet] .row:not([data-reading]) .matchedGate .basePin,
+.matrix[data-quiet]
+  .row:not([data-reading])
+  .matchedGate:not(.releaseComparison, .finalComparison)
+  .duePin {
+  visibility: hidden;
+}
+.matrix[data-quiet] .row:not([data-reading]) .matchedGate .actualPin {
+  outline: none;
+  border-radius: 50%;
+}
+.sheet .datesRow .showMatched {
+  gap: 4px;
+  padding: 0 6px;
+  min-height: 30px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #506688;
+}
+.sheet .datesRow .showMatched[aria-pressed="true"] {
+  background: #e6efff;
+  color: #1858ce;
+}
+.sheet .datesRow .showMatched:hover {
+  background: #edf4ff;
+}
+.sheet .datesRow .showMatched svg {
+  width: 16px;
+}
+.sheet .datesRow .side:has(.showMatched) {
+  gap: 3px;
+}
+@media (max-width: 680px) {
+  .sheet .datesRow .side:has(.showMatched) {
+    gap: 0;
+  }
+  .sheet .datesRow .showMatched {
+    padding: 0;
+    width: 30px;
+    min-height: 38px;
+    justify-content: center;
+  }
+  .sheet .datesRow .side:has(.showMatched) > button:first-child {
+    gap: 1px;
+    font-size: 12px;
+  }
+}

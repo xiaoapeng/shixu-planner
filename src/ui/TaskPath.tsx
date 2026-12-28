@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { GitBranch } from "lucide-react";
-import type { Item } from "../domain/plan";
+import { forecastDue, type Item } from "../domain/plan";
 import { pathOf, type TreeIndex } from "../domain/treeActions";
 import { Dialog } from "./common";
 import "./TaskPath.css";
@@ -58,8 +58,22 @@ export function TaskPath({
                 ))}
               </ol>
               <div>
-                {lane.map(({ task }) => (
-                  <strong key={task.id}>{task.name}</strong>
+                {lane.map(({ task, release, end }) => (
+                  <div key={task.id}>
+                    <strong>{task.name}</strong>
+                    {task.delivery && (
+                      <div className="pathDates">
+                        <span>
+                          {task.delivery.actual ? "实际准出" : "预计准出"}{" "}
+                          {task.delivery.actual || release || "待定"}
+                        </span>
+                        <span>
+                          {task.actual ? "实际交付" : "预计交付"}{" "}
+                          {forecastDue(task, end) || "待定"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             </div>

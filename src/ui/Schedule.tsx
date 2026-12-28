@@ -1,3 +1,4 @@
+import { ScheduleReading } from "./ScheduleReading";
 import { TaskPath } from "./TaskPath";
 import { GapButton, useScheduleGaps } from "./ScheduleGaps";
 import { useScheduleDivider } from "./ScheduleDivider";
@@ -40,6 +41,8 @@ import {
   Expand,
   Shrink,
   ListChecks,
+  Eye,
+  EyeOff,
   ListTree,
   Rows3,
   Rows2,
@@ -216,6 +219,7 @@ function shortVariance(
   return (delta > 0 ? "+" : "") + delta + unit;
 }
 function PlanLabel({
+  inlineGates,
   path,
   start,
   comparisonNote,
@@ -227,6 +231,7 @@ function PlanLabel({
   description,
   release,
 }: {
+  inlineGates?: boolean;
   path?: string;
   start?: string;
   comparisonNote?: string;
@@ -240,6 +245,7 @@ function PlanLabel({
 }) {
   const { label, tone, due, actual, baseline, delta } = info;
   const caption = actual ? "实际完成" : "预计交期";
+  const paired = inlineGates && !!due && !!release?.due;
   return (
     <span
       className="planLabel"
@@ -280,7 +286,7 @@ function PlanLabel({
           <FileText className="descIcon" aria-label="有特性描述" />
         )}
       </span>
-      <span className="planMeta">
+      <span className={paired ? "planMeta pairedDates" : "planMeta"}>
         <span
           className={"planState state-" + tone}
           aria-label={label}
@@ -300,9 +306,25 @@ function PlanLabel({
             label
           )}
         </span>
+        {paired && release && (
+          <span
+            className="releaseMeta"
+            aria-label={
+              (release.actual ? "实际准出 " : "预计准出 ") +
+              (release.due || "待定")
+            }
+          >
+            <span className="gatePrefix">
+              {release.actual ? "已准出" : "准出"}{" "}
+            </span>
+            {release.due ? md(release.due) : "待定"}
+          </span>
+        )}
         {due ? (
           <time dateTime={due} aria-label={caption + " " + due}>
-            <span className="duePrefix">{actual ? "实际" : "预计"} </span>
+            <span className="duePrefix">
+              {actual ? "实际" : paired ? "交付" : "预计"}{" "}
+            </span>
             <span className="dueYear">{due.slice(0, 4)}/</span>
             {md(due)}
           </time>
@@ -310,7 +332,7 @@ function PlanLabel({
           <span>交期待定</span>
         )}
       </span>
-      {release && (
+      {release && !inlineGates && (
         <span className="varianceMeta releaseMeta">
           <span>
             {release.actual ? "已准出" : "准出"}{" "}
@@ -319,7 +341,13 @@ function PlanLabel({
           {release.delta !== null && (
             <b
               className={
-                release.delta > 0 ? "later" : release.delta ? "earlier" : ""
+                release.due === release.baseline
+                  ? "onSchedule"
+                  : release.delta > 0
+                    ? "later"
+                    : release.delta
+                      ? "earlier"
+                      : ""
               }
             >
               <span
@@ -344,7 +372,13 @@ function PlanLabel({
         <span className="varianceMeta comparisonNote">{comparisonNote}</span>
       )}
       {baseline && (
-        <span className="varianceMeta">
+        <span
+          className={
+            due === baseline && !comparisonNote
+              ? "varianceMeta onSchedule"
+              : "varianceMeta"
+          }
+        >
           {comparisonNote && (
             <span className="comparisonNote">{comparisonNote}</span>
           )}
@@ -461,6 +495,7 @@ export function Schedule() {
   }
   // Project comparison is a view preference. It must never end up in a
   // draft, a drag update or an exported copy of the team's plan.
+  const [showMatched, setShowMatched] = useState(false);
   const [originalFor, showOriginalFor] = useState("");
   const original = p.review?.original;
   const approved = p.review?.baseline;
@@ -1180,6 +1215,7 @@ export function Schedule() {
             : gate
               ? "finalComparison "
               : "") +
+          (baseline && due === baseline ? "matchedGate " : "") +
           (delta && delta > 0 ? "later" : delta ? "earlier" : "")
         }
         aria-hidden="true"
@@ -1375,6 +1411,7 @@ export function Schedule() {
       <React.Fragment key={t.id}>
         {placement}
         <button
+          data-read-task={t.id}
           title={tip}
           aria-label={tip}
           className={
@@ -1534,6 +1571,7 @@ export function Schedule() {
         </button>
         {narrow && room > 38 && !drag && (
           <button
+            data-read-task={t.id}
             className={"barNote c" + i.feature.color}
             style={{ left: endPx + 5, maxWidth: room }}
             title={tip}
@@ -1614,7 +1652,7 @@ export function Schedule() {
       baseline,
     );
   }
-  function summaryRow(node: TreeNode) {
+  function summaryRow(node: TreeNode, sharesLane = false) {
     const f = node.feature!;
     const target = baselineNode(baseline, f.id),
       note = comparisonNote(target);
@@ -1624,6 +1662,10 @@ export function Schedule() {
         ? releaseDates(all, comparisonCalendar, target?.release ?? "")
         : undefined,
       finish = group.due;
+    // Expanded child bars already mark both gates. Only reserve extra
+    // tracks over the first child when comparing against a baseline.
+    const inlineGates = !!release && !tree && !baseline;
+    const sharedGates = sharesLane && inlineGates;
     const unassigned = all.filter((i) => !i.task.owner && !i.task.mode).length;
     const unknown = all.filter((i) => i.task.mode === "unknown").length;
     const ds = all
@@ -1642,11 +1684,13 @@ export function Schedule() {
         className={
           "row parent c" +
           f.color +
-          (release
-            ? " withDelivery dualRow"
-            : group.baseline || group.actual || note
-              ? " withDelivery"
-              : "")
+          (inlineGates
+            ? " dualRow inlineSummary"
+            : release
+              ? " withDelivery dualRow"
+              : group.baseline || group.actual || note
+                ? " withDelivery"
+                : "")
         }
       >
         <div className="side nodeTitle">
@@ -1679,6 +1723,7 @@ export function Schedule() {
               description={f.description}
               info={group}
               release={release}
+              inlineGates={inlineGates}
               count={all.length}
             />
           </button>
@@ -1728,8 +1773,11 @@ export function Schedule() {
           </div>
         ) : (
           <div className="lane" onPointerDown={axis.background}>
-            {comparison(group, f.id, release ? "delivery" : undefined)}
-            {release && comparison(release, "release-" + f.id, "release")}
+            {!sharedGates &&
+              comparison(group, f.id, release ? "delivery" : undefined)}
+            {release &&
+              !sharedGates &&
+              comparison(release, "release-" + f.id, "release")}
             {columns > 0 && a && a <= right && b >= first && (
               <>
                 <i
@@ -1777,11 +1825,7 @@ export function Schedule() {
       dual = lane.some((i) => i.task.delivery),
       note =
         lane.length === 1 ? comparisonNote(baselineNode(baseline, t.id)) : "",
-      shortDual =
-        dual &&
-        !tree &&
-        !note &&
-        !lane.some((i) => i.task.baseline || i.task.delivery?.releaseBaseline),
+      inlineGates = !tree && !baseline,
       tracked =
         !!note || dual || lane.some((i) => i.task.baseline || i.task.actual);
     const label =
@@ -1811,10 +1855,11 @@ export function Schedule() {
         className={
           "row child" +
           (boundary ? " groupBoundary" : "") +
-          (shortDual ? " shortDual" : "") +
-          (dual ? " withDelivery dualRow" : tracked ? " withDelivery" : "")
+          (dual ? " dualRow" : "") +
+          ((tree ? tracked : !!baseline) ? " withDelivery" : "")
         }
         key={t.id}
+        data-read-task={!tree && lane.length === 1 ? t.id : undefined}
         data-rel-row={t.id}
         {...(tree ? controls.props(t.id) : {})}
         style={indent(node)}
@@ -1857,6 +1902,7 @@ export function Schedule() {
               {!tree && !tasksOnly && <span className="branch" />}
               {!tasksOnly && badge(node)}
               <PlanLabel
+                inlineGates={inlineGates}
                 path={path}
                 risk={
                   warning(t) ??
@@ -2025,7 +2071,7 @@ export function Schedule() {
           key={row.id}
           className={children.length ? "scheduleGroup" : undefined}
         >
-          {summaryRow(row)}
+          {summaryRow(row, children.length > 0)}
           {!!children.length && <div className="groupItems">{children}</div>}
         </div>,
       );
@@ -2278,6 +2324,7 @@ export function Schedule() {
       >
         <div
           className="matrix"
+          data-quiet={!tree && baseline && !showMatched ? "" : undefined}
           data-columns={!tree && split ? "split" : undefined}
           style={
             {
@@ -2305,6 +2352,21 @@ export function Schedule() {
                   }
                 />
               ))}
+              {!drag && !waiting && !held && (
+                <ScheduleReading
+                  key={JSON.stringify([
+                    s.id,
+                    p.id,
+                    first,
+                    count,
+                    tasksOnly,
+                    compact,
+                  ])}
+                  items={displayItems}
+                  win={win}
+                  size={size}
+                />
+              )}
               {layout.bands.slice(1).map((t) => (
                 <i
                   key={t.date}
@@ -2361,6 +2423,23 @@ export function Schedule() {
                     <span>
                       特性<span className="nameSuffix">名称</span>
                     </span>
+                  </button>
+                )}
+                {!tree && baseline && (
+                  <button
+                    type="button"
+                    className="plain showMatched"
+                    aria-label="显示按期基线"
+                    aria-pressed={showMatched}
+                    title={
+                      showMatched
+                        ? "隐藏按期基线，保留日期变化"
+                        : "显示按期基线 · 也可悬停或轻点行内空白查看单项"
+                    }
+                    onClick={() => setShowMatched(!showMatched)}
+                  >
+                    {showMatched ? <Eye /> : <EyeOff />}
+                    {sideWidth >= 258 && <span>按期基线</span>}
                   </button>
                 )}
                 {edit && !tasksOnly && (

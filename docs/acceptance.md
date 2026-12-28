@@ -10,7 +10,7 @@
 
 - 运行 `node --experimental-strip-types --test tests/session.test.mjs`，验证两种账号的续期、上限、旧会话、越权、非法期限、竞争更新、过期和撤销。
 - 构建独立版后运行 `node --experimental-strip-types tests/browser/session.mjs`，验证双站点、其他标签页续期、到期提醒、被动同步、保存失效、窄屏登录、原身份恢复、并发冲突及撤权。恢复时不得自动保存。再跑 passwords、mobile-execution 和 collaboration，验证主动退出、密码变更和跨端同步。
-- 运行 task-only 和 dual-ui 浏览器用例，核对空筛选、两个交付标记和窄屏行高。
+- 运行 task-only 和 dual-ui 浏览器用例，核对空筛选、两个交付标记、左右拖动分隔线、窄屏路径中的双阶段日期和单、双阶段执行项等高。运行 baseline-timeline 验证首个执行项、基线偏差行和全屏按钮的位置。悬停排期条和键盘聚焦名称时核对整行与准出、交付日期列，Esc 恢复。检查按期信息默认隐藏、单行查看和表头眼睛图标切换，周末零工作日偏差应可见。手机点首行上沿空白不能误开里程碑，横滑与长按拖动后不得残留高亮。
 
 ## 独立版统一服务
 

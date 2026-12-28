@@ -71,6 +71,19 @@ try {
   await initial.goto(url);
   await initial.locator('[data-rel-row="at0"] .childName').waitFor();
   assert.equal(await initial.locator(".basePin").count(), 0);
+  const childHeights = async (client) =>
+    client
+      .locator(".scheduleGroup")
+      .first()
+      .locator(".row.child")
+      .evaluateAll((rows) =>
+        rows.map((el) => el.getBoundingClientRect().height),
+      );
+  const normal = await childHeights(initial);
+  assert.ok(
+    normal.length > 1 && normal.every((x) => x === normal[1]),
+    "展开汇总首个双阶段执行项不应额外增高 " + normal,
+  );
   assert.doesNotMatch(
     await initial
       .locator('[data-rel-row="at0"] .planLabel')
@@ -114,6 +127,44 @@ try {
     await row(t.id)
       .locator(".releaseComparison .basePin")
       .waitFor({ state: "attached" });
+    const compared = await childHeights(page);
+    assert.ok(
+      compared.length > 1 && compared.every((x) => x === compared[1]),
+      "同一基线下的执行项应等高 " + compared,
+    );
+    const allGates = button("显示按期基线");
+    assert.equal(await allGates.getAttribute("aria-pressed"), "false");
+    const steady = row("at1");
+    const normalPin = steady.locator(".basePin").first();
+    assert.ok(await normalPin.count());
+    assert.equal(await normalPin.isVisible(), false);
+    assert.doesNotMatch(await steady.innerText(), /按期/);
+    assert.ok(await row(t.id).locator(".basePin").first().isVisible());
+    if (width === 320) {
+      const lane = steady.locator(".lane");
+      await lane.tap({ position: { x: 6, y: 6 } });
+      await normalPin.waitFor();
+      assert.equal(await steady.getAttribute("data-reading"), "true");
+      // A double click on a date is reserved for creating a task.
+      await lane.tap({ position: { x: 78, y: 6 } });
+      assert.equal(await dialog.count(), 0);
+    } else {
+      await steady.locator(".childName").hover();
+      await normalPin.waitFor();
+      assert.match(await steady.innerText(), /按期/);
+      await page.mouse.move(1, 1);
+    }
+    await normalPin.waitFor({ state: "hidden" });
+    await allGates.click();
+    assert.equal(await allGates.getAttribute("aria-pressed"), "true");
+    await normalPin.waitFor();
+    assert.match(await steady.innerText(), /按期/);
+    assert.deepEqual(await childHeights(page), compared);
+    await allGates.click();
+    await normalPin.waitFor({ state: "hidden" });
+    const full = await button("全屏").boundingBox();
+    const menu = await button("筛选").boundingBox();
+    assert.ok(Math.abs(full.y - menu.y) < 8, "全屏不应在基线选择时被挤到新行");
     const comparison = page.getByLabel("时间轴对比基线");
     assert.equal(await comparison.inputValue(), "approved");
     assert.match(
@@ -214,6 +265,38 @@ try {
         await header.locator(".featureName").click();
         await flush();
       }
+    }
+    if (width === 320) {
+      await button("视图").tap();
+      await button("仅执行项").tap();
+      await button("视图").tap();
+      await button("日").tap();
+      const firstLane = row(t.id).locator(".lane");
+      // Chrome touch adjustment can dispatch to the nearest clickable lane
+      // even when the original contact is below its bottom edge.
+      await firstLane.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const above = document.querySelector(".markRow .lane");
+        const pos = {
+          bubbles: true,
+          clientX: rect.left + 14,
+          clientY: rect.top + 4,
+          pointerType: "touch",
+          isPrimary: true,
+          pointerId: 73,
+        };
+        for (const type of ["pointerdown", "pointerup"])
+          above.dispatchEvent(new PointerEvent(type, pos));
+        above.dispatchEvent(
+          new MouseEvent("click", { ...pos, detail: 1, clientY: rect.top - 4 }),
+        );
+      });
+      assert.equal(await dialog.count(), 0, "触碰首行空白不应打开上方里程碑");
+      assert.equal(await row(t.id).getAttribute("data-reading"), "true");
+      await button("全局").tap();
+      await button("视图").tap();
+      await button("仅执行项").tap();
+      await button("视图").tap();
     }
     await comparison.selectOption("original");
     assert.match(

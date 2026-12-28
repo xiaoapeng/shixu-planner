@@ -43,7 +43,7 @@
     height: 54px;
   }
 }
-@media (681px <= width < 1260px) {
+@media (681px <= width < 1340px) {
   .schedulePage .sheet .toolbar {
     gap: 5px;
     padding-inline: 8px;
@@ -143,7 +143,7 @@
 .sheet .matrix .row.parent.withDelivery {
   min-height: 72px;
 }
-.sheet .matrix .row.parent.dualRow {
+.sheet .matrix .row.parent.dualRow.withDelivery {
   min-height: 86px;
 }
 .sheet .matrix .row.parent .side .more {
@@ -219,6 +219,22 @@
 .matrix[data-columns] .scheduleGroup .more {
   margin-left: 17px;
 }
+/* Avoid stretching a pair of ordinary lanes to accommodate header spacing.
+   A long title still grows naturally. */
+.sheet
+  .matrix[data-columns]
+  .scheduleGroup:has(.child:nth-child(2):last-child)
+  .parent
+  .side.nodeTitle {
+  padding-block: 4px;
+  row-gap: 1px;
+}
+.matrix[data-columns]
+  .scheduleGroup:has(.child:nth-child(2):last-child)
+  .featureName
+  .planLabel {
+  gap: 2px;
+}
 /* A single visible lane also needs room for its own title and actions. */
 .sheet
   .matrix[data-columns]
@@ -289,15 +305,6 @@
 .matrix[data-columns] .groupItems > .row:first-child {
   min-height: calc(40px + var(--checkpoints, 0px));
 }
-.matrix[data-columns] .groupItems > .row.withDelivery:first-child {
-  min-height: calc(66px + var(--checkpoints, 0px));
-}
-.matrix[data-columns] .groupItems > .row.dualRow:first-child {
-  min-height: calc(82px + var(--checkpoints, 0px));
-}
-.matrix[data-columns] .groupItems > .row.shortDual:first-child {
-  min-height: calc(68px + var(--checkpoints, 0px));
-}
 .matrix[data-columns] .groupItems {
   display: flex;
   flex-direction: column;
@@ -341,10 +348,10 @@
   border-radius: 6px 0 0 6px;
   mask-image: linear-gradient(90deg, #0003, #000);
 }
-.matrix .row.withDelivery .pastRange {
+.matrix .row.parent.withDelivery .pastRange {
   top: 37%;
 }
-.matrix .row.dualRow .pastRange {
+.matrix .row.parent.dualRow .pastRange {
   top: 32%;
 }
 
@@ -508,5 +515,18 @@
   }
   .projectBar .projectName h1 {
     font-size: 19px;
+  }
+}
+
+/* Keep the fullscreen action with the other view controls on small phones. */
+@media (max-width: 360px) {
+  .sheet .toolbar:has(.baselineChoice) .warning svg {
+    display: none;
+  }
+  .sheet .toolbar:has(.baselineChoice) .warning {
+    padding-inline: 3px;
+  }
+  .sheet .toolbar .baselineChoice {
+    padding-inline: 3px;
   }
 }

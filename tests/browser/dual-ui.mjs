@@ -203,11 +203,61 @@ try {
   assert.match(await row(task.id).innerText(), /准出 1\/7/);
   await row(task.id).scrollIntoViewIfNeeded();
   await capture("timeline");
+  const guide = page.locator(".background .readingBand");
+  const activeRow = row(task.id);
+  await activeRow.locator(".dualBar").hover();
+  await guide.first().waitFor();
+  assert.deepEqual(
+    await guide.evaluateAll((els) => els.map((e) => e.dataset.day)),
+    ["2027-01-07", "2027-01-14"],
+  );
+  assert.equal(await activeRow.getAttribute("data-reading"), "true");
+  for (const day of ["2027-01-07", "2027-01-14"]) {
+    const head = await page
+      .locator('.datesRow .readingBand[data-day="' + day + '"]')
+      .boundingBox();
+    const tick = await page
+      .locator('.timeTicks span[title^="' + day + '"]')
+      .boundingBox();
+    assert.ok(
+      Math.abs(head.x - tick.x) < 1 && Math.abs(head.width - tick.width) < 1,
+    );
+  }
+  await page.mouse.move(1, 1);
+  await guide.first().waitFor({ state: "detached" });
+  await page.keyboard.press("Tab");
+  await activeRow.locator(".childName").focus();
+  await guide.first().waitFor();
+  await page.keyboard.press("Escape");
+  await guide.first().waitFor({ state: "detached" });
   const checkHeight = async () => {
     await row(task.id).scrollIntoViewIfNeeded();
     const box = await row(task.id).boundingBox();
     console.log("双阶段行高", page.viewportSize().width, box.height);
-    assert.ok(box.height <= 68, "无基线双阶段不应留出基线对比行");
+    const regular = await row("at1").boundingBox();
+    assert.ok(
+      await row(task.id)
+        .locator(".planMeta")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      "两阶段日期不能挤到执行状态",
+    );
+    assert.equal(box.height, regular.height, "普通与双阶段执行项必须等高");
+    const y = await row(task.id).locator(".bar").boundingBox();
+    assert.ok(
+      Math.abs(y.y + y.height / 2 - box.y - box.height / 2) < 1.5,
+      "排期条居中",
+    );
+    const start = await row(task.id)
+      .locator(".releaseComparison .duePin")
+      .boundingBox();
+    const end = await row(task.id)
+      .locator(".finalComparison .duePin")
+      .boundingBox();
+    assert.ok(
+      Math.abs(start.y + start.height / 2 - y.y) < 3 &&
+        Math.abs(end.y + end.height / 2 - y.y - y.height) < 3,
+      "准出、交付应位于条形两侧边缘",
+    );
     for (const selector of [
       ".releaseMeta",
       ".releaseComparison .duePin",
@@ -223,11 +273,39 @@ try {
     }
   };
   await checkHeight();
+  // Stress the label independently of the demo's single-digit January dates.
+  const overflow = await row(task.id)
+    .locator(".planLabel")
+    .evaluate((source) => {
+      const probe = source.cloneNode(true);
+      source.after(probe);
+      probe.style.cssText = "position:absolute;flex:none";
+      probe.querySelector(".releaseMeta").lastChild.textContent = "12/26";
+      probe.querySelector("time").lastChild.textContent = "12/31";
+      probe.querySelector(".planState").textContent = "计划进行中";
+      const meta = probe.querySelector(".pairedDates");
+      const widths = [];
+      for (let width = 53; width <= 224; width++) {
+        probe.style.width = width + "px";
+        if (meta.scrollWidth > meta.clientWidth + 1) widths.push(width);
+      }
+      probe.remove();
+      return widths;
+    });
+  assert.deepEqual(overflow, [], "拖动左栏时双位数日期不应挤出标题");
   await btn("仅执行项").click();
   await page.setViewportSize({ width: 390, height: 844 });
   await checkHeight();
   await page.setViewportSize({ width: 320, height: 800 });
   await checkHeight();
+  await page.locator(".toast").waitFor({ state: "hidden", timeout: 12000 });
+  await row(task.id).locator(".taskPath").click();
+  const details = page.getByRole("dialog", { name: "执行项路径" });
+  assert.match(
+    await details.innerText(),
+    /预计准出.*2027-01-07[\s\S]*预计交付.*2027-01-14/,
+  );
+  await btn("关闭", details).click();
   await page.setViewportSize({ width: 1370, height: 914 });
   await btn("仅执行项").click();
   await fill("依赖开发准出", "2027-01-08");

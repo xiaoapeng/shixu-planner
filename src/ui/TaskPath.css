@@ -115,3 +115,30 @@
     gap: 2px;
   }
 }
+
+.taskPathBody .pathDates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 6px;
+  color: #225da7;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pathDates span:last-child {
+  color: #087355;
+}
+.pathDates span::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 2px;
+  margin-right: 6px;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.pathDates span:first-child::before {
+  transform: rotate(45deg);
+  border-radius: 1px;
+}
