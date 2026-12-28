@@ -13,6 +13,8 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:skill": "node --experimental-strip-types --test tests/skill.test.mjs",
+    "test:changed": "node --experimental-strip-types scripts/test-changed.mjs",
     "test:browser": "node scripts/browser-tests.mjs",
     "typecheck": "tsc --noEmit",
     "build:portable": "node portable/build.mjs",

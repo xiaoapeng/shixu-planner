@@ -156,6 +156,26 @@ export async function verifyAdminPassword(
   return secret.value;
 }
 
+export const tokenOperations: readonly string[] = Object.freeze([
+  "list",
+  "poll",
+  "read",
+  "report",
+  "preview",
+  "batch",
+  "save",
+  "versions",
+  "version",
+  "snapshot",
+  "publish",
+  "join",
+  "create",
+  "grant",
+  "revoke",
+  "tokens",
+  "mint",
+]);
+
 export async function handle(
   db: Store,
   user: User | null,
@@ -179,25 +199,7 @@ export async function handle(
     if (pat) {
       user = pat.user;
       check(
-        [
-          "list",
-          "poll",
-          "read",
-          "report",
-          "preview",
-          "batch",
-          "save",
-          "versions",
-          "version",
-          "snapshot",
-          "publish",
-          "join",
-          "create",
-          "grant",
-          "revoke",
-          "tokens",
-          "mint",
-        ].includes(b.op),
+        tokenOperations.includes(b.op),
         "该请求仅支持网页身份验证",
         403,
       );

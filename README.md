@@ -113,6 +113,7 @@ npm run build:portable
 npm run build
 ```
 
-- 安装 Python 3 后，`npm test` 会在内存库验证助手查询、预演、批量提交和版本变化。修改 API 时同步更新[助手接口参考](skills/shixu-planner/references/api.md)，测试会检查两份文档是否一致。
+- 日常开发用 `npm run test:changed` 按 Git 变更选测。`npm run test:changed -- --list` 可先查看范围，发布前仍运行 `npm test`。
+- `npm run test:skill` 单独验证[时序助手](docs/acceptance.md#时序助手分层验收)的全部公开操作、业务场景和权限。此项已纳入 `npm test`，需要 Python 3.7+。回放仅使用隔离样例，无需配置个人凭据，不调用大模型。
 - 按[验收清单](docs/acceptance.md)配置 Playwright 和 Chrome，再用 `npm run test:browser` 验证多窗口协作、手机访问和拖动交互。使用隔离样例，避免改动正式排期。
 - `npm run pack:source` 生成托管管理员可下载的源码包。请勿在源码目录存放业务导出、凭据或调试日志。生成 Token 时将 `SHIXU_TOKEN_OUT` 指向仓库外的私密文件。

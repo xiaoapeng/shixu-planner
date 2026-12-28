@@ -2,7 +2,7 @@
 
 ## 独立运行
 
-使用 Node.js 24、npm 和系统 tar。Linux、macOS 和 Windows 均可采用独立模式。以下命令从源码根目录执行。首次安装需访问 npm 仓库。业务运行不依赖第三方字体、图片或外部计算接口。
+使用 Node.js 24、npm 和系统 tar。Linux、macOS 和 Windows 均可采用独立模式。以下命令从源码根目录执行。首次安装需访问 npm 仓库。业务运行不依赖第三方字体、图片或外部计算接口。运行 `npm test` 还需要 Python 3.7+ 和本机回环端口权限，用于[时序助手分层验收](acceptance.md#时序助手分层验收)。
 
 ```sh
 npm ci
