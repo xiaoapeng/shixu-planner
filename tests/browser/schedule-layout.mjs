@@ -21,11 +21,13 @@ try {
   page.setDefaultTimeout(4000);
   await signIn(page, server);
   const title = "多端统一身份认证及登录状态同步与权限管理";
+  let nested = false;
   await page.route("**/api/plan", async (route) => {
     const response = await route.fetch();
     const json = await response.json();
     if (json.data?.projects) {
       json.data.projects[0].features[0].name = title;
+      if (nested) json.data.projects[0].features[1].parentId = "a";
       json.data.projects[0].name =
         "智能座舱跨平台交互与驾驶辅助功能联合开发及验收计划";
     }
@@ -203,6 +205,30 @@ try {
   await grip.press("Enter");
   assert.equal(await width(), mobileWidth);
   assert.equal(await page.locator("dialog[open]").count(), 0);
+  nested = true;
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.reload();
+  await page.locator(".matrix[data-columns]").waitFor();
+  const subgroup = page.locator('[data-rel-row="b"]');
+  await subgroup.waitFor();
+  const search = async (value) => {
+    await page.getByRole("button", { name: "筛选", exact: true }).click();
+    await page.getByPlaceholder("名称、描述或成员").fill(value);
+    await page.getByRole("button", { name: "完成筛选", exact: true }).click();
+  };
+  await search("账号体系设计");
+  await task.waitFor();
+  assert.equal(await subgroup.count(), 0);
+  assert.ok(
+    Math.abs((await parent.boundingBox()).y - (await task.boundingBox()).y) < 1,
+    "筛选隐藏子分组后 L2 应与首项并排",
+  );
+  await search("");
+  await subgroup.waitFor();
+  assert.ok(
+    (await subgroup.boundingBox()).y > (await task.boundingBox()).y,
+    "恢复筛选后保留原来的树顺序",
+  );
   console.log(
     "桌面项目标题与页签同排、汇总合并、长标题、拖宽、复位、跨月对齐通过",
   );

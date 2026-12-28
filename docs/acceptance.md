@@ -116,7 +116,7 @@ tests/domain.test.mjs 验证工时、调休、重叠、完工与错峰。tests/a
 
 执行 `node --experimental-strip-types tests/browser/relations.mjs` 验证汇总与跨项目依赖、禁选环路、继承来源跳转、保存返回时草稿和滚动位置保留、取消、仅保存、联动与撤销、跨成员试排发布、时间轴连线和窄屏多选。另用 `tests/relations.test.mjs` 检查只读、锁定、多前置、旧数据、局部冲突与全组人力避让。
 
-执行 `node --experimental-strip-types tests/browser/schedule-layout.mjs` 检查桌面项目名和页签同排、宽屏跨行汇总、长标题换行、半透明名称栏下的排期、鼠标和触屏调宽、键盘复位与跨月日期对齐。用 `tests/scheduleGaps.test.mjs` 对比不同范围与空档密度，验证长空档优先、零碎日期保留。用 `tests/browser/schedule-gaps.mjs` 检查 100 天窗口中的空档折叠、真实日期点击、拖动防误写及触屏展开。拖到空档停留 2 秒应只展开当前段，移开重置计时，窗口失焦或取消触摸不能写入，展开后若日期过密应自动放大，松手保存后核对数据库日期。另在带基线的项目检查汇总对比标记，核对阶段依赖和里程碑位置。
+执行 `node --experimental-strip-types tests/browser/schedule-layout.mjs` 检查桌面项目名和页签同排、宽屏跨行汇总、长标题换行、半透明名称栏下的排期、鼠标和触屏调宽、键盘复位与跨月日期对齐。用 `tests/scheduleGaps.test.mjs` 对比不同范围与空档密度，验证长空档优先、零碎日期保留。用 `tests/browser/schedule-gaps.mjs` 检查 100 天窗口中的空档折叠、真实日期点击、拖动防误写及触屏展开。拖到空档停留 2 秒应只展开当前段，移开重置计时，窗口失焦或取消触摸不能写入，展开后若日期过密应自动放大，松手保存后核对数据库日期。另用 `tests/browser/baseline-timeline.mjs` 检查带基线和双阶段交付的分组。反复展开后标题与首项顶部对齐，标记不覆盖排期条，横移至标记范围外时各组高度不变。筛选隐藏子分组后，剩余执行项与父级并排。清空筛选后恢复原层级和顺序。核对阶段依赖和里程碑位置。
 
 执行 `node --experimental-strip-types tests/browser/schedule-continuation.mjs` 核对 50 天排期折叠后首尾各 5 天、中段持续 40 天。检查跨月对齐、分组收起、触屏和键盘展开、拖入提前松开、停留展开后的保存和撤销。核对人日、版本号与计划全文。`tests/scheduleGaps.test.mjs` 另用 500 组可重复生成的排期逐日核对持续段归属与受保护日期。
 

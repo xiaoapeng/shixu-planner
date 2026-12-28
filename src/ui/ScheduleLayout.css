@@ -240,7 +240,7 @@
   left: var(--side);
   width: var(--total);
   top: 0;
-  height: var(--strip, 8px);
+  height: max(8px, var(--checkpoints, 0px));
   pointer-events: none;
   z-index: 1;
 }
@@ -251,14 +251,46 @@
   border-color: var(--accent);
   opacity: 0.65;
 }
-.matrix[data-columns] .scheduleGroup:has(.parent.withDelivery) {
-  --strip: 29px;
+/* The first row shares its top edge with the summary. Base its height on
+   the number of comparisons, not the current dates, so panning stays level.
+   Only inset the bar when there are visible markers or a comparison line. */
+.matrix[data-columns] .scheduleGroup:has(> .parent .comparison) {
+  --checkpoints: 14px;
 }
-.matrix[data-columns] .scheduleGroup:has(.parent.dualRow) {
-  --strip: 45px;
+.matrix[data-columns]
+  .scheduleGroup:has(> .parent .releaseComparison):has(
+    > .parent .finalComparison
+  ) {
+  --checkpoints: 28px;
+}
+.matrix[data-columns] .scheduleGroup > .parent .comparison {
+  bottom: 7px;
+}
+.matrix[data-columns] .scheduleGroup > .parent .releaseComparison {
+  top: 7px;
+  bottom: auto;
+}
+.matrix[data-columns] .scheduleGroup > .parent .actualPin {
+  width: 12px;
+  height: 12px;
+}
+.matrix[data-columns]
+  .scheduleGroup:has(> .parent .comparison > i)
+  .groupItems
+  > .row:first-child
+  > .lane {
+  margin-top: var(--checkpoints);
+}
+.matrix[data-columns] .groupItems > .row:first-child {
+  min-height: calc(40px + var(--checkpoints, 0px));
+}
+.matrix[data-columns] .groupItems > .row.withDelivery:first-child {
+  min-height: calc(66px + var(--checkpoints, 0px));
+}
+.matrix[data-columns] .groupItems > .row.dualRow:first-child {
+  min-height: calc(82px + var(--checkpoints, 0px));
 }
 .matrix[data-columns] .groupItems {
-  padding-top: var(--strip, 0);
   display: flex;
   flex-direction: column;
 }

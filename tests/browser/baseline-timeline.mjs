@@ -156,6 +156,65 @@ try {
       [],
       "双节点名称、准出与交付偏差必须在行内可见",
     );
+    if (width >= 1000) {
+      const header = row(f.id);
+      const first = row(t.id);
+      const flush = async () => {
+        const top = (await header.boundingBox()).y;
+        const start = (await first.boundingBox()).y;
+        assert.ok(
+          Math.abs(start - top) < 1,
+          "展开双阶段 L2 后首项上方多出 " + (start - top) + "px",
+        );
+      };
+      await flush();
+      const groups = page.locator(".scheduleGroup");
+      const groupHeights = () =>
+        groups.evaluateAll((nodes) =>
+          nodes.map((el) => el.getBoundingClientRect().height),
+        );
+      const heights = await groupHeights();
+      assert.ok(heights.length > 1);
+      for (const group of await groups.all()) {
+        const label = await group.locator(".parent").boundingBox();
+        const child = await group.locator(".child").first().boundingBox();
+        assert.ok(Math.abs(label.y - child.y) < 1, "普通基线也应与首项并排");
+      }
+      const pins = header.locator(".comparison > i");
+      assert.ok((await pins.count()) >= 4);
+      const bar = await first.locator(".bar").boundingBox();
+      for (const pin of await pins.all()) {
+        const box = await pin.boundingBox();
+        assert.ok(
+          box.y >= (await header.boundingBox()).y &&
+            box.y + box.height <= bar.y,
+          "汇总标记不遮挡首项",
+        );
+      }
+      const anchor = page.getByLabel("定位日期");
+      await anchor.fill("2027-03-01");
+      assert.equal(await pins.count(), 0);
+      assert.deepEqual(
+        await groupHeights(),
+        heights,
+        "横滑到标记范围外不能使其他行上下跳动",
+      );
+      await flush();
+      assert.ok(
+        Math.abs(
+          (await first.locator(".lane").boundingBox()).y -
+            (await header.boundingBox()).y,
+        ) < 1,
+        "时间窗外的对比标记不留空位",
+      );
+      await button("全局").click();
+      for (let n = 0; n < 3; n++) {
+        await header.locator(".featureName").click();
+        assert.equal(await first.count(), 0);
+        await header.locator(".featureName").click();
+        await flush();
+      }
+    }
     await comparison.selectOption("original");
     assert.match(
       await row(t.id).locator(".planLabel").getAttribute("title"),

@@ -674,11 +674,16 @@ export function Schedule() {
   );
   // In compact mode keep the located item in its own row after the flash ends.
   const separate = focus || located;
+  // Only visible subgroups need a separate heading. A filtered branch can
+  // share its first visible lane without changing the full summary totals.
+  const parentsWithGroups = new Set<string>();
   const rows: (TreeNode | Item[])[] = [];
   for (let i = 0; i < visible.length;) {
     const n = visible[i++];
-    if (n.feature) rows.push(n);
-    else {
+    if (n.feature) {
+      parentsWithGroups.add(n.parentId);
+      rows.push(n);
+    } else {
       const items = [displayItems.get(n.id)!];
       // Hidden rest days and point events can share a pixel despite distinct dates.
       if (compact && !tree && n.id !== separate && !usesCalendarDays(n.task!)) {
@@ -1931,18 +1936,12 @@ export function Schedule() {
       : undefined;
   const conflicts =
     picking && proposal ? overloads(picking.task, m, proposal.slots).length : 0;
-  // Preserve outline order and one relation anchor per logical row. Branches
-  // containing subgroups keep their own header so nesting stays unambiguous.
   const renderedRows: React.ReactNode[] = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (Array.isArray(row)) {
       renderedRows.push(leafRow(row, i));
-    } else if (
-      !tree &&
-      row.children.length &&
-      row.children.every((child) => child.task)
-    ) {
+    } else if (!tree && row.children.length && !parentsWithGroups.has(row.id)) {
       const children = [];
       while (i + 1 < rows.length) {
         const next = rows[i + 1];
