@@ -17,8 +17,12 @@ function hasAssets(dir) {
     return (
       files.some((file) => file.endsWith(".js")) &&
       files.some((file) => file.endsWith(".css")) &&
-      files.every((file) => {
-        const path = join(dir, "assets", file);
+      [
+        ...files.map((file) => "assets/" + file),
+        "api-guide.md",
+        "shixu-planner.zip",
+      ].every((file) => {
+        const path = join(dir, file);
         accessSync(path, constants.R_OK);
         const info = statSync(path);
         return info.isFile() && info.size > 0;

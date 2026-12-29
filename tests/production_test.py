@@ -75,11 +75,18 @@ class Operations(unittest.TestCase):
             f = source / name
             f.parent.mkdir(exist_ok=True, parents=True)
             f.write_text("baked")
+        index = '<script src="/assets/index-abc.js"></script><link href="/assets/index-abc.css">'
+        (web / "index.html").write_text(index)
+        (web / "assets").mkdir()
+        for asset in ("assets/index-abc.js", "assets/index-abc.css", "api-guide.md", "shixu-planner.zip"):
+            with self.assertRaisesRegex(RuntimeError, "构建"):
+                ops.stage(self.root, source, web)
+            (web / asset).write_text("baked")
         version = ops.stage(self.root, source, web)
         (web / "index.html").write_text("edited")
         (source / "portable/unified.mjs").write_text("edited")
         app = ops.verify_release(self.root, version)
-        self.assertEqual((app / "portable/web/index.html").read_text(), "baked")
+        self.assertEqual((app / "portable/web/index.html").read_text(), index)
         self.assertFalse((app / "data").exists())
         (web / "unexpected.key").write_text("fixture")
         with self.assertRaisesRegex(RuntimeError, "运行文件"):

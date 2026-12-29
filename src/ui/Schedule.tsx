@@ -1,3 +1,4 @@
+import { textPrefix } from "../domain/names";
 import { ScheduleReading } from "./ScheduleReading";
 import { TaskPath } from "./TaskPath";
 import { GapButton, useScheduleGaps } from "./ScheduleGaps";
@@ -11,7 +12,7 @@ import {
   type BaselineNode,
 } from "../domain/baselines";
 import { reserved } from "../domain/delivery";
-import { taskMeasure, taskOwner } from "./taskLabels";
+import { releasedCapacityLabels, taskMeasure, taskOwner } from "./taskLabels";
 import { canSeeExecution } from "./Binding";
 import { executionLabel } from "../domain/execution";
 import "./FeatureModes.css";
@@ -90,7 +91,6 @@ import {
   type Item,
   type Task,
 } from "../domain/plan";
-import { today } from "../runtime";
 import { ScheduleFilters, SelectedFilters } from "./ScheduleFilters";
 import {
   scheduleRow,
@@ -218,7 +218,10 @@ function shortVariance(
   if (delta === 0) return (due > baseline ? "较晚" : "较早") + "·0" + unit;
   return (delta > 0 ? "+" : "") + delta + unit;
 }
-function PlanLabel({
+const addIcon = <Plus />;
+// Pass the scalar delivery fields directly. A refresh rebuilds the delivery
+// object for every row even when only one task has changed.
+const PlanLabel = React.memo(function PlanLabel({
   inlineGates,
   path,
   start,
@@ -227,9 +230,9 @@ function PlanLabel({
   locked,
   name,
   count,
-  info,
   description,
   release,
+  ...info
 }: {
   inlineGates?: boolean;
   path?: string;
@@ -241,8 +244,7 @@ function PlanLabel({
   locked?: boolean;
   name: string;
   count?: number;
-  info: ReturnType<typeof delivery>;
-}) {
+} & ReturnType<typeof delivery>) {
   const { label, tone, due, actual, baseline, delta } = info;
   const caption = actual ? "实际完成" : "预计交期";
   const paired = inlineGates && !!due && !!release?.due;
@@ -262,7 +264,7 @@ function PlanLabel({
         release && varianceLabel(release),
         baseline && "基线 " + baseline,
         varianceLabel(info),
-        description?.slice(0, 200),
+        description && textPrefix(description, 200),
       ]
         .filter(Boolean)
         .join(" · ")}
@@ -400,7 +402,66 @@ function PlanLabel({
       )}
     </span>
   );
+});
+function useRowDialog(scroll: React.RefObject<HTMLDivElement | null>) {
+  const { modal, view, open, saving } = usePlan();
+  // WebKit doesn't necessarily focus a button activated by tap or click.
+  const returnToRow = useRef<{
+    entry: HTMLButtonElement;
+    view: typeof view;
+    previous: Element | null;
+  } | null>(null);
+  function openRow(
+    event: React.MouseEvent<HTMLElement>,
+    kind: string,
+    id: string,
+    sub?: string,
+  ) {
+    if (saving) return;
+    const entry = event.currentTarget.closest("button");
+    if (entry?.closest("[data-rel-row]"))
+      returnToRow.current = { entry, view, previous: document.activeElement };
+    open(kind, id, sub);
+  }
+  React.useLayoutEffect(() => {
+    if (modal.kind) return;
+    // dialog.close() restores focus without scrolling. After a breakpoint
+    // change the same task can be many rows away from its old pixel offset.
+    const frame = requestAnimationFrame(() => {
+      const panel = scroll.current;
+      const origin = returnToRow.current;
+      returnToRow.current = null;
+      if (
+        origin &&
+        (origin.view !== view || document.querySelector("dialog[open]"))
+      )
+        return;
+      const entry = origin?.entry ?? document.activeElement;
+      if (!panel || !entry?.closest("[data-rel-row]") || !panel.contains(entry))
+        return;
+      const rect = entry.getBoundingClientRect();
+      if (!rect.height) return;
+      const top = Math.max(0, headerBottom(panel));
+      const bottom = Math.min(
+        window.innerHeight,
+        panel.getBoundingClientRect().bottom,
+      );
+      if (bottom <= top) return;
+      if (
+        origin &&
+        (document.activeElement === document.body ||
+          document.activeElement === origin.previous)
+      )
+        origin.entry.focus({ preventScroll: true });
+      if (rect.top < top) panel.scrollTop += rect.top - top - 4;
+      else if (rect.bottom > bottom)
+        panel.scrollTop += rect.bottom - bottom + 4;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [modal.kind, view, scroll]);
+  return openRow;
 }
+
 export function Schedule() {
   const {
     p,
@@ -421,6 +482,7 @@ export function Schedule() {
     query,
     setQuery,
     filter,
+    day: now,
     setFilter,
     full,
     toggleFull,
@@ -478,6 +540,7 @@ export function Schedule() {
   }, [compact]);
   const left = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const openRow = useRowDialog(scroll);
   const {
     split,
     side: sideWidth,
@@ -561,7 +624,6 @@ export function Schedule() {
     setAnchor(v === "全局" ? "" : first);
     setScale(v);
   }
-  const now = today();
   const breaks = useScheduleGaps(span, displayItems, now, baseline);
   const axis = useTimeline(
     scroll,
@@ -630,16 +692,17 @@ export function Schedule() {
     [s.planning, s.data],
   );
   const risks = relations?.rows;
-  function warning(t: Task) {
+  function warnings(t: Task) {
     const row = risks?.get(t.id);
+    const labels: string[] = [];
     if (!t.actual && row?.deadlines[0] && row.due > row.deadlines[0].date)
-      return "阶段超期";
-    return row?.violations.some((x) => x.days !== null)
-      ? "前置冲突"
-      : row?.violation === null
-        ? "依赖待定"
-        : undefined;
+      labels.push("阶段超期");
+    if (row?.violations.some((x) => x.days !== null)) labels.push("前置冲突");
+    if (row?.violation === null || row?.violations.some((x) => x.days === null))
+      labels.push("依赖待定");
+    return labels;
   }
+  const warning = (t: Task) => warnings(t).at(0);
   const hierarchy = useMemo(() => indexTree(p), [p]);
   function ancestors(id: string) {
     const reveal = new Set<string>();
@@ -694,7 +757,7 @@ export function Schedule() {
       value.description,
       n.task?.role,
       n.task?.skills?.map((k) => k.name).join(" "),
-      value.owner && m.people.get(value.owner)?.name,
+      value.owner && m.memberNames.get(value.owner),
     ]
       .join(" ")
       .toLowerCase()
@@ -707,7 +770,7 @@ export function Schedule() {
   const matchText = ({ task, overhead }: Item) =>
     !textMatches ||
     (overhead
-      ? ["公共投入", task.name, task.role, m.people.get(task.owner)?.name]
+      ? ["公共投入", task.name, task.role, m.memberNames.get(task.owner)]
           .join(" ")
           .toLowerCase()
           .includes(term)
@@ -717,7 +780,7 @@ export function Schedule() {
       i,
       now,
       m.errors.has(i.task.id),
-      warning(i.task),
+      warnings(i.task),
       canSeeExecution(s, i.task, edit),
       progress.get(i.task.id),
     );
@@ -830,7 +893,7 @@ export function Schedule() {
       if (ok && n)
         notify(
           "已保存 · " +
-            m.people.get(task.owner)?.name +
+            m.memberNames.get(task.owner) +
             " 有 " +
             n +
             " 个工作日超载，点击「人力冲突」查看详情",
@@ -1277,7 +1340,6 @@ export function Schedule() {
   }
   function bar(i: Item, next: number) {
     const { task: t } = i,
-      person = m.people.get(t.owner),
       errors = m.errors.get(t.id) || [],
       ghost = drag?.id === t.id ? drag : null;
     const a = ghost?.start || i.start,
@@ -1290,13 +1352,15 @@ export function Schedule() {
       !t.delivery?.actual &&
       !t.locked &&
       t.mode !== "unknown";
-    const showTask = () =>
-      i.overhead ? open("overhead", t.id) : open("task", t.id, i.feature.id);
+    const showTask = (event: React.MouseEvent<HTMLButtonElement>) =>
+      i.overhead
+        ? open("overhead", t.id)
+        : openRow(event, "task", t.id, i.feature.id);
     const release = ghost?.release ?? i.release;
     const continued = !ghost ? breaks.continuations.get(t.id) : undefined;
     const tip = [
       tasksOnly ? pathOf(hierarchy, t.id) : t.name,
-      taskOwner(t, person?.name),
+      taskOwner(t, m.memberNames.get(t.owner)),
       taskMeasure(t, amount),
       unassigned && "待分配，不占用人力",
       t.mode
@@ -1317,10 +1381,7 @@ export function Schedule() {
       t.delivery?.releaseBaseline && "准出基线 " + t.delivery.releaseBaseline,
       t.delivery &&
         varianceLabel(releaseDates([{ ...i, release }], comparisonCalendar)),
-      t.delivery?.freeDevelopment &&
-        "已释放 " + t.delivery.freeDevelopment + " 后的开发人力",
-      t.delivery?.freeRepair &&
-        "已释放 " + t.delivery.freeRepair + " 后的修复人力",
+      ...releasedCapacityLabels(t.delivery),
       t.delivery && "修复预留 " + t.delivery.repair + " 人日",
       t.delivery && "完整交付 " + (forecastDue(t, b) || "待定"),
       t.baseline && "基线 " + t.baseline,
@@ -1541,7 +1602,9 @@ export function Schedule() {
           ))}
           {!narrow && <b>{t.name}</b>}
           {length > 178 && <span>{taskMeasure(t, amount)}</span>}
-          {length > 220 && <span>{taskOwner(t, person?.name)}</span>}
+          {length > 220 && (
+            <span>{taskOwner(t, m.memberNames.get(t.owner))}</span>
+          )}
           {!!errors.length && !ghost && (
             <>
               {length >= 18 && (
@@ -1553,7 +1616,7 @@ export function Schedule() {
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    open("conflicts", t.id);
+                    openRow(e, "conflicts", t.id);
                   }}
                 >
                   <TriangleAlert size={14} />
@@ -1721,7 +1784,7 @@ export function Schedule() {
               start={a}
               comparisonNote={note}
               description={f.description}
-              info={group}
+              {...group}
               release={release}
               inlineGates={inlineGates}
               count={all.length}
@@ -1730,7 +1793,7 @@ export function Schedule() {
           <button
             className="icon tiny more"
             title="查看或编辑汇总节点"
-            onClick={() => open("feature", f.id)}
+            onClick={(e) => openRow(e, "feature", f.id)}
           >
             <MoreHorizontal />
           </button>
@@ -1738,12 +1801,12 @@ export function Schedule() {
             <button
               className="icon tiny"
               title="添加子项"
-              onClick={() => {
+              onClick={(e) => {
                 foldSet((v) => v.filter((k) => k !== f.id));
-                open("task", "", f.id);
+                openRow(e, "task", "", f.id);
               }}
             >
-              <Plus />
+              {addIcon}
             </button>
           )}
         </div>
@@ -1753,7 +1816,7 @@ export function Schedule() {
               {[
                 ...new Set(
                   all
-                    .map((i) => m.people.get(i.task.owner)?.name)
+                    .map((i) => m.memberNames.get(i.task.owner))
                     .filter(Boolean),
                 ),
               ].join("、")}
@@ -1843,8 +1906,8 @@ export function Schedule() {
         className="executionStatus"
         data-status={t.actual ? "done" : progress.get(t.id)?.status}
         aria-label={t.name + " · 执行状态 " + label}
-        title={taskOwner(t, person?.name) + " · 查看执行反馈"}
-        onClick={() => open("execution", t.id, p.id)}
+        title={taskOwner(t, m.memberNames.get(t.owner)) + " · 查看执行反馈"}
+        onClick={(e) => openRow(e, "execution", t.id, p.id)}
       >
         {!tree && avatar}
         <span>{label}</span>
@@ -1889,11 +1952,11 @@ export function Schedule() {
               title={
                 (path || t.name) +
                 " · " +
-                taskOwner(t, person?.name) +
+                taskOwner(t, m.memberNames.get(t.owner)) +
                 " · " +
                 taskMeasure(t, amount)
               }
-              onClick={() => open("task", t.id, f.id)}
+              onClick={(e) => openRow(e, "task", t.id, f.id)}
               onPointerDown={(e) => {
                 if (!tree)
                   pointer(e, { kind: "task", item: t, handle: "title" });
@@ -1928,7 +1991,7 @@ export function Schedule() {
                     ? releaseDates(lane, comparisonCalendar)
                     : undefined
                 }
-                info={info}
+                {...info}
               />
               {!tree && !execution && avatar}
             </button>
@@ -1937,7 +2000,7 @@ export function Schedule() {
               {!tasksOnly && <span className="branch" />}
               <PlanLabel
                 name={"排期 " + (n + 1) + " · " + lane.length + " 项"}
-                info={info}
+                {...info}
               />
             </button>
           )}
@@ -1951,17 +2014,19 @@ export function Schedule() {
               className="icon tiny leafAdd"
               title="添加子项"
               aria-label="添加子项"
-              onClick={() => open("addChild", t.id)}
+              onClick={(e) => openRow(e, "addChild", t.id)}
             >
-              <Plus />
+              {addIcon}
             </button>
           )}
         </div>
         {tree ? (
           <div className="treeDetail">
-            <button onClick={() => open("task", t.id, f.id)}>
+            <button onClick={(e) => openRow(e, "task", t.id, f.id)}>
               {person && <Avatar p={person} />}
-              <span className="ell">{taskOwner(t, person?.name)}</span>
+              <span className="ell">
+                {taskOwner(t, m.memberNames.get(t.owner))}
+              </span>
             </button>
             <span>{t.mode === "wait" ? "等待" : taskMeasure(t, amount)}</span>
             <span>
@@ -1980,8 +2045,8 @@ export function Schedule() {
             {execution}
             <button
               className={m.errors.has(t.id) ? "red" : "blue"}
-              onClick={() =>
-                m.errors.has(t.id) ? open("conflicts", t.id) : jump(t.id)
+              onClick={(e) =>
+                m.errors.has(t.id) ? openRow(e, "conflicts", t.id) : jump(t.id)
               }
             >
               {m.errors.has(t.id) ? "查看冲突" : "定位排期"}
@@ -2324,6 +2389,7 @@ export function Schedule() {
       >
         <div
           className="matrix"
+          data-long-list={rows.length >= 200 ? "" : undefined}
           data-quiet={!tree && baseline && !showMatched ? "" : undefined}
           data-columns={!tree && split ? "split" : undefined}
           style={
@@ -2766,10 +2832,7 @@ export function Schedule() {
                         <span className="planLabel">
                           <span className="ell">{i.task.name}</span>
                           <span className="planMeta ell">
-                            {taskOwner(
-                              i.task,
-                              m.people.get(i.task.owner)?.name,
-                            )}{" "}
+                            {taskOwner(i.task, m.memberNames.get(i.task.owner))}{" "}
                             · {amount(i.task.days)}
                           </span>
                         </span>

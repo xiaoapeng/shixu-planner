@@ -94,6 +94,24 @@ test("人力上限、最小工作量、单人指派、时段重叠校验", () =>
     assert.throws(() => validate(d));
   }
 });
+test("均匀顺延限制一年内开工，开工后允许跨连续休息日交付", async () => {
+  const { nextAvailable } = await import("../src/domain/plan.ts");
+  const data = sample();
+  const task = data.projects[0].features[0].tasks[0];
+  Object.assign(task, { start: "2027-01-04", days: 2, rate: 1 });
+  const p = data.people.find((x) => x.id === task.owner);
+  p.windows = [{ from: task.start, to: "2027-12-31", rate: 0 }];
+  data.calendar = Object.fromEntries(
+    [4, 5, 6, 7].map((d) => ["2028-01-0" + d, false]),
+  );
+  const m = analyze(data);
+  assert.equal(nextAvailable(task, m, data.calendar), "2028-01-03");
+  assert.equal(nextAvailable(task, m, data.calendar, "2028-01-09"), "");
+  assert.equal(
+    nextAvailable(task, m, { ...data.calendar, "2028-01-03": false }),
+    "",
+  );
+});
 test("错峰建议跳过其他项目，自身占用不重复计算", async () => {
   const { nextAvailable } = await import("../src/domain/plan.ts");
   const model = analyze(demo);

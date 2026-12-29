@@ -194,6 +194,69 @@ try {
       );
       await press(ledger.getByRole("button", { name: "关闭", exact: true }));
     }
+    if (width === 1280) {
+      const { data, revision } = await api("read");
+      const ids = ["front", "back" + "x".repeat(68)];
+      const longName = "interface" + "W".repeat(56);
+      data.projects[0].rootTasks = [...ids, "long"].map((id) => ({
+        id,
+        name: id === "long" ? longName : "同名验收",
+        owner: "p2",
+        start: "2027-01-11",
+        days: 1,
+        rate: 0.5,
+      }));
+      await api("save", {
+        revision,
+        data,
+        action: "同名任务核对",
+        dualDelivery: true,
+      });
+      await page.setViewportSize({ width: 320, height: 720 });
+      await page.getByLabel("个人时间轴日期").fill("2027-01-11");
+      await button("个人时间轴与日负荷").click();
+      for (const id of ids) {
+        const label = "同名验收 · 编号 " + id;
+        await timeline.getByText(label, { exact: false }).waitFor();
+        await row(label).click();
+        await dialog.getByText(label, { exact: true }).waitFor();
+        await button("关闭详情").click();
+      }
+      await page.goto(url + "/?group=demo&project=alpha&view=review");
+      for (const [query, label] of [
+        ["back", "同名验收 · 编号 " + ids[1]],
+        ["interface", longName],
+      ]) {
+        await page.getByLabel("搜索特性或公共投入").fill(query);
+        const matches = page.locator(".rvRow");
+        await matches.getByText(label, { exact: true }).click();
+        assert.equal(await matches.count(), 1);
+        for (const width of [320, 390, 1280]) {
+          await page.setViewportSize({ width, height: 720 });
+          await matches.getByRole("button", { name: "登记实际投入" }).click();
+          const ledger = page.getByRole("dialog", { name: label, exact: true });
+          await ledger.locator(".workLedger[open]").waitFor();
+          assert.ok(
+            await ledger.evaluate((el) => {
+              const close = el
+                .querySelector("header button")
+                .getBoundingClientRect();
+              return (
+                el.scrollWidth <= el.clientWidth + 1 &&
+                el.scrollLeft === 0 &&
+                close.right <= el.getBoundingClientRect().right &&
+                document.documentElement.scrollWidth <= innerWidth
+              );
+            }),
+            width + "px 长标题应折行，关闭按钮应在弹窗内",
+          );
+          await ledger
+            .getByRole("button", { name: "关闭", exact: true })
+            .click();
+          await ledger.waitFor({ state: "hidden" });
+        }
+      }
+    }
     await page.close();
     console.log(width + "px 个人任务页面通过");
   }

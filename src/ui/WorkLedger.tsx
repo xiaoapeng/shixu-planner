@@ -1,7 +1,8 @@
+import { DecimalInput, validDecimal } from "./DecimalInput";
+import { composing } from "./shortcuts";
 import { useState } from "react";
 import { usePlan, Select } from "./common";
 import { fmt, validDate, type Item } from "../domain/plan";
-import { today } from "../runtime";
 import {
   effortStages,
   workHistoryPageSize,
@@ -40,13 +41,31 @@ export function WorkLedger(props: Props) {
 }
 
 function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
-  const { s, m, workAction, saveError, modal } = usePlan();
+  const {
+    s,
+    m,
+    workAction,
+    saveError,
+    clearSaveError,
+    modal,
+    day: currentDay,
+  } = usePlan();
   const { task, project, overhead } = item;
-  const [stage, select] = useState<EffortStage>(
-    overhead ? "overhead" : task.delivery?.actual ? "repair" : "development",
-  );
-  const [day, setDay] = useState(task.actual ?? today());
-  const [entry, edit] = useState<{ value: string; revision: number }>();
+  const [selectedStage, select] = useState<EffortStage>();
+  const [selectedDay, setDay] = useState<string>();
+  const [entry, edit] = useState<{
+    value: string;
+    revision: number;
+    day: string;
+    stage: EffortStage;
+  }>();
+  // Defaults follow Beijing midnight and remote release changes. A draft
+  // belongs to the date and stage shown when its first change was entered.
+  const stage =
+    entry?.stage ??
+    selectedStage ??
+    (overhead ? "overhead" : task.delivery?.actual ? "repair" : "development");
+  const day = entry?.day ?? selectedDay ?? task.actual ?? currentDay;
   const [saving, wait] = useState(false);
   const [failed, fail] = useState(false);
   const own = !!task.owner && task.owner === s.work?.person;
@@ -69,12 +88,7 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
   const value = entry?.value ?? previous?.days.toString() ?? "";
   const quantity = Number(value);
   const valid =
-    validDate(day) &&
-    day <= today() &&
-    value !== "" &&
-    quantity >= 0 &&
-    quantity <= 3000 &&
-    Math.round(quantity * 100) / 100 === quantity;
+    validDate(day) && day <= currentDay && validDecimal(value, 0, 3000);
   const stale = !!entry && entry.revision !== s.revision;
   const planned = (stage === "repair" ? item.repairSlots : item.slots).find(
     (r) =>
@@ -82,18 +96,15 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
       (stage !== "development" ||
         !item.repairSlots.some((slot) => slot.day === day)),
   )?.load;
-  const name = m.people.get(task.owner)?.name ?? "未分配";
-  function update(text: string) {
+  const name = m.memberNames.get(task.owner) ?? "未分配";
+  function update(text: string, revision = entry?.revision ?? s.revision) {
     const changed = text !== (previous?.days.toString() ?? "");
-    edit(
-      changed
-        ? { value: text, revision: entry?.revision ?? s.revision }
-        : undefined,
-    );
+    edit(changed ? { value: text, revision, day, stage } : undefined);
     onDirty?.(changed);
     fail(false);
   }
   function clear() {
+    if (failed) clearSaveError();
     edit(undefined);
     onDirty?.(false);
     fail(false);
@@ -160,9 +171,10 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
           <fieldset
             disabled={saving || disabled}
             onKeyDown={(e) => {
+              if (e.defaultPrevented || composing(e.nativeEvent)) return;
               if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                 e.preventDefault();
-                void save();
+                if (!e.repeat && e.target.reportValidity()) void save();
               }
             }}
           >
@@ -176,7 +188,7 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
                   type="date"
                   value={day}
                   min="2000-01-01"
-                  max={today()}
+                  max={currentDay}
                   disabled={!!entry}
                   onChange={(e) => setDay(e.target.value)}
                 />
@@ -196,15 +208,14 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
               )}
               <label>
                 实际人日
-                <input
-                  inputMode="decimal"
-                  type="number"
+                <DecimalInput
+                  optional
+                  keepInvalid
                   value={value}
                   min={0}
                   max={3000}
-                  step={0.01}
                   placeholder="未登记"
-                  onChange={(e) => update(e.target.value)}
+                  onValue={(v) => update(v)}
                 />
               </label>
             </div>
@@ -257,7 +268,10 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => edit({ ...entry!, revision: s.revision })}
+                  onClick={() => {
+                    if (failed) clearSaveError();
+                    update(entry!.value, s.revision);
+                  }}
                 >
                   已核对，保留输入
                 </button>
@@ -302,7 +316,7 @@ function ConfirmedRows({ rows }: { rows: LedgerEntry[] }) {
           <div key={i}>
             <span>
               {r.day} · {effortStages[r.stage]} ·{" "}
-              {m.people.get(r.person)?.name ?? (r.person ? "原成员" : "未分配")}
+              {m.memberNames.get(r.person) ?? (r.person ? "原成员" : "未分配")}
             </span>
             <strong>{r.days} 人日</strong>
           </div>

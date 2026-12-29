@@ -14,7 +14,8 @@ import { reserved } from "../domain/delivery";
 import { zoomCells } from "../domain/timeline";
 import { usePlan } from "./common";
 import { useAxisGestures } from "./Timeline";
-import { ExactLoad } from "./ExactLoad";
+import { curveActions, ExactLoad } from "./ExactLoad";
+import { checkDecimals } from "./DecimalInput";
 import { balanceRepairs, evenRepairs, repairBalance } from "./deliveryDraft";
 
 type Props = {
@@ -90,6 +91,7 @@ export function RepairCurve({
     return () => obs.disconnect();
   }, []);
   function pan(first: number, columns = count) {
+    if (!checkDecimals(panel.current)) return;
     const start = Math.max(0, Math.min(length - columns, first));
     move(start);
     select(Math.max(start, Math.min(index, start + columns - 1)));
@@ -172,7 +174,12 @@ export function RepairCurve({
     : sum < task.days;
   const visible = Math.min(count, length - offset);
   return (
-    <div className="repairCurve" data-gesture-active={!!drag} ref={panel}>
+    <div
+      className="repairCurve"
+      {...curveActions}
+      data-gesture-active={!!drag}
+      ref={panel}
+    >
       <div className="repairHead">
         <strong>修复波形</strong>
         <span>
@@ -341,24 +348,12 @@ export function RepairCurve({
           <div className="repairControls">
             <strong>{label(index)}</strong>
             <ExactLoad
-              key={index}
+              key={label(index)}
+              repairDay={label(index)}
               label="当日修复投入"
               value={amount(index)}
               change={(v) => change(index, v)}
             />
-            <span>人日</span>
-            <div className="repairQuick">
-              {[0, 0.25, 0.5, 0.75, 1].map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-pressed={amount(index) === v}
-                  onClick={() => change(index, v)}
-                >
-                  {v || "暂停"}
-                </button>
-              ))}
-            </div>
           </div>
           {left !== undefined && (
             <span className="repairCapacity">

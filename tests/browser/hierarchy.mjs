@@ -1,3 +1,4 @@
+import { checkSlowWrite } from "../slow-write.mjs";
 import { signIn } from "../session-client.mjs";
 import { makeServer } from "../../portable/server.mjs";
 import { connect } from "../../portable/sqlite.mjs";
@@ -68,12 +69,76 @@ try {
     exact: true,
   });
   const prev = await read();
+  async function lostResponse(confirm) {
+    const gate = Promise.withResolvers();
+    let writes = 0;
+    await page.route("**/api/plan", async (route) => {
+      const op = route.request().postDataJSON().op;
+      if (op === "save") {
+        writes++;
+        assert.equal((await route.fetch()).status(), 200);
+        return route.abort();
+      }
+      if (op === "read" && writes) return route.abort();
+      if (op === "poll" && writes) await gate.promise;
+      return route.continue();
+    });
+    try {
+      await button(confirm, dialog).click();
+      await dialog.locator(".saveFailure").waitFor();
+      const message = await dialog.innerText();
+      assert.match(message, /暂时无法确认保存结果/);
+      assert.doesNotMatch(message, /未添加子项|未保存，请检查/);
+      if (confirm === "确认拆分")
+        await dialog.getByLabel("第一项工作量（人日）").fill("1.75");
+    } finally {
+      gate.resolve();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    if (confirm === "确认拆分") {
+      await dialog.getByText(/上次拆分已保存/).waitFor();
+      const copy = dialog.getByLabel("第一项工作量（人日）");
+      assert.equal(await copy.inputValue(), "1.75");
+      assert.ok((await copy.isEditable()) === false);
+      await button("关闭", dialog).click();
+      await button("放弃修改").click();
+    }
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(writes, 1);
+    return (await read()).data.projects[0];
+  }
   await addChild.click();
   await button("取消", dialog).click();
   assert.equal((await read()).revision, prev.revision);
   await addChild.click();
   await dialog.getByLabel("子项名称").fill("原工作");
-  const added = await save(() => button("确认添加", dialog).click());
+  const other = structuredClone(prev.data);
+  other.projects[1].name += "更名";
+  const origin = new URL(page.url()).origin;
+  const remote = await page.request.post(origin + "/api/plan", {
+    headers: { origin, "x-shixu": "1" },
+    data: {
+      op: "save",
+      group: "demo",
+      revision: prev.revision,
+      data: other,
+      planning: true,
+      resources: true,
+      featureTree: true,
+      dependencyTree: true,
+      dualDelivery: true,
+      phaseDependencies: true,
+    },
+  });
+  assert.equal(remote.status(), 200);
+  await page
+    .getByRole("dialog", { name: "计划已更新" })
+    .waitFor({ timeout: 15000 });
+  assert.equal(await dialog.getByLabel("子项名称").inputValue(), "原工作");
+  assert.equal(await button("确认添加", dialog).isDisabled(), true);
+  assert.equal(await dialog.locator("[data-draft]").count(), 1);
+  await button("已核对，保留输入", dialog).click();
+  const added = await lostResponse("确认添加");
   const [inherited] = added.features.find((f) => f.id === "at0").tasks;
   assert.equal(inherited.name, "原工作");
   const original = prev.data.projects[0].features[0].tasks[0];
@@ -95,7 +160,17 @@ try {
   assert.equal(p.features.find((f) => f.id === "a").tasks[0].id, "at0");
   await row("at0").locator(".treeGrip").click();
   await button("拆分", dialog).click();
-  p = await save(() => button("确认拆分", dialog).click());
+  const splitDays = dialog.getByLabel("第一项工作量（人日）");
+  await splitDays.fill("1.25");
+  await checkSlowWrite(
+    page,
+    "save",
+    "第一项工作量（人日）",
+    "确认拆分",
+    "移动",
+  );
+  await splitDays.fill("2");
+  p = await lostResponse("确认拆分");
   const parts = p.features.find((f) => f.id === "at0").tasks;
   assert.deepEqual(
     parts.map((t) => t.days),

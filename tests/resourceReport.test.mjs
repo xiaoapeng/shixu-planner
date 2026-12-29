@@ -82,6 +82,9 @@ test("人员、时间四种状态独立，特殊项不产生人日且不混入�
     ],
   );
   assert.equal(r.special.length, 3);
+  assert.equal(r.byState.unassignedScheduled.days, 0.33);
+  assert.equal(r.byState.unassignedUnscheduled.days, 2);
+  assert.equal(r.unscheduledDays, 2.01);
   assert.equal(r.months[0].days, 1.33);
   assert.equal(r.months[0].unassigned, 0.33);
 });
@@ -198,4 +201,16 @@ test("角色按人选推荐的口径忽略大小写及两端空格，同岗余�
   assert.equal(r.roles[0].total.shortage, 0.25);
   assert.equal(r.roles[0].total.unassigned, 1.25);
   assert.equal(monthlySeries(r.months, "role").length, 1);
+});
+
+test("月度波形按全组重名区分成员，不改变人员姓名或合并工作量", () => {
+  const people = [person, { ...person, id: "q" }];
+  const r = report([task("first", "p", from), task("second", "q", from)], {
+    people,
+  });
+  const month = r.months[0].member;
+  assert.equal(month.get("p").label, "林 · 编号 p");
+  assert.equal(month.get("q").label, "林 · 编号 q");
+  assert.equal(month.get("q").days, 1);
+  assert.equal(r.m.people.get("q").name, "林");
 });

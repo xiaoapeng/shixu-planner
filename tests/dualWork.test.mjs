@@ -215,6 +215,71 @@ test("释放只在明确选择、授权且未锁定冻结时生效，开发和�
   assert.equal(get(reopened).freeDevelopment, day);
 });
 
+test("跨日释放开发或修复预留须重新核对，补录实际日期不改变释放基准", async (t) => {
+  const { call, data, task } = await setup(t);
+  const yesterday = add(day, -1);
+  task.delivery = { testDays: 1, unit: "work", strategy: "after", repair: 2 };
+  task.start = yesterday;
+  task.days = 5;
+  task.rate = 1;
+  for (let i = 0; i < 8; i++) data.calendar[add(yesterday, i)] = true;
+  await call(owner, "save", { data });
+  for (const step of ["release", "deliver"]) {
+    const before = await call(owner, "read");
+    const input = {
+      task: task.id,
+      day: yesterday,
+      step,
+      releaseUnused: true,
+      releasePreviewDay: day,
+    };
+    await call(dev, "transition", input, 403);
+    await call(
+      owner,
+      "transition",
+      { ...input, revision: before.revision - 1 },
+      409,
+    );
+    for (const releasePreviewDay of [null, 0, "2026-02-30", ""]) {
+      await call(owner, "transition", { ...input, releasePreviewDay }, 400);
+    }
+    await call(
+      owner,
+      "transition",
+      { ...input, releaseUnused: undefined },
+      400,
+    );
+    const legacy = await call(
+      owner,
+      "transition",
+      { ...input, releasePreviewDay: undefined },
+      409,
+    );
+    assert.match(legacy.error, /刷新/);
+    for (const releasePreviewDay of [yesterday, add(day, 1)]) {
+      const stale = await call(
+        owner,
+        "transition",
+        { ...input, releasePreviewDay },
+        409,
+      );
+      assert.match(stale.error, /重新核对/);
+    }
+    const after = await call(owner, "read");
+    assert.equal(after.revision, before.revision);
+    assert.deepEqual(after.data, before.data);
+    assert.deepEqual(after.work, before.work);
+    const result = await call(owner, "transition", input);
+    const updated = result.data.projects[0].features[0].tasks[1];
+    assert.equal(updated.delivery.actual, yesterday);
+    assert.equal(updated.delivery.freeDevelopment, day);
+    if (step === "deliver") {
+      assert.equal(updated.actual, yesterday);
+      assert.equal(updated.delivery.freeRepair, day);
+    }
+  }
+});
+
 test("我的任务分别提示准出与交付风险，释放的未来预留不再列为当日投入", async (t) => {
   const { personalWork, tasksOn } = await import("../src/domain/myTasks.ts");
   const { analyze } = await import("../src/domain/plan.ts");

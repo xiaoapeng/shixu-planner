@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from "react";
 import { Minus, Plus, Layers3, Flag, X } from "lucide-react";
 import { usePlan, usePopupEscape } from "./common";
 import { week, work, natural, type Calendar } from "../domain/plan";
-import { today } from "../runtime";
 import {
   shiftSpan,
   dateWindow,
@@ -257,9 +256,8 @@ export function TimeRuler({
   markers?: boolean;
   reset: () => void;
 }) {
-  const now = today(),
-    daily = layout.unit === "day";
-  const { p, open, edit } = usePlan();
+  const daily = layout.unit === "day";
+  const { p, open, edit, day: now } = usePlan();
   const rulerRef = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const [picked, pick] = React.useState<{

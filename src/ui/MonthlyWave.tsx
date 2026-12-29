@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { monthValue } from "./common";
-import { fmt } from "../domain/plan";
 import {
   monthlySeries,
   type Grouping,
@@ -58,7 +57,7 @@ export function WavePlot({
 }
 
 export function MonthlyWave({ report }: { report: ResourceReport }) {
-  const { months, states } = report;
+  const { months, unscheduledDays } = report;
   const [group, setGroup] = useState<Grouping>("type");
   const [unit, setUnit] = useState<Unit>("人日");
   const [key, select] = useState("");
@@ -103,7 +102,7 @@ export function MonthlyWave({ report }: { report: ResourceReport }) {
         </div>
       </div>
       <p>
-        含待分配需求 · 未排期 {fmt(states[1].days + states[3].days)} 人日另计
+        含待分配需求 · 未排期 {unscheduledDays} 人日另计
         {unit === "月均人数" &&
           "。月均人数按当月需求人日数除以当月工作日数计算。"}
       </p>

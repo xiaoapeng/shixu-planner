@@ -211,13 +211,13 @@ function MemberCard({
 }
 
 function DayCard({ cell }: { cell: Cell }) {
-  const { open } = usePlan();
+  const { m, open } = usePlan();
   const conflict = actionableConflict(cell);
   return (
     <section className="conflict conflictCard">
       <div className="flex wrap conflictHead">
         <Avatar p={cell.person} />
-        <strong>{cell.person.name}</strong>
+        <strong>{m.memberNames.get(cell.person.id)}</strong>
         {cell.day}
       </div>
       <p className={conflict ? "conflictExcess" : "conflictCaption"}>

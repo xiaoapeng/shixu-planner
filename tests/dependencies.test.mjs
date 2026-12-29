@@ -230,3 +230,43 @@ test("scoping to a single leaf cannot bypass unresolved upstream work", () => {
   assert.match(result.rows.get("d").blocked, /前置排期不完整/);
   assert.equal(result.changes.size, 0);
 });
+
+test("自然日测试与修复均须在截止前完成，最晚开工不能越过准出上限", () => {
+  function risks(to, tasks) {
+    return dependencyRisks(
+      { ...sample(), features: [], to: day(to), rootTasks: tasks },
+      {},
+    );
+  }
+  for (const [strategy, testDays, profile, latest] of [
+    ["parallel", 7, undefined, 7],
+    ["custom", 1, [0, 0, 1], 11],
+  ]) {
+    const b = {
+      ...leaf("b", 8, 2, [edge("a")]),
+      delivery: { unit: "calendar", strategy, repair: 1, testDays, profile },
+    };
+    const a = risks(15, [leaf("a", 7, 1), b]).get("a");
+    assert.equal(a.latest, day(latest));
+    if (latest === 7) assert.equal(a.slack, 0);
+  }
+  const delivery = {
+    unit: "calendar",
+    strategy: "after",
+    repair: 1,
+    testDays: 1,
+  };
+  const b = { ...leaf("b", 21, 2, [edge("a")]), delivery };
+  const c = leaf("c", 25, 1, [{ ...edge("b", 1), gate: "release" }]);
+  assert.equal(risks(25, [leaf("a", 20, 1), b, c]).get("a").latest, day(20));
+  for (const type of ["FF", "SF"]) {
+    const target = {
+      ...b,
+      delivery: { ...delivery, repair: 0 },
+      predecessors: [{ ...edge("a"), type }],
+    };
+    const rows = risks(25, [leaf("a", 22, 1), target]);
+    assert.equal(rows.get("a").latest, day(22));
+    assert.equal(rows.get("b").latest, day(23));
+  }
+});

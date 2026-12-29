@@ -137,16 +137,46 @@ export function People() {
     </>
   );
 }
-export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
+function sameCalendar(a: Cal, b: Cal) {
+  if (a === b) return true;
+  const dates = Object.keys(a);
+  return (
+    dates.length === Object.keys(b).length && dates.every((d) => a[d] === b[d])
+  );
+}
+function differsInWorkdays(a: Cal, b: Cal) {
+  return Array.from(new Set([...Object.keys(a), ...Object.keys(b)])).some(
+    (d) => work(d, a) !== work(d, b),
+  );
+}
+
+export function Calendar({
+  onDirty,
+  discardRef,
+}: {
+  onDirty: (dirty: boolean) => void;
+  discardRef: React.Ref<() => void>;
+}) {
   const { s, manager, change, undo, undoable, redo, modal } = usePlan();
   const [year, setYear] = useState("2027"),
     [month, setMonth] = useState(() =>
       today().startsWith("2027-") ? String(Number(today().slice(5, 7))) : "1",
     ),
-    [draft, stage] = useState<Cal | null>(null),
+    [edit, stage] = useState<{ draft: Cal; base: Cal } | null>(null),
     [error, setError] = useState("");
-  const [base, lock] = useState(s.data.calendar);
+  const draft = edit?.draft ?? null;
   const cal = draft || s.data.calendar;
+  const pending = React.useRef<typeof edit>(null);
+  const currentEdit = React.useRef(edit);
+  React.useLayoutEffect(() => {
+    currentEdit.current = edit;
+  }, [edit]);
+  React.useLayoutEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [],
+  );
   const [applying, setApplying] = useState(false);
   const touchedDay = React.useRef<HTMLButtonElement | null>(null);
   const actions = React.useRef<HTMLDivElement>(null);
@@ -154,19 +184,26 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   React.useLayoutEffect(() => {
     // Never apply a late file to a different year or a newer draft.
     importRequest.current++;
-  }, [year, draft, applying, s.data.calendar, manager]);
+  }, [year, draft, applying, s.id, s.me.id, manager]);
   const dirty = draft !== null;
   React.useLayoutEffect(() => {
     onDirty(dirty);
     return () => onDirty(false);
   }, [dirty, onDirty]);
   const history = useDraftUndo(
-    { draft, year, month },
+    { edit, year, month },
     (snapshot) => {
-      stage(snapshot.draft);
+      // A restored draft must still be checked against its own source calendar.
+      // With an unknown save result, undoing back to the original calendar
+      // is an explicit edit, even if the server has not been heard from yet.
+      const submitted = pending.current;
+      stage(
+        snapshot.edit ??
+          (submitted && { base: submitted.base, draft: submitted.base }),
+      );
       // A clean calendar may have been browsed between edits. Only jump to
       // a different year when restoring an actual draft for that year.
-      if (snapshot.draft) {
+      if (snapshot.edit) {
         setYear(snapshot.year);
         setMonth(snapshot.month);
       }
@@ -178,10 +215,13 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     },
   );
   function clearDraft() {
+    importRequest.current++;
+    pending.current = null;
     stage(null);
     history.clear();
     setError("");
   }
+  React.useImperativeHandle(discardRef, () => clearDraft);
   const savedShortcuts =
     !modal.kind && !applying && !draft && !history.canUndo && !history.canRedo;
   useUndo(
@@ -198,17 +238,51 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     if (overlap > 0) window.scrollBy(0, overlap + 6);
   }, [draft]);
   async function applyCalendar() {
-    if (applying || !manager || !draft) return;
-    if (JSON.stringify(s.data.calendar) !== JSON.stringify(base))
+    if (applying || !manager || !edit) return;
+    if (!sameCalendar(s.data.calendar, edit.base))
       return setError(
         "工作日历已被修改。可先导出当前草稿，再放弃更改并核对最新日历。",
       );
     setApplying(true);
+    // Several retries of the same draft can still be awaiting confirmation.
+    // Discarding the draft invalidates the entire set.
+    const session = pending.current ?? edit;
     try {
       if (
-        await change("更新 " + year + " 年日历", (d) => {
-          d.calendar = draft;
-        })
+        await change(
+          "更新 " + year + " 年日历",
+          (d) => {
+            d.calendar = edit.draft;
+          },
+          false,
+          undefined,
+          {
+            pending() {
+              pending.current = session;
+            },
+            retry() {
+              pending.current = null;
+            },
+            reconcile(confirmed) {
+              const latest = currentEdit.current;
+              if (pending.current !== session || !latest) return true;
+              pending.current = null;
+              // An undo may have restored a stale draft from another calendar.
+              // Never give it a newer base just because this write matched.
+              if (!confirmed || !sameCalendar(latest.base, edit.base)) {
+                setError("工作组已更新，请核对最新日历和当前草稿。");
+                return false;
+              }
+              if (!differsInWorkdays(latest.draft, edit.draft)) {
+                clearDraft();
+                return true;
+              }
+              stage({ base: edit.draft, draft: latest.draft });
+              setError("");
+              return false;
+            },
+          },
+        )
       )
         clearDraft();
     } finally {
@@ -218,16 +292,16 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const start = year + "-01-01",
     days = range(diff(+year + 1 + "-01-01", start)).map((i) => add(start, i));
   function stageChanges(next: Cal) {
-    const original = draft ? base : s.data.calendar;
-    const differs = (other: Cal) =>
-      Array.from(new Set([...Object.keys(next), ...Object.keys(other)])).some(
-        (d) => work(d, next) !== work(d, other),
-      );
-    if (!differs(cal)) return;
+    const original = edit?.base ?? s.data.calendar;
+    if (!differsInWorkdays(next, cal)) return;
     history.record(true);
-    if (!draft) lock(original);
     // A manual return to the saved values is itself an undoable edit.
-    stage(differs(original) ? next : null);
+    stage(
+      pending.current || differsInWorkdays(next, original)
+        ? { draft: next, base: original }
+        : null,
+    );
+    setError("");
   }
   function replace(c: Cal) {
     stageChanges({
@@ -238,6 +312,12 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     });
     setError("");
   }
+  // Read into the latest undo history even if an unrelated change advanced
+  // the group revision while File.text() was pending.
+  const importTarget = React.useRef({ calendar: s.data.calendar, replace });
+  React.useLayoutEffect(() => {
+    importTarget.current = { calendar: s.data.calendar, replace };
+  });
   return (
     <>
       <div className="heading">
@@ -268,8 +348,13 @@ export function Calendar({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                 const request = ++importRequest.current;
                 try {
                   const csv = await f.text();
-                  if (request === importRequest.current)
-                    replace(parseCalendar(csv, year));
+                  if (request !== importRequest.current) return;
+                  const target = importTarget.current;
+                  if (!sameCalendar(target.calendar, s.data.calendar))
+                    return setError(
+                      "读取文件期间工作日历已更新，未导入本次文件。请核对最新日历后重新选择文件。",
+                    );
+                  target.replace(parseCalendar(csv, year));
                 } catch (err) {
                   if (request !== importRequest.current) return;
                   setError(err instanceof Error ? err.message : "无法导入日历");

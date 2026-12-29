@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { dependencyLabels } from "../src/ui/taskLabels.ts";
+import { dependencyGraph } from "../src/domain/relations.ts";
+import { sample } from "../src/domain/sample.ts";
 import {
   draftTarget,
   draftChanges,
   mergeDraft,
+  scheduleChoice,
   restoreField,
   taskToSave,
 } from "../src/ui/draft.ts";
@@ -20,6 +24,165 @@ const task = {
 const feature = { id: "f", name: "验证", color: 3, tasks: [task] };
 const project = { id: "q", features: [feature] };
 const markdown = "# 验收\n" + "测试".repeat(4900);
+
+test("多次未确认提交后改回原值，跳版合并只要求核对曾提交且仍不同的字段", () => {
+  const remote = { ...task, name: "第一笔", rate: 0.35, description: markdown };
+  const attempted = ["name", "schedule", "role"];
+  const merged = mergeDraft(
+    task,
+    task,
+    remote,
+    [],
+    undefined,
+    false,
+    attempted,
+  );
+  assert.deepEqual(merged.conflicts, ["name", "schedule"]);
+  assert.deepEqual(merged.draft, { ...task, description: markdown });
+  const converged = mergeDraft(
+    task,
+    task,
+    { ...task, description: markdown },
+    [],
+    undefined,
+    false,
+    attempted,
+  );
+  assert.deepEqual(converged.conflicts, []);
+});
+
+test("提交回读规范化名称、类别与岗位后，后续本地编辑不与本人提交冲突", () => {
+  const submitted = {
+    ...task,
+    name: " 第一笔 ",
+    kind: " 接口 ",
+    role: " 开发 ",
+  };
+  const saved = { ...task, name: "第一笔", kind: "接口", role: "开发" };
+  const local = { ...submitted, name: task.name, kind: "联调", role: "研发" };
+  const merged = mergeDraft(submitted, local, saved);
+  assert.deepEqual(merged.conflicts, []);
+  assert.deepEqual(merged.draft, local);
+  assert.deepEqual(
+    draftChanges(
+      { ...task, description: "正文 " },
+      { ...task, description: "正文" },
+    ),
+    ["description"],
+  );
+});
+
+test("冲突核对按实际冻结投入判定，允许冻结期外的调整与非工作日规范化", () => {
+  const current = {
+    ...task,
+    start: "2027-01-04",
+    rate: 0.5,
+    days: 4,
+    profile: [],
+  };
+  const local = { ...current, rate: 0.25 };
+  const freeze = { until: "2027-01-08", calendar: {} };
+  assert.equal(scheduleChoice(current, local, false, freeze).keep, undefined);
+  assert.equal(
+    scheduleChoice(current, local, false, { ...freeze, until: "2027-01-02" })
+      .keep,
+    local,
+  );
+  assert.ok(
+    scheduleChoice(current, { ...current, start: "2027-01-03" }, false, freeze)
+      .keep,
+  );
+  assert.ok(
+    scheduleChoice(current, { ...current, days: 5 }, false, freeze).keep,
+  );
+  assert.equal(
+    scheduleChoice(current, { ...current, owner: "p2" }, false, freeze).keep,
+    undefined,
+  );
+});
+
+test("未通过校验的排期原文参与冲突判断，保留其他字段合并和未决冲突", () => {
+  const edited = { ...task, name: "本地标题" };
+  const latest = { ...task, description: "异端说明" };
+  const clean = mergeDraft(task, edited, latest, [], undefined, true);
+  assert.deepEqual(clean.conflicts, []);
+  assert.equal(clean.draft.description, "异端说明");
+  for (const patch of [
+    { days: 2 },
+    { rate: 0.5 },
+    { delivery: { repair: 1 } },
+  ]) {
+    const remote = { ...latest, ...patch };
+    const result = mergeDraft(task, edited, remote, [], undefined, true);
+    assert.deepEqual(result.conflicts, ["schedule"]);
+    assert.deepEqual(result.draft, {
+      ...edited,
+      description: latest.description,
+    });
+    const next = mergeDraft(
+      remote,
+      result.draft,
+      { ...remote, description: "第二次更新" },
+      result.conflicts,
+      undefined,
+      true,
+    );
+    assert.deepEqual(next.conflicts, ["schedule"]);
+    assert.equal(next.draft.description, "第二次更新");
+  }
+  const locked = { ...latest, locked: true };
+  const result = mergeDraft(task, edited, locked, [], undefined, true);
+  assert.deepEqual(result.conflicts, ["schedule"]);
+  assert.equal(result.draft.locked, true);
+  assert.equal(result.draft.name, edited.name);
+  assert.deepEqual(mergeDraft(task, edited, locked).conflicts, []);
+});
+
+test("远端锁定时只有本地受保护的排期修改需要核对，基础信息可继续合并", () => {
+  const locked = { ...task, locked: true };
+  for (const patch of [
+    { days: 1.25 },
+    { rate: 0.75 },
+    { profile: [0.5] },
+    { start: "2027-01-04" },
+    { owner: "b" },
+    { delivery: { repair: 0.5, testDays: 3, unit: "work", strategy: "after" } },
+  ]) {
+    const local = { ...task, ...patch, name: "本地修改" };
+    const merged = mergeDraft(task, local, locked);
+    assert.deepEqual(merged.conflicts, ["schedule"]);
+    assert.deepEqual(restoreField(merged.draft, locked, "schedule"), {
+      ...locked,
+      name: local.name,
+    });
+    assert.deepEqual(
+      mergeDraft(task, local, { ...locked, ...patch }).conflicts,
+      [],
+    );
+  }
+  for (const patch of [{ name: "改名" }, { actual: "2027-01-05" }])
+    assert.deepEqual(
+      mergeDraft(task, { ...task, ...patch }, locked).conflicts,
+      [],
+    );
+});
+
+test("前置项按完整路径区分，重名同路径和同日同名里程碑补充编号", () => {
+  const { projects } = sample();
+  const p = projects[0];
+  for (const t of [...p.features[0].tasks.slice(0, 2), p.features[1].tasks[0]])
+    t.name = "接口验收";
+  for (const m of p.marks) m.name = "提测";
+  p.marks[1].date = p.marks[0].date;
+  const { sources } = dependencyGraph(projects);
+  const labels = dependencyLabels(sources, p.marks);
+  assert.match(labels.path("at0"), /用户与账号 \/ 接口验收.*at0/);
+  assert.match(labels.path("at1"), /用户与账号 \/ 接口验收.*at1/);
+  assert.equal(labels.path("bt0"), "智能座舱 2.0 / 智能导航 / 接口验收");
+  assert.match(labels.mark("alpham0"), /提测.*2027-01-08.*alpham0/);
+  assert.match(labels.mark("alpham1"), /提测.*2027-01-08.*alpham1/);
+  assert.equal(labels.mark("alpham2"), "提测 · 2027-01-28");
+});
 
 test("L2 的 Markdown 草稿合并最新配色和 L3 列表，不能恢复他人刚删除或移动的子项", () => {
   const local = { ...feature, description: markdown };

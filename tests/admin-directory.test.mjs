@@ -8,6 +8,44 @@ import { phoneRequest } from "../portable/mobile.mjs";
 import { owner } from "../portable/factory.mjs";
 import { passwordRequest } from "../portable/passwords.mjs";
 
+test("目录简短回执与过期计划跳过台账读取，旧客户端仍能取得全量结果", async (t) => {
+  const { db, request, rename, add } = await setup(t);
+  let reads = 0;
+  const probe = {
+    ...db,
+    all(sql, ...args) {
+      if (/work_events/.test(sql)) reads++;
+      return db.all(sql, ...args);
+    },
+  };
+  assert.equal(
+    (await request("save", { group: "demo", revision: 0 }, probe)).status,
+    409,
+  );
+  assert.equal(reads, 0);
+  assert.equal(
+    (await request("renameGroup", { ...rename, receipt: "yes" }, probe)).status,
+    400,
+  );
+  assert.deepEqual(
+    await request("renameGroup", { ...rename, receipt: true }, probe),
+    { status: 200, id: "demo", revision: 2 },
+  );
+  assert.equal(reads, 0);
+  assert.deepEqual(
+    await request("addMember", { ...add, receipt: true, revision: 2 }, probe),
+    { status: 200, id: "demo", revision: 3 },
+  );
+  assert.equal(reads, 0);
+  const legacy = await request(
+    "renameGroup",
+    { ...rename, name: "历史兼容", revision: 3 },
+    probe,
+  );
+  assert.equal(legacy.status, 200);
+  assert.ok(legacy.data && legacy.work);
+});
+
 async function setup(t) {
   const db = connect();
   t.after(() => db.close());

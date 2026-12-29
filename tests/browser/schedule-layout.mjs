@@ -29,7 +29,7 @@ try {
       json.data.projects[0].features[0].name = title;
       if (nested) json.data.projects[0].features[1].parentId = "a";
       json.data.projects[0].name =
-        "智能座舱跨平台交互与驾驶辅助功能联合开发及验收计划";
+        "跨项目交付测试多语言混排ReleaseV1.0ReleaseV1.0ReleaseV1.0";
     }
     await route.fulfill({ response, json });
   });
@@ -167,6 +167,37 @@ try {
     await sameLine();
     await page.getByRole("button", { name: "时间轴", exact: true }).click();
   }
+  for (const width of [681, 768, 800, 819, 840, 899, 920]) {
+    await page.setViewportSize({ width, height: 568 });
+    for (const [action, title] of [
+      ["排期工具", "排期工具"],
+      ["项目设置", "编辑项目"],
+      ["新建特性", "新建执行项"],
+    ]) {
+      const button = page.getByRole("button", { name: action, exact: true });
+      assert.ok(
+        await button.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const tab = document.querySelector(".projectBar .subnav");
+          return (
+            r.bottom <= tab.getBoundingClientRect().top &&
+            el.contains(
+              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+            )
+          );
+        }),
+        `BB04 ${width}×568 ${action} 不应被页签遮挡`,
+      );
+      for (const input of ["click", "tap"]) {
+        await button[input]();
+        const dialog = page.getByRole("dialog", { name: title, exact: true });
+        await dialog.waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+      }
+    }
+  }
+  console.log("BB04 矮窗口长项目名下三个操作均可点击、触摸");
   await page.setViewportSize({ width: 320, height: 720 });
   await page.locator(".matrix:not([data-columns])").waitFor();
   const gripRect = await grip.boundingBox();

@@ -1,3 +1,4 @@
+import { textPrefix } from "../domain/names.ts";
 import { adminSession } from "./session.ts";
 import {
   adminDirectory,
@@ -231,7 +232,17 @@ export async function handle(
     check(typeof group === "string", "组编号无效");
     // The cached account is a precondition, never the source of identity.
     const sameViewer = b.viewer === undefined || b.viewer === user.id;
-    if (op === "save") check(sameViewer, "登录账号已切换，请刷新后再操作", 409);
+    const planWrite = ["save", "publish", "snapshot"].includes(op);
+    if (planWrite) check(sameViewer, "登录账号已切换，请刷新后再操作", 409);
+    const writeId = planWrite ? b.writeId : undefined;
+    if (writeId !== undefined)
+      check(
+        !pat &&
+          b.viewer === user.id &&
+          typeof writeId === "string" &&
+          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(writeId),
+        "计划提交编号或页面账号无效",
+      );
     if (op === "poll" && sameViewer && !pat && !token && !b.admin) {
       const info = await db.one<{
         revision: number;
@@ -393,17 +404,28 @@ export async function handle(
       history: string;
       work?: string;
       work_delta?: string | null;
+      ledger_ready: number;
       generation: string;
     }>(
-      "SELECT *, coalesce((SELECT value FROM security WHERE id='site-generation'),'') AS generation FROM teams WHERE id=?",
+      `SELECT *,
+         (SELECT count(*)=6 FROM sqlite_master
+          WHERE (type='table' AND name IN ('work_heads','work_identities'))
+             OR (type='trigger' AND name IN ('index_work_event','move_work_heads','clear_work_heads','remember_work_identities'))
+         ) AS ledger_ready,
+         coalesce((SELECT value FROM security WHERE id='site-generation'),'') AS generation FROM teams WHERE id=?`,
       group,
     );
     check(row, "组不存在", 404);
     const stored = JSON.parse(row.members);
     const members = publicMembers(stored);
     let me = members.find((m) => m.id === user!.id);
+    // This private marker commits with the plan under the same revision check.
+    // Older rows have no marker. Never infer the author from a display name.
+    type StoredChange = State["history"][number] & {
+      confirmation?: { writer: string; revision: number; id: string };
+    };
     const data: Data = JSON.parse(row.data),
-      history: State["history"] = JSON.parse(row.history);
+      history: StoredChange[] = JSON.parse(row.history);
     let action = "",
       next = data;
     if (op === "join" && !me) {
@@ -412,6 +434,21 @@ export async function handle(
       action = "加入工作组";
     }
     check(me, "请先选择并加入工作组", 403);
+    // During a hosted rollout work_delta (0004) can exist before the
+    // backfilled heads and historical identity trigger (0005–0006).
+    if (
+      row.work_delta !== undefined &&
+      !row.ledger_ready &&
+      !["versions", "version", "report"].includes(op) &&
+      !(["read", "poll"].includes(op) && b.workSummary !== true)
+    )
+      return send(
+        {
+          error:
+            "台账升级尚未完成，暂时无法处理此操作。请在数据库迁移完成后重试。",
+        },
+        503,
+      );
     if (op === "versions") {
       const { limit, beforeRevision } = b;
       check(
@@ -661,6 +698,23 @@ export async function handle(
         revision: row.revision,
         ...report(data, b, await resolveBaselines(db, group, row, data)),
       });
+    // Check revision before hydrating the ledger. The final conditional
+    // write is still required for updates racing this request.
+    const planningRequest = ["preview", "batch", "save", "publish"].includes(
+      op,
+    );
+    const scenario =
+      op === "publish" || (op === "preview" && b.data !== undefined);
+    if (
+      planningRequest &&
+      (scenario || op !== "preview" || b.revision !== undefined)
+    )
+      check(
+        row.revision === b.revision,
+        "工作组版本已更新，请重新读取并预演",
+        409,
+      );
+    const receipt = !!change && b.receipt === true;
     // Legacy clients may echo the entire state. Only the team's persisted
     // bindings, never request fields, identify the reporting account.
     const work =
@@ -693,7 +747,7 @@ export async function handle(
         const person = work.links.find((l) => l.account === me.id)?.person;
         return send(await readHistoryPage(db, group, row, me, person, b));
       }
-      if (!(pat && (op === "read" || op === "poll")))
+      if (!receipt && !(pat && (op === "read" || op === "poll")))
         work.events = await readLedger(db, group, row, summary);
     }
     const existingEvents = work?.events?.length ?? 0;
@@ -738,20 +792,7 @@ export async function handle(
       );
       action = reason(b.reason);
     }
-    if (
-      op === "preview" ||
-      op === "batch" ||
-      op === "save" ||
-      op === "publish"
-    ) {
-      const scenario =
-        op === "publish" || (op === "preview" && b.data !== undefined);
-      if (scenario || op !== "preview" || b.revision !== undefined)
-        check(
-          row.revision === b.revision,
-          "工作组版本已更新，请重新读取并预演",
-          409,
-        );
+    if (planningRequest) {
       check(
         b.planning === true || (!scenario && !hasPlanningData(data)),
         "请升级客户端后重新读取计划，以保留排期保护、依赖与技能",
@@ -831,9 +872,7 @@ export async function handle(
         if (issue) check(false, issue);
         protectSchedule(data, next);
         action =
-          String(b.action || "更新计划")
-            .trim()
-            .slice(0, 100) || "更新计划";
+          textPrefix(String(b.action || "更新计划").trim(), 100) || "更新计划";
       }
       if (b.restoreDeleted !== undefined) {
         check(op === "save" && b.restoreDeleted === true, "无效的撤销参数");
@@ -874,15 +913,26 @@ export async function handle(
       }
     }
     if (
+      !receipt &&
       !baselines &&
       next.projects.some((p) => p.review?.original || p.review?.baseline)
     )
       baselines = await resolveBaselines(db, group, row, next);
     if (action) {
+      if (history[0]?.confirmation) delete history[0].confirmation;
       history.unshift({
         by: user.name + (pat ? " · AI / " + pat.name : ""),
         at: now,
         action,
+        ...(typeof writeId === "string"
+          ? {
+              confirmation: {
+                writer: user.id,
+                revision: row.revision + 1,
+                id: writeId,
+              },
+            }
+          : {}),
       });
       history.splice(100);
     }
@@ -897,6 +947,7 @@ export async function handle(
         history,
       );
       row.revision++;
+      if (receipt) return send({ id: group, revision: row.revision });
     } else if (action || workOnly) {
       // Updating data fires the snapshot trigger. Keep private work outside
       // both public history and snapshots, under the same revision check.
@@ -959,6 +1010,7 @@ export async function handle(
         conflicts: conflictReport(next),
       });
     const visible = publicMembers(members);
+    const confirmation = history[0]?.confirmation;
     return send({
       id: group,
       name: row.name,
@@ -987,7 +1039,12 @@ export async function handle(
       ...(localAccounts && admin ? { localAccounts: true } : {}),
       baselines,
       data: next,
-      history,
+      history: history.map(({ by, at, action }) => ({ by, at, action })),
+      ...(!pat &&
+      confirmation?.writer === user.id &&
+      confirmation.revision === row.revision
+        ? { confirmedWrite: confirmation.id }
+        : {}),
       admin,
       setup,
     });

@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { varianceLabel } from "../domain/timeline";
 import { validDate, fmt, type Data } from "../domain/plan";
-import { today } from "../runtime";
 import {
   reviewProject,
   trend,
@@ -20,6 +19,7 @@ import {
 import { api, Dialog, Select, monthValue, usePlan } from "./common";
 import type { Revision } from "./api";
 import { WorkLedger } from "./WorkLedger";
+import { useWorkLabels } from "./useWorkLabels";
 import "./ProjectReview.css";
 
 const amount = (n: number | null | undefined) =>
@@ -75,7 +75,7 @@ export function useSnapshot(revision?: number) {
     : undefined;
 }
 export function HistoryPicker({ close }: { close: () => void }) {
-  const { p, s, change } = usePlan();
+  const { p, s, change, saving } = usePlan();
   const [versions, set] = useState<Revision[]>([]);
   const [more, setMore] = useState(false);
   const [ref, select] = useState(0);
@@ -129,7 +129,11 @@ export function HistoryPicker({ close }: { close: () => void }) {
     }
   }
   return (
-    <Dialog title={pinned ? "更新批准基线" : "选择立项基线"} close={close}>
+    <Dialog
+      title={pinned ? "更新批准基线" : "选择立项基线"}
+      close={close}
+      pending={saving}
+    >
       <div className="reviewForm">
         <p>
           {pinned
@@ -138,7 +142,11 @@ export function HistoryPicker({ close }: { close: () => void }) {
         </p>
         <label>
           计划快照
-          <Select value={ref} onChange={(e) => select(+e.target.value)}>
+          <Select
+            value={ref}
+            disabled={saving}
+            onChange={(e) => select(+e.target.value)}
+          >
             {versions.map((v) => (
               <option
                 key={v.revision}
@@ -155,7 +163,11 @@ export function HistoryPicker({ close }: { close: () => void }) {
           </Select>
         </label>
         {more && (
-          <button className="plain blue" disabled={busy} onClick={earlier}>
+          <button
+            className="plain blue"
+            disabled={busy || saving}
+            onClick={earlier}
+          >
             加载更早版本
           </button>
         )}
@@ -184,12 +196,12 @@ export function HistoryPicker({ close }: { close: () => void }) {
         {error && result && <p role="alert">{error}</p>}
         {stale && <p role="alert">项目已更新，请关闭后重新核对。</p>}
         <div className="rvTools">
-          <button className="btn" onClick={close}>
+          <button className="btn" disabled={saving} onClick={close}>
             取消
           </button>
           <button
             className="primary"
-            disabled={!result || busy || stale || ref === active}
+            disabled={!result || busy || saving || stale || ref === active}
             onClick={() =>
               change(
                 (pinned ? "更新批准基线 V" : "设立项目基线 V") + ref,
@@ -212,22 +224,29 @@ export function HistoryPicker({ close }: { close: () => void }) {
   );
 }
 export function ReviewDialog() {
-  const { s, p, m, open, modal, edit, change, workAction } = usePlan();
+  const { s, p, m, open, modal, edit, change, workAction, saving, day } =
+    usePlan();
   const [revision] = useState(s.revision);
-  const [initial] = useState(p.review?.actual ?? today());
-  const [date, setDate] = useState(initial);
+  const [registered] = useState(p.review?.actual);
+  const [chosen, setDate] = useState<string>();
+  const initial = registered ?? day;
+  const date = chosen ?? initial;
   const close = () => open();
   const item = m.items.get(modal.id ?? "");
+  const label = useWorkLabels().get(modal.id ?? "");
   if (modal.kind === "costEntry") {
     return (
-      <Dialog title={item?.task.name ?? "实际投入"} close={close}>
+      <Dialog title={label?.name ?? "实际投入"} close={close}>
         <div className="reviewForm">
           {item &&
           item.project.id === modal.sub &&
           (s.me.manager ||
             s.me.projects.includes(item.project.id) ||
             (!!item.task.owner && s.work?.person === item.task.owner)) ? (
-            <WorkLedger item={item} />
+            <>
+              <small>{label?.parent}</small>
+              <WorkLedger item={item} />
+            </>
           ) : (
             <p>工作内容或权限已变更，请重新查看。</p>
           )}
@@ -246,7 +265,7 @@ export function ReviewDialog() {
   const stale = revision !== s.revision;
   if (modal.sub === "verify")
     return (
-      <Dialog title="核对实际投入" close={close}>
+      <Dialog title="核对实际投入" close={close} pending={saving}>
         <div className="reviewForm">
           <p>请按阶段和成员核对每日投入，确认没有遗漏。</p>
           <div className="rvNote">
@@ -265,12 +284,12 @@ export function ReviewDialog() {
           </small>
           {stale && <p role="alert">项目已更新，请关闭后重新核对。</p>}
           <div className="rvTools">
-            <button className="btn" onClick={close}>
+            <button className="btn" disabled={saving} onClick={close}>
               返回检查
             </button>
             <button
               className="primary"
-              disabled={stale || !report.canVerify}
+              disabled={saving || stale || !report.canVerify}
               onClick={() =>
                 workAction({ op: "verifyEffort", project: p.id, revision })
               }
@@ -282,6 +301,8 @@ export function ReviewDialog() {
       </Dialog>
     );
   function save(actual?: string) {
+    // Keep the date being submitted stable even if the request spans midnight.
+    setDate(date);
     return change(
       actual ? "登记项目实际交付 " + actual : "撤回项目实际交付",
       (data) => {
@@ -296,6 +317,7 @@ export function ReviewDialog() {
     <Dialog
       title={p.review?.actual ? "核对项目交付" : "确认项目交付"}
       close={close}
+      pending={saving}
     >
       <div
         className="reviewForm"
@@ -305,8 +327,9 @@ export function ReviewDialog() {
           项目实际交付日
           <input
             type="date"
+            disabled={saving}
             min="2000-01-01"
-            max={today()}
+            max={day}
             value={date}
             onChange={(e) => setDate(e.target.value)}
           />
@@ -341,22 +364,23 @@ export function ReviewDialog() {
           {p.review?.actual && (
             <button
               className="plain red"
-              disabled={stale}
+              disabled={stale || saving}
               onClick={() => save()}
             >
               撤回项目交付
             </button>
           )}
-          <button className="btn" onClick={close}>
+          <button className="btn" disabled={saving} onClick={close}>
             取消
           </button>
           <button
             className="primary"
             disabled={
+              saving ||
               stale ||
               date === p.review?.actual ||
               !validDate(date) ||
-              date > today()
+              date > day
             }
             onClick={() => save(date)}
           >
@@ -549,14 +573,16 @@ export function CommitmentDates({
 }
 
 function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
+  const labels = useWorkLabels();
   const { s, p, m, open, edit } = usePlan();
   const [text, set] = useState("");
   const [missing, filter] = useState(false);
   const [limit, more] = useState(40);
+  const query = text.trim().toLowerCase();
   const rows = r.rows.filter(
     (row) =>
       (!missing || !visible || row.pending.length) &&
-      row.name.toLowerCase().includes(text.trim().toLowerCase()),
+      (labels.get(row.id)?.path ?? row.name).toLowerCase().includes(query),
   );
   return (
     <section className="panel rvPanel">
@@ -597,6 +623,7 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
       )}
       {rows.slice(0, limit).map((row) => {
         const i = row.item;
+        const label = i && labels.get(row.id);
         const owner = i?.task.owner;
         const detail =
           i &&
@@ -607,7 +634,8 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
           <details className="rvRow" key={row.id}>
             <summary>
               <span>
-                <b>{row.name}</b>
+                <b>{label?.name ?? row.name}</b>
+                {label?.repeated && <small>{label.parent}</small>}
                 <small>
                   {!i
                     ? "已移出"
@@ -617,7 +645,7 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
                           ? "双阶段"
                           : "单阶段") +
                       " · " +
-                      (m.people.get(owner ?? "")?.name ?? "待分配")}
+                      (m.memberNames.get(owner ?? "") ?? "待分配")}
                   {row.relation &&
                     row.relation !== "same" &&
                     " · " + relationLabels[row.relation]}
@@ -655,7 +683,7 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
                 row.logs.map((l, k) => (
                   <span key={k}>
                     {l.day} ·{" "}
-                    {m.people.get(l.person)?.name ??
+                    {m.memberNames.get(l.person) ??
                       (l.person ? "原成员" : "未分配")}{" "}
                     ·{" "}
                     {l.stage === "repair"

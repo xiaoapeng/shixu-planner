@@ -339,6 +339,7 @@ function DirectoryForm({
     try {
       if (rename) {
         await api("renameGroup", {
+          receipt:true,
           group: group.id,
           revision: group.revision,
           name: name.trim(),
@@ -348,6 +349,7 @@ function DirectoryForm({
         );
       } else if (account) {
         await api("addMember", {
+          receipt:true,
           group: group.id,
           revision: group.revision,
           id: account.id,

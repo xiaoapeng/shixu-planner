@@ -13,7 +13,9 @@ import {
   previousStepDay,
   releasable,
   transitionTask,
-  transitions,
+  transitionActions,
+  isTransitionAction,
+  withdrawnDeliveryAction,
   workHistoryPageSize,
   type LedgerEntry,
   type Transition,
@@ -277,7 +279,9 @@ export function recordPlanFacts(
         now,
         project,
         task,
-        task.delivery?.actual ? "开发准出" : "撤回准出",
+        task.delivery?.actual
+          ? transitionActions.release
+          : transitionActions.withdraw,
         task.delivery?.actual ?? today(),
       );
     if (task.actual !== t.actual)
@@ -287,7 +291,7 @@ export function recordPlanFacts(
         now,
         project,
         task,
-        task.actual ? "完整交付" : "撤回交付",
+        task.actual ? transitionActions.deliver : withdrawnDeliveryAction,
         task.actual ?? today(),
       );
     if (
@@ -301,7 +305,9 @@ export function recordPlanFacts(
         now,
         project,
         task,
-        task.delivery.repairing ? "开始修复" : "提交回归",
+        task.delivery.repairing
+          ? transitionActions.repair
+          : transitionActions.regress,
         today(),
       );
   }
@@ -317,14 +323,13 @@ function summarize(
 ): Pick<WorkState, "historyCounts" | "events"> {
   const counts = new Map<string, number>();
   const steps = new Set<string>();
-  const actions = new Set<string>(Object.values(transitions));
   const recent: WorkEvent[] = [];
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     const key = e.project + "/" + e.task;
     const count = (counts.get(key) ?? 0) + 1;
     counts.set(key, count);
-    const latestStep = !steps.has(key) && actions.has(e.action);
+    const latestStep = !steps.has(key) && isTransitionAction(e.action);
     if (latestStep) steps.add(key);
     if (count <= workHistoryPageSize || latestStep) recent.push(e);
   }
@@ -396,7 +401,7 @@ const fields = {
   progress: ["task", "status", "note", "remaining"],
   accept: ["task", "actual"],
   logEffort: ["task", "stage", "days", "day"],
-  transition: ["task", "step", "day", "releaseUnused"],
+  transition: ["task", "step", "day", "releaseUnused", "releasePreviewDay"],
 };
 export function applyWork(
   work: Work,
@@ -523,7 +528,7 @@ export function applyWork(
     );
     check(
       typeof step === "string" &&
-        Object.hasOwn(transitions, step) &&
+        Object.hasOwn(transitionActions, step) &&
         typeof day === "string",
       "请核对操作和实际日期",
     );
@@ -543,7 +548,7 @@ export function applyWork(
       date,
       previousStepDay(work.events, project, task.id),
     );
-    if (b.releaseUnused !== undefined) {
+    if (b.releaseUnused !== undefined || b.releasePreviewDay !== undefined) {
       check(editor, "释放未来人力需要项目编辑权限", 403);
       check(
         b.releaseUnused === true &&
@@ -551,6 +556,26 @@ export function applyWork(
           target.delivery,
         "此操作不能释放预留",
       );
+      // Legacy clients have no preview date. Only a same-day actual can
+      // safely rule out a preview made yesterday on those clients.
+      const preview = b.releasePreviewDay;
+      if (preview === undefined) {
+        check(
+          day === date,
+          "请刷新页面后重新核对补录时可释放的预留人力。",
+          409,
+        );
+      } else {
+        check(
+          typeof preview === "string" && validDate(preview),
+          "请核对预留人力的预览日期",
+        );
+        check(
+          preview === date,
+          "北京时间日期已变化，未提交流转。请重新核对可释放的预留人力。",
+          409,
+        );
+      }
       const available = releasable(
         task,
         projectPlan,
@@ -570,7 +595,15 @@ export function applyWork(
     protectSchedule(data, checked);
     // A bound contributor may only advance their own task through the
     // operations above. No client-provided plan fields are ever copied.
-    record(work, me, now, project, task, transitions[step as Transition], day);
+    record(
+      work,
+      me,
+      now,
+      project,
+      task,
+      transitionActions[step as Transition],
+      day,
+    );
     work.progress = work.progress.filter((p) => p.task !== task.id);
     return checked;
   }
@@ -599,7 +632,7 @@ export function applyWork(
       check(!reason, reason ?? "请核对交付节点");
     } else target.actual = b.actual;
     if (task.delivery || b.dualDelivery === true)
-      record(work, me, now, project, task, "完整交付", b.actual);
+      record(work, me, now, project, task, transitionActions.deliver, b.actual);
     const checked = validate(next);
     authorize(data, checked, me);
     protectSchedule(data, checked);

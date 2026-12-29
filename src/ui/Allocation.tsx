@@ -1,5 +1,6 @@
 import { historyKeys } from "./shortcuts";
-import { ExactLoad } from "./ExactLoad";
+import { curveActions, ExactLoad } from "./ExactLoad";
+import { checkDecimals } from "./DecimalInput";
 import { repairBalance } from "./deliveryDraft";
 import { baselineComparison } from "./Impact";
 import React, { useState, useRef, useMemo, useEffect } from "react";
@@ -163,6 +164,7 @@ export function Allocation({
       ? Math.floor(index / pageSize) * pageSize
       : origin;
   function moveTo(first: number, count: number) {
+    if (!checkDecimals(panel.current)) return;
     const next = Math.max(
       0,
       Math.min(first, Math.max(0, timeline.length - count)),
@@ -275,6 +277,7 @@ export function Allocation({
   return (
     <div
       className="allocation"
+      {...curveActions}
       data-gesture-active={dragging || !!touchLoad}
       ref={panel}
     >
@@ -670,24 +673,8 @@ export function Allocation({
                     label={current.day + " 精确投入"}
                     value={current.load}
                     change={(v) => adjust(index, v)}
+                    free={who ? current.free : undefined}
                   />
-                  <span>人日</span>
-                  {who && (
-                    <button
-                      type="button"
-                      className="plain blue"
-                      onClick={() => adjust(index, current.free)}
-                    >
-                      用满余量
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="plain blue"
-                    onClick={() => adjust(index, 0)}
-                  >
-                    暂停一天
-                  </button>
                 </>
               ) : (
                 <span>
@@ -715,8 +702,8 @@ export function Allocation({
             </div>
             {who && (
               <p>
-                {who.name} 可用 {current.limit} · 其他特性占用 {current.used} ·
-                剩余 {current.free} 人日
+                {m.memberNames.get(who.id)} 可用 {current.limit} · 其他特性占用{" "}
+                {current.used} · 剩余 {current.free} 人日
                 {!task.actual && current.excess > 0 && (
                   <b className="red">　其他特性已超出 {current.excess} 人日</b>
                 )}
@@ -833,7 +820,8 @@ export function Allocation({
           {!task.actual && who && !!existing.length && (
             <details className="otherRisks">
               <summary>
-                排除本项后，{who.name} 在工作组内仍有 {existing.length} 天超载
+                排除本项后，{m.memberNames.get(who.id)} 在工作组内仍有{" "}
+                {existing.length} 天超载
               </summary>
               <p>其他项目不会随本项调整。可在「人力管理 → 全组冲突」中协调。</p>
               {existing.map((c) => {

@@ -18,6 +18,10 @@ function keysFor(platform: string) {
 }
 export const historyKeys = keysFor(globalThis.navigator?.platform ?? "");
 
+export function composing(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229;
+}
+
 export function undoShortcut(e: KeyboardEvent, editing: boolean) {
   return (
     !editing &&

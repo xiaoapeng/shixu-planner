@@ -14,6 +14,8 @@ import {
   ArrowUp,
   ArrowDown,
   Copy,
+  Sparkles,
+  ChevronRight,
   LockKeyhole,
   RotateCcw,
   Undo2,
@@ -26,6 +28,7 @@ import {
   compareDue,
   add,
   work,
+  validDate,
   type Item,
   type State,
 } from "../domain/plan";
@@ -33,12 +36,13 @@ import { today } from "../runtime";
 import {
   applyProfiles,
   protectedReason,
-  recommend,
   trial,
   type Strategy,
 } from "../domain/scenarios";
 import { Dialog, Select, usePlan } from "./common";
 import { useDraftUndo } from "./useDraftUndo";
+import { compareAsync } from "./recommendAsync";
+import "./Coordination.css";
 
 function commitment(s: State, item: Item) {
   return baselineNode(projectBaseline(s, item.project), item.task.id);
@@ -52,7 +56,63 @@ function strategyName(strategy?: Strategy) {
   return strategy ? strategyLabels[strategy] : "自定义";
 }
 type Choice = { linked?: boolean; ids: string[]; strategy?: Strategy };
+type Suggestions = Awaited<ReturnType<typeof compareAsync>>;
+type Suggestion = Suggestions[number];
+
+// Associate the answer with its complete input. Even a response already in
+// the event queue must not replace a newer draft or become selectable.
+function useSuggestions(
+  input: ((signal: AbortSignal) => Promise<Suggestions>) | null,
+  attempt: number,
+) {
+  const [answer, receive] = useState<{
+    input: typeof input;
+    attempt: number;
+    rows: Suggestions;
+    error?: string;
+  }>();
+  useEffect(() => {
+    if (!input) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await input(signal);
+        if (!signal.aborted) receive({ input, attempt, rows });
+      } catch {
+        if (!signal.aborted)
+          receive({
+            input,
+            attempt,
+            rows: [],
+            error: "自动比较失败，已保留手动方案。",
+          });
+      }
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [input, attempt]);
+  return input && answer?.input === input && answer.attempt === attempt
+    ? answer
+    : null;
+}
 const letter = (i: number) => String.fromCharCode(i + 65);
+function difference(row: Suggestion, current: ReturnType<typeof trial>) {
+  if (current.error) return "可避开当前阻碍";
+  const delta = row.delay - current.delay;
+  const count = row.changes - current.changes.size;
+  const days = row.remaining - current.remaining;
+  return [
+    days && (days > 0 ? "多超载 " : "少超载 ") + Math.abs(days) + " 天",
+    delta && (delta > 0 ? "多延 " : "少延 ") + Math.abs(delta) + " 工作日",
+    count && (count > 0 ? "多改 " : "少改 ") + Math.abs(count) + " 项",
+  ]
+    .filter(Boolean)
+    .join("，");
+}
+
 function Plot({
   original,
   candidate,
@@ -163,12 +223,21 @@ export function Coordination({ owner }: { owner: string }) {
   const items = [...m.items.values()].filter(
     (i) => i.task.owner === owner && i.end && !i.task.mode,
   );
-  const name = m.people.get(owner)?.name ?? "成员";
+  const name = m.memberNames.get(owner) ?? "成员";
   const conflicts = m.conflicts.filter((c) => c.person.id === owner);
   const allowed = (i: Item, state: State) =>
     state.me.manager || state.me.projects.includes(i.project.id);
   const lock = (i: Item) =>
     !allowed(i, base) ? "只读" : protectedReason(i, now);
+  const adjustable = items
+    .filter(
+      (i) =>
+        !lock(i) &&
+        m.errors
+          .get(i.task.id)
+          ?.some((c) => c.day >= now && c.day > (i.project.freezeUntil ?? "")),
+    )
+    .map((i) => i.task.id);
   const rows = [
     ...ids.map((id) => m.items.get(id)!),
     ...items
@@ -183,6 +252,35 @@ export function Coordination({ owner }: { owner: string }) {
     const node = commitment(base, i);
     return node?.due || (i.task.delivery && node?.release);
   });
+  const [attempt, retry] = useState(0);
+  const canCompare =
+    !stale && !!s.planning && !!ids.length && (!target || validDate(date));
+  const compare = useMemo(
+    () =>
+      canCompare
+        ? (signal: AbortSignal) =>
+            compareAsync(
+              base.data,
+              m,
+              owner,
+              ids,
+              now,
+              linked,
+              target,
+              date,
+              base.baselines,
+              signal,
+            )
+        : null,
+    [base, m, owner, ids, now, linked, target, date, canCompare],
+  );
+  const answer = useSuggestions(compare, attempt);
+  const suggestions = answer?.rows.filter(
+    (row) => row.mode !== "保交期" || target || hasGoals,
+  );
+  const best = suggestions?.find((row) => !row.error);
+  const problem = !best && suggestions?.[0]?.error;
+
   // Keep one full model resident. Other scenario cards only need totals.
   const result = useMemo(
     () =>
@@ -226,16 +324,37 @@ export function Coordination({ owner }: { owner: string }) {
         return {
           last,
           error: v.error,
-          count: v.changes.size,
           remaining: v.remaining,
           delay: v.delay,
-          breaches: v.breaches,
-          group: v.model.conflicts.length,
         };
       }),
     [choices, active, result, base, m, owner, now, target, date],
   );
   const cards = useRef<HTMLDivElement>(null);
+  const preview = useRef<HTMLElement>(null);
+  const comparisons = useRef<HTMLElement>(null);
+  // The dialog disables scroll anchoring to restore the review position.
+  // Keep the task list still when async results above the viewport arrive.
+  useLayoutEffect(() => {
+    const panel = comparisons.current;
+    const dialog = panel?.closest("dialog");
+    if (!panel || !dialog || review || !canCompare) return;
+    let height = panel.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      if (
+        panel.getBoundingClientRect().top < dialog.getBoundingClientRect().top
+      )
+        dialog.scrollTop += panel.offsetHeight - height;
+      height = panel.offsetHeight;
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [review, canCompare]);
+  function showPreview() {
+    const dialog = root.current?.closest("dialog");
+    if (dialog) dialog.scrollTop = 0;
+    preview.current?.focus({ preventScroll: true });
+  }
   const summary = useRef<HTMLDivElement>(null);
   const reasonField = useRef<HTMLInputElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -255,14 +374,9 @@ export function Coordination({ owner }: { owner: string }) {
     }
   }, [review]);
   useEffect(() => {
-    const box = cards.current,
-      card = box?.children[active + 1] as HTMLElement | undefined;
-    if (box && card)
-      box.scrollLeft =
-        card.offsetLeft -
-        box.offsetLeft -
-        (box.firstElementChild?.clientWidth ?? 0) -
-        10;
+    const box = cards.current;
+    const card = box?.children[active] as HTMLElement | undefined;
+    if (box && card) box.scrollLeft = card.offsetLeft - box.offsetLeft;
   }, [active, stale]);
   const { dates, from, to } = useMemo(() => {
     const range = [
@@ -356,23 +470,16 @@ export function Coordination({ owner }: { owner: string }) {
       due(undefined);
     }
   }
-  function suggest(strategy: Strategy) {
-    const best = recommend(
-      base.data,
-      m,
-      owner,
-      ids,
-      now,
-      strategy,
-      target,
-      date,
-      linked,
-      base.baselines,
-    );
-    if (best.error) return fail(best.error);
+  function suggest(row: Suggestion) {
+    if (!row.changes || row.error || choices.length >= 6 || now !== today())
+      return;
     history.record(true);
-    set([...choices, { ids: best.ids, strategy, linked: choice.linked }]);
+    set([
+      ...choices,
+      { ids: row.ids, strategy: row.mode, linked: choice.linked },
+    ]);
     select(choices.length);
+    showPreview();
   }
   const blocked =
     busy || stale || !!result.error || !result.changes.size || !s.planning;
@@ -400,14 +507,13 @@ export function Coordination({ owner }: { owner: string }) {
       return;
     }
     wait(true);
-    const ok = await change(
+    await change(
       reason.trim(),
       (d) => applyProfiles(d, result.changes),
       false,
       "publish",
     );
     wait(false);
-    if (!ok) fail("发布失败，请核对权限、冻结期和版本后重试。");
   }
   const visible = review
     ? [...result.changes.keys()].map((id) => m.items.get(id)!)
@@ -417,9 +523,18 @@ export function Coordination({ owner }: { owner: string }) {
   const overTarget = !!date && dueDate > date;
   const unresolved = result.model.errors.has(target);
   const pending = result.model.conflicts.filter((c) => c.person.id === owner);
+  const changes = [...result.changes.values()];
+  const canLink = [...risks.values()].some((r) => r.rules.length);
+  const warning = problem || result.error;
+  const rescued =
+    !!result.error && !!suggestions?.some((row) => !row.error && row.changes);
+  const onlyOverheads =
+    conflicts.length > 0 &&
+    conflicts.every((c) => c.items.every((x) => x.item.overhead));
   return (
     <Dialog
       title={"协调排期 · " + name}
+      pending={busy}
       close={() => {
         if (!busy) {
           if (review) confirm(false);
@@ -443,12 +558,14 @@ export function Coordination({ owner }: { owner: string }) {
           <>
             <div className="trialIntro">
               <strong>
-                {review ? "发布前核对 · 方案 " + letter(active) : "方案比较"}
+                {review
+                  ? "发布前核对 · 方案 "
+                  : choice.strategy
+                    ? "推荐草稿 "
+                    : "手动草稿 "}
+                {letter(active)}
               </strong>
-              <small>
-                基于 V{base.revision} ·{" "}
-                {review ? "只提交以下变化" : "草稿仅在当前窗口有效"}
-              </small>
+              <span className="coordVersion">V{base.revision}</span>
               {!review && (
                 <div className="trialTools push">
                   <button
@@ -512,45 +629,246 @@ export function Coordination({ owner }: { owner: string }) {
                   {result.model.conflicts.length} 人次。
                 </p>
                 <p>
+                  本人超载 {conflicts.length} → {result.remaining} 天，合计延期{" "}
+                  {result.delay} 工作日。
+                </p>
+                <p>
                   仅调整以下任务的日期或逐日投入，原负责人、工作量和基线不变。其他成员将看到新排期。
                 </p>
               </div>
             )}
-            {items.some((i) => i.overhead) && (
-              <p>试排保留公共投入。如需调整，请前往「项目人力」。</p>
-            )}
-            <div className="trialChoices" ref={cards}>
-              <div>
-                <strong>原计划</strong>
-                <span>{conflicts.length} 天超载</span>
-                <small>全组超载 {m.conflicts.length} 次</small>
-              </div>
-              {plans.map((v, j) => (
-                <button
-                  key={j}
-                  aria-pressed={active === j}
-                  disabled={review}
-                  onClick={() => select(j)}
+            {!review && (
+              <>
+                <div className="trialChoices coordPlans" ref={cards}>
+                  {plans.map((v, j) => (
+                    <button
+                      key={j}
+                      aria-pressed={active === j}
+                      onClick={() => select(j)}
+                    >
+                      <strong>
+                        方案 {letter(j)} · {strategyName(choices[j].strategy)}
+                      </strong>
+                      <small>
+                        {v.error
+                          ? "需调整"
+                          : "超载 " +
+                            v.remaining +
+                            " 天 · 延 " +
+                            v.delay +
+                            " 日"}
+                      </small>
+                    </button>
+                  ))}
+                </div>
+                <section
+                  className="coordResult"
+                  aria-label="试排结果"
+                  tabIndex={-1}
+                  ref={preview}
+                  aria-live="polite"
                 >
-                  <strong>
-                    方案 {letter(j)} · {strategyName(choices[j].strategy)}
-                  </strong>
-                  <span>
-                    {v.error
-                      ? "需调整"
-                      : v.remaining + " 天超载 · " + v.count + " 项变化"}
-                  </span>
-                  <small>
-                    全组超载 {v.group} 次 · 合计延期 {v.delay} 日
-                  </small>
-                  {!v.error && (hasGoals || !!v.breaches) && (
-                    <small>
-                      相对基线新增延期或延期加重 {v.breaches} 个节点
-                    </small>
+                  <div className="coordMetrics">
+                    <div>
+                      本人超载
+                      <strong>
+                        {conflicts.length} → {result.remaining} 天
+                      </strong>
+                    </div>
+                    <div>
+                      全组超载
+                      <strong>
+                        {m.conflicts.length} → {result.model.conflicts.length}{" "}
+                        人次
+                      </strong>
+                    </div>
+                    <div>
+                      合计延期<strong>{result.delay} 工作日</strong>
+                    </div>
+                  </div>
+                  {changes.length > 0 && (
+                    <p className="coordChanges">
+                      调整 {changes.length} 项 ·{" "}
+                      {changes.map((v) => v.name).join("、")}
+                    </p>
                   )}
-                </button>
-              ))}
-            </div>
+                </section>
+                {rescued ? (
+                  <details className="coordHelp">
+                    <summary>当前顺序受阻，已找到其他排法</summary>
+                    {result.error}
+                  </details>
+                ) : (
+                  warning && (
+                    <div role="alert" className="trialWarning coordWarning">
+                      <strong>
+                        {problem ? "本次未找到可行方案" : "当前顺序受阻"}
+                      </strong>
+                      <p>{warning}</p>
+                      {problem && (
+                        <small>
+                          已比较 {suggestions?.[0]?.examined} 种排法。
+                          {canLink && !choice.linked
+                            ? "可开启下游顺延，或改选其他任务。"
+                            : "请改选其他任务后重试。"}
+                        </small>
+                      )}
+                    </div>
+                  )
+                )}
+                {!ids.length ? (
+                  <div className="coordStart">
+                    {adjustable.length > 0 ? (
+                      <>
+                        <button
+                          className="primary"
+                          onClick={() => update(adjustable)}
+                        >
+                          <Sparkles />
+                          智能试排
+                        </button>
+                        <small>
+                          比较 {adjustable.length} 项可调冲突。
+                          <br />
+                          仅预览，不会发布
+                        </small>
+                      </>
+                    ) : (
+                      <small>
+                        {!items.length
+                          ? "该成员暂无已排期的工作。"
+                          : !items.some((i) => allowed(i, base))
+                            ? "当前项目只读，请联系项目编辑者调整。"
+                            : onlyOverheads
+                              ? "超载全部来自固定投入，请在「项目人力 → 公共投入」调整。"
+                              : conflicts.length
+                                ? "超载日没有可调投入。请核对锁定、历史、冻结或只读任务。"
+                                : "该成员没有超载，可勾选任务比较交期。"}
+                      </small>
+                    )}
+                  </div>
+                ) : (
+                  <section
+                    className="coordCompare"
+                    ref={comparisons}
+                    aria-label="自动比较"
+                    aria-live="polite"
+                    aria-busy={!!compare && !answer}
+                  >
+                    {!compare ? (
+                      <p>请填写有效的优先交期。</p>
+                    ) : !answer ? (
+                      <small>正在比较 {ids.length} 项任务的组合和顺序…</small>
+                    ) : answer.error ? (
+                      <div role="alert" className="trialWarning">
+                        {answer.error}
+                        <button
+                          className="plain blue"
+                          onClick={() => retry(attempt + 1)}
+                        >
+                          重新比较
+                        </button>
+                      </div>
+                    ) : best &&
+                      !best.changes &&
+                      !suggestions?.some((row) => row.changes) ? (
+                      <small>
+                        {best.remaining
+                          ? "本次未找到能改善超载的调整。请检查冻结期和只读任务，或扩大勾选范围。"
+                          : "原计划没有超载，无需生成新草稿。"}
+                      </small>
+                    ) : best ? (
+                      <>
+                        <div className="coordCaption">
+                          <strong>自动比较 · 已选 {ids.length} 项</strong>
+                          <small>
+                            {choices.length >= 6
+                              ? "已满 6 个方案，请先移除"
+                              : "点选另存为草稿"}
+                          </small>
+                        </div>
+                        <div className="coordCandidates">
+                          {suggestions?.map((row, i) => {
+                            const same = suggestions
+                              .slice(0, i)
+                              .find(
+                                (other) =>
+                                  other.ids.length === row.ids.length &&
+                                  other.ids.every((id, j) => id === row.ids[j]),
+                              );
+                            const trade = difference(row, result);
+                            const title = row.changedIds
+                              .map((id) => m.items.get(id)?.task.name)
+                              .join("、");
+                            return (
+                              <button
+                                key={row.mode}
+                                className="coordOption"
+                                aria-label={strategyLabels[row.mode]}
+                                aria-describedby={"comparison-" + row.mode}
+                                disabled={
+                                  !!row.error ||
+                                  !row.changes ||
+                                  choices.length >= 6
+                                }
+                                onClick={() => suggest(row)}
+                                title={title}
+                              >
+                                <span>{strategyLabels[row.mode]}</span>
+                                <span id={"comparison-" + row.mode}>
+                                  {row.error ? (
+                                    "暂无方案"
+                                  ) : !row.changes ? (
+                                    "无需改动"
+                                  ) : same ? (
+                                    "同「" + strategyLabels[same.mode] + "」"
+                                  ) : (
+                                    <>
+                                      超载 {row.remaining} 天 · 改 {row.changes}{" "}
+                                      项 · 延 {row.delay} 工作日
+                                      {row.remaining > 0 && (
+                                        <small>仍超出 {row.excess} 人日</small>
+                                      )}
+                                      {row.group !== row.remaining && (
+                                        <small>
+                                          全组剩余超载 {row.group} 人次
+                                        </small>
+                                      )}
+                                      {trade && (
+                                        <small className="coordTrade">
+                                          {result.error
+                                            ? ""
+                                            : "比 " + letter(active) + " "}
+                                          {trade}
+                                        </small>
+                                      )}
+                                      {target && (
+                                        <small>
+                                          交期 {row.targetDue || "待定"}
+                                          {row.gap
+                                            ? " · 缺 " + row.gap + " 人日"
+                                            : ""}
+                                        </small>
+                                      )}
+                                      {hasGoals && row.misses > 0 && (
+                                        <small>
+                                          新增或加重基线延期 {row.misses} 项
+                                        </small>
+                                      )}
+                                    </>
+                                  )}
+                                </span>
+                                <ChevronRight />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : null}
+                  </section>
+                )}
+              </>
+            )}
             {result.breaches > 0 && (
               <p className="trialWarning" role="status">
                 较原计划，{result.breaches}{" "}
@@ -560,7 +878,7 @@ export function Coordination({ owner }: { owner: string }) {
             )}
             {!review && (
               <div className="trialOptions">
-                {[...risks.values()].some((r) => r.rules.length) && (
+                {canLink && (
                   <label className="check">
                     <input
                       type="checkbox"
@@ -643,13 +961,8 @@ export function Coordination({ owner }: { owner: string }) {
                 <div className="trialTools">
                   <button
                     className="plain blue"
-                    onClick={() =>
-                      update(
-                        items
-                          .filter((i) => !lock(i) && m.errors.has(i.task.id))
-                          .map((i) => i.task.id),
-                      )
-                    }
+                    disabled={!adjustable.length}
+                    onClick={() => update(adjustable)}
                   >
                     选中冲突项
                   </button>
@@ -670,38 +983,6 @@ export function Coordination({ owner }: { owner: string }) {
                     </button>
                   )}
                 </div>
-                <div className="trialTools">
-                  <small>根据所选任务生成方案</small>
-                  {(["保交期", "少延期", "少调整"] as const).map((k) => (
-                    <button
-                      key={k}
-                      className="btn"
-                      disabled={
-                        !ids.length ||
-                        choices.length >= 6 ||
-                        (k === "保交期" && (target ? !date : !hasGoals))
-                      }
-                      onClick={() => suggest(k)}
-                    >
-                      {strategyLabels[k]}
-                    </button>
-                  ))}
-                </div>
-                {choice.strategy && (
-                  <small>
-                    先减少个人超载天数，再
-                    {choice.strategy === "保交期"
-                      ? target
-                        ? "优先满足指定交期，再减少基线延期节点"
-                        : "减少新增或加重的基线延期节点"
-                      : choice.strategy === "少延期"
-                        ? hasGoals
-                          ? "减少相对基线新增的延期天数，再比较相对原计划的延期天数"
-                          : "减少延期总天数"
-                        : "减少变更任务数，保留原负责人"}
-                    。仅比较所选任务的组合与顺序。任务较多时采用抽样比较。
-                  </small>
-                )}
               </div>
             )}
             {goal && date && !result.error && (
@@ -732,11 +1013,6 @@ export function Coordination({ owner }: { owner: string }) {
                 {result.order
                   .map((id) => m.items.get(id)!.task.name)
                   .join(" → ")}
-              </p>
-            )}
-            {result.error && (
-              <p role="alert" className="trialWarning">
-                {result.error}
               </p>
             )}
             {!!result.cascade.size && (
@@ -772,13 +1048,20 @@ export function Coordination({ owner }: { owner: string }) {
               <small>{from && to && from + " 至 " + to} · 工作日</small>
             </div>
             {!review && (
-              <small>
-                优先安排前置任务，其余任务按勾选顺序分配可用人力。
-                {choice.linked
-                  ? "允许必要的下游顺延，自动避让已安排的人力。"
-                  : "未选任务的排期保持不变。"}
-                保留历史及冻结投入。全组超载按每人每天一次计。
-              </small>
+              <details className="coordHelp">
+                <summary>试排规则与策略说明</summary>
+                <small>
+                  按前置关系和勾选顺序分配人力，保留历史、冻结和公共投入。公共投入请在「项目人力」调整。
+                  自动比较仅在勾选范围内尝试不同组合与顺序，允许保留部分任务原排期。仅开启联动时才会顺延其他任务。
+                  先减少本人超载天数，再减少超出可用量的人日，最后按策略减少延期、减少改动项数或保障指定交期。延期按相对原计划增加的工作日求和，提前不抵扣。
+                  全组超载按每人每天一次计。草稿仅在当前窗口有效。
+                  {best &&
+                    "本次已比较 " +
+                      best.examined +
+                      " 种排法" +
+                      (best.exhaustive ? "。" : "，未穷举全部组合。")}
+                </small>
+              </details>
             )}
             <div className="trialRows">
               {visible.map((i) => {
@@ -819,7 +1102,7 @@ export function Coordination({ owner }: { owner: string }) {
                           {t.name}
                         </strong>
                         <small>
-                          {p.name} · {m.people.get(t.owner)?.name || "待分配"} ·{" "}
+                          {p.name} · {m.memberNames.get(t.owner) || "待分配"} ·{" "}
                           {t.days} 人日
                         </small>
                         {!!risks.get(id)?.rules.length && (
@@ -986,6 +1269,7 @@ export function Coordination({ owner }: { owner: string }) {
                 发布原因
                 <input
                   ref={reasonField}
+                  disabled={busy}
                   placeholder="请说明优先保障的交付目标及相关项目的调整安排"
                   maxLength={100}
                   value={reason}
@@ -1011,15 +1295,28 @@ export function Coordination({ owner }: { owner: string }) {
         >
           {review ? "返回调整" : "取消"}
         </button>
+        {!review && !stale && ids.length > 0 && (
+          <button
+            className={
+              "plain coordJump " + (warning && !rescued ? "red" : "blue")
+            }
+            onClick={showPreview}
+          >
+            {warning && !rescued ? "查看受阻原因" : "比较方案"}
+          </button>
+        )}
         <button
           className="primary push"
           ref={reviewButton}
           disabled={blocked}
+          aria-label={
+            !review ? "核对变更 · " + result.changes.size + " 项" : undefined
+          }
           onClick={(event) => proceed(event.currentTarget)}
         >
           {needsReason
             ? "填写发布原因"
-            : (review ? "确认发布" : "核对变更") +
+            : (review ? "确认发布" : "核对 " + letter(active)) +
               " · " +
               result.changes.size +
               " 项"}

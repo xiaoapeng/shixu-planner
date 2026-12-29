@@ -159,11 +159,11 @@ export function repairSearch(
     }
     return load <= value;
   }
-  return (index: number) =>
+  return (index: number, remaining = limit - index - 1) =>
     projectRepair(
       t,
       dayAt(index) ?? "",
-      limit - index - 1,
+      remaining,
       (offset) => dayAt(index + offset),
       accepts,
       false,

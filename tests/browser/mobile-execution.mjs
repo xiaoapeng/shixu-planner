@@ -110,6 +110,11 @@ try {
   const d = dialog(m);
   await btn(d, "报告阻塞").tap();
   await d.getByLabel("反馈说明").fill("测试设备未到");
+  const remaining = d.getByLabel("剩余工作量（人日）");
+  await remaining.pressSequentially("0.123");
+  await btn(d, "申请完成").tap();
+  assert.equal(await remaining.inputValue(), "0.123");
+  assert.equal(await remaining.evaluate((el) => el.checkValidity()), false);
   await d.getByLabel("剩余工作量（人日）").fill("1.25");
   await screenshot("blocked");
   assert.ok(await d.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
@@ -120,6 +125,20 @@ try {
   await btn(a, "执行反馈").click();
   await a.locator(".mineEntry").filter({ hasText: "测试设备未到" }).waitFor();
   await mine.tap();
+  for (const text of ["1.250", "1.25e0", " 1.25"]) {
+    await remaining.fill(text);
+    await remaining.blur();
+    assert.equal(await d.locator(".executionForm[data-draft]").count(), 1);
+    assert.ok(await btn(d, "保存反馈").isDisabled());
+    await m.keyboard.press("Escape");
+    await btn(m.getByRole("alertdialog"), "继续编辑").tap();
+    assert.equal(await remaining.inputValue(), text);
+  }
+  await remaining.fill("1.25");
+  await d.getByLabel("反馈说明").fill(" 测试设备未到 ");
+  await d.getByLabel("反馈说明").blur();
+  assert.equal(await btn(d, "保存反馈").isDisabled(), true);
+  assert.equal(await d.locator("[data-draft]").count(), 0);
   await btn(d, "恢复进行").tap();
   await d.getByLabel("反馈说明").fill("保留输入");
   const edit = async (patch) => {

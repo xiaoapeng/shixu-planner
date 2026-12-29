@@ -19,15 +19,16 @@ type Props = {
 };
 
 export function DeliveryProgress({ item, disabled, onDirty }: Props) {
-  const { s, workAction } = usePlan();
+  const { s, workAction, clearSaveError } = usePlan();
   const { task, project } = item;
   const d = task.delivery!;
   const editor = s.me.manager || s.me.projects.includes(project.id);
   const [step, choose] = useState<Transition>();
   const [day, setDay] = useState(today);
-  const [releaseUnused, release] = useState(false);
+  const [releasePreviewDay, release] = useState<string>();
   const [saving, wait] = useState(false);
   const now = today();
+  const expired = !!releasePreviewDay && releasePreviewDay !== now;
   const options: Transition[] = task.actual
     ? editor
       ? ["reopen"]
@@ -60,24 +61,32 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
     available?.days &&
     !available.error
   );
+  function confirmRelease(value?: string) {
+    release(value);
+    clearSaveError();
+  }
   function select(value?: Transition) {
     choose(value);
     setDay(today());
-    release(false);
+    confirmRelease();
     onDirty(!!value);
   }
   async function save() {
-    if (!step || disabled || saving || changes?.error) return;
+    if (!step || disabled || saving || expired || changes?.error) return;
     wait(true);
     try {
-      await workAction({
-        op: "transition",
+      const action = {
+        op: "transition" as const,
         task: task.id,
         day,
         step,
         revision: s.revision,
-        ...(canRelease && releaseUnused ? { releaseUnused: true } : {}),
-      });
+      };
+      await workAction(
+        canRelease && releasePreviewDay
+          ? { ...action, releaseUnused: true, releasePreviewDay }
+          : action,
+      );
     } finally {
       wait(false);
     }
@@ -146,6 +155,22 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
               此操作将恢复原预留，请核对人力冲突。
             </small>
           )}
+          {expired && !saving && (
+            <div className="executionNotice" role="alert">
+              北京时间已跨日，原释放选择已失效。
+              {canRelease
+                ? "请重新勾选释放人力，或选择保留。"
+                : "已无可释放的未来预留，请确认保留计划人力。"}
+              <button
+                className="plain blue"
+                type="button"
+                disabled={disabled}
+                onClick={() => confirmRelease()}
+              >
+                保留计划人力
+              </button>
+            </div>
+          )}
           {editor &&
           available?.days &&
           (step === "release" || step === "deliver") ? (
@@ -153,9 +178,11 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
               <label className="wlRelease">
                 <input
                   type="checkbox"
-                  checked={releaseUnused}
+                  checked={releasePreviewDay === now}
                   disabled={disabled || saving}
-                  onChange={(e) => release(e.target.checked)}
+                  onChange={(e) =>
+                    confirmRelease(e.target.checked ? now : undefined)
+                  }
                 />
                 从明日起释放{step === "release" ? "开发" : "修复"}预留{" "}
                 {available.days} 人日
@@ -165,9 +192,11 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
             )
           ) : null}
           <small>
-            {releaseUnused && canRelease
-              ? "保留计划总量，仅释放所选预留。"
-              : "保留计划人力。"}
+            {expired
+              ? ""
+              : releasePreviewDay && canRelease
+                ? "保留计划总量，仅释放所选预留。"
+                : "保留计划人力。"}
             实际投入按台账统计，请单独确认。
           </small>
           {day && day < item.start && (
@@ -198,7 +227,7 @@ export function DeliveryProgress({ item, disabled, onDirty }: Props) {
             <button
               className="primary"
               type="button"
-              disabled={saving || disabled || !!changes?.error}
+              disabled={saving || disabled || expired || !!changes?.error}
               onClick={() => void save()}
             >
               {changes?.warnings.length ? "保留风险并" : "确认"}

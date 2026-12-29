@@ -1,3 +1,4 @@
+import { splitTitle } from "./names.ts";
 import { remapPredecessor } from "./dependencies.ts";
 import {
   indexTree,
@@ -136,8 +137,8 @@ export function splitEffort(
     start,
     profile: trimProfile(profile),
   };
-  first.name = task.name.slice(0, 75) + " · 1";
-  second.name = task.name.slice(0, 75) + " · 2";
+  first.name = splitTitle(task.name, 1);
+  second.name = splitTitle(task.name, 2);
   delete first.baseline;
   delete first.description;
   delete second.description;

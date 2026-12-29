@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  compareVersionTrees,
+  profileChanges,
+} from "../src/domain/versionTree.ts";
+import {
   analyze,
   bounds,
   deliveryDates,
@@ -42,6 +46,31 @@ function project() {
   };
 }
 const ids = (nodes) => nodes.map((n) => n.id);
+
+test("版本对比按同级实际顺序，忽略重编号、同级插入和旧版隐式类型", () => {
+  const before = project();
+  before.rootTasks = [{ ...task, id: "root" }];
+  const after = structuredClone(before);
+  after.features[0].kind = "L2";
+  after.features[0].order = 20;
+  after.features[1].order = 30;
+  after.rootTasks[0].kind = "L3";
+  after.rootTasks[0].order = 40;
+  after.rootTasks.unshift({ ...task, id: "new", order: 10 });
+  const compare = () => compareVersionTrees([before], [after]);
+  const same = compare();
+  assert.deepEqual(same.before, same.after);
+  assert.equal(same.reordered.size, 0);
+  after.rootTasks[1].order = 15;
+  assert.deepEqual(compare().reordered.get("root"), [3, 1]);
+  after.features[1].order = 18;
+  assert.notDeepEqual(compare().before, compare().after);
+});
+
+test("未排期也比较逐日投入，空数组与未设置一致", () => {
+  assert.deepEqual(profileChanges(undefined, []), []);
+  assert.deepEqual(profileChanges([0.25, null, 0], [0.75, null]), [0, 2]);
+});
 
 test("旧计划保留顺序，跨层移动后所有祖先准确汇总叶子", () => {
   const p = project();

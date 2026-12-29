@@ -1,3 +1,4 @@
+import { recommendationOrders } from "./recommendOrders.ts";
 import {
   baselineNode,
   projectBaseline,
@@ -66,7 +67,12 @@ function same(a: unknown, b: unknown): boolean {
     )
   );
 }
-function checkEdges(before: Data, next: Data, ids: string[]) {
+function checkEdges(
+  before: Data,
+  next: Data,
+  ids: string[],
+  original?: Map<string, DependencyRisk>,
+) {
   if (
     !before.projects.some(
       (p) =>
@@ -75,7 +81,7 @@ function checkEdges(before: Data, next: Data, ids: string[]) {
     )
   )
     return;
-  const old = groupRisks(before),
+  const old = original ?? groupRisks(before),
     changed = new Set(ids);
   for (const [id, r] of groupRisks(next)) {
     const prev = old.get(id)!;
@@ -209,7 +215,7 @@ export function assertPublishedChange(before: Data, next: Data, today: string) {
 // original gate, so simultaneous delays use the latest contributing child.
 function baselineImpact(
   before: Model,
-  after: Model,
+  after: Pick<Model, "items">,
   changes: Map<string, Task>,
   baselines?: BaselineMap,
 ) {
@@ -225,7 +231,7 @@ function baselineImpact(
     const base = projectBaseline({ baselines }, a.project);
     const node = baselineNode(base, id);
     if (!base || !node?.source) continue;
-    const b = after.items.get(id)!;
+    const b = after.items.get(id) ?? a;
     function gate(kind: string, target: string, old: string, next: string) {
       if (!target || !next) return;
       const key = [a.project.id, node!.source, kind].join("/");
@@ -265,6 +271,31 @@ function baselineImpact(
   return { breaches, breachDays };
 }
 
+function place(
+  data: Data,
+  m: Model,
+  owner: string,
+  ids: string[],
+  today: string,
+  constraints: Map<string, DependencyRisk>,
+) {
+  const { order, limits } = allocationOrder(ids, constraints, data.calendar);
+  let late = "";
+  const fit = coordinate(owner, order, m, data.calendar, {
+    today,
+    limits,
+    deadline: (id) => constraints.get(id)?.deadlines[0],
+    onLate: (id, message) => {
+      late = "「" + m.items.get(id)!.task.name + "」" + message;
+    },
+  });
+  return { order, fit, late };
+}
+function gapAt(goal: Item | undefined, date: string) {
+  return date && goal
+    ? fmt(goal.slots.reduce((s, x) => s + (x.day > date ? x.load : 0), 0))
+    : 0;
+}
 export function trial(
   data: Data,
   m: Model,
@@ -275,6 +306,7 @@ export function trial(
   date = "",
   linked?: { editable?: string[] },
   baselines?: BaselineMap,
+  cachedRisks?: Map<string, DependencyRisk>,
 ) {
   const original = m.conflicts.filter((c) => c.person.id === owner).length;
   const changes = new Map<string, Task>();
@@ -296,15 +328,10 @@ export function trial(
     changes: new Map<string, Task>(),
   });
   if (!ids.length) {
-    const goal = m.items.get(target);
-    const gap =
-      date && goal
-        ? fmt(goal.slots.reduce((s, x) => s + (x.day > date ? x.load : 0), 0))
-        : 0;
-    return { ...fail(""), gap };
+    return { ...fail(""), gap: gapAt(m.items.get(target), date) };
   }
   if (new Set(ids).size !== ids.length) return fail("请勿重复勾选同一项");
-  const constraints = groupRisks(data);
+  const constraints = cachedRisks ?? groupRisks(data);
   for (const id of ids) {
     const i = m.items.get(id);
     if (!i) return fail("任务已移除");
@@ -316,16 +343,7 @@ export function trial(
       if (row.earliest === null) return fail(i.task.name + " · 前置未排期");
     }
   }
-  const { order, limits } = allocationOrder(ids, constraints, data.calendar);
-  let late = "";
-  const fit = coordinate(owner, order, m, data.calendar, {
-    today,
-    limits,
-    deadline: (id) => constraints.get(id)?.deadlines[0],
-    onLate: (id, message) => {
-      late = "「" + m.items.get(id)!.task.name + "」" + message;
-    },
-  });
+  const { order, fit, late } = place(data, m, owner, ids, today, constraints);
   if (!fit)
     return fail(late || "可用量不足或超出排期范围，请增加人力或减少重排项");
   const next = structuredClone(data);
@@ -388,15 +406,11 @@ export function trial(
     );
   }
   try {
-    checkEdges(data, next, [...ids, ...cascade.keys()]);
+    checkEdges(data, next, [...ids, ...cascade.keys()], constraints);
   } catch (e) {
     return fail((e as Error).message);
   }
-  const goal = model.items.get(target);
-  const gap =
-    date && goal
-      ? fmt(goal.slots.reduce((s, x) => s + (x.day > date ? x.load : 0), 0))
-      : 0;
+  const gap = gapAt(model.items.get(target), date);
   return {
     ids,
     order,
@@ -413,76 +427,352 @@ export function trial(
 }
 
 export type Strategy = "保交期" | "少延期" | "少调整";
-// Only consider tasks the user explicitly released. Bound the search for large groups.
+const modes: Strategy[] = ["保交期", "少延期", "少调整"];
+type Trial = ReturnType<typeof trial>;
+type Score = Pick<
+  Trial,
+  "remaining" | "delay" | "breaches" | "breachDays" | "gap"
+> & { late: boolean; count: number; excess: number };
+function excess(m: Model, owner: string) {
+  return fmt(
+    m.conflicts.reduce(
+      (sum, c) => sum + (c.person.id === owner ? c.used - c.limit : 0),
+      0,
+    ),
+  );
+}
+function cost(r: Score, mode: Strategy) {
+  const n = r.count;
+  return [
+    r.remaining,
+    r.excess,
+    ...(mode === "保交期"
+      ? [Number(r.late), r.gap, r.breaches, r.breachDays, r.delay, n]
+      : mode === "少延期"
+        ? [r.breachDays, r.breaches, r.delay, n]
+        : [n, r.breaches, r.breachDays, r.delay]),
+  ];
+}
+function compare(a: number[], b: number[]) {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+function search(
+  data: Data,
+  m: Model,
+  owner: string,
+  ids: string[],
+  today: string,
+  linked: { editable?: string[] } | undefined,
+  target: string,
+  date: string,
+  baselines?: BaselineMap,
+) {
+  const risks = groupRisks(data);
+  const run = (order: string[]) =>
+    trial(data, m, owner, order, today, target, date, linked, baselines, risks);
+  function fallback(examined: number, exhaustive: boolean) {
+    const result = run(ids);
+    return { examined, exhaustive, best: () => result };
+  }
+  if (
+    !ids.length ||
+    new Set(ids).size !== ids.length ||
+    ids.some((id) => {
+      const item = m.items.get(id);
+      return (
+        !item ||
+        item.task.owner !== owner ||
+        protectedReason(item, today) ||
+        !risks.has(id)
+      );
+    })
+  )
+    return fallback(0, false);
+  const due = (id: string) => {
+    const item = m.items.get(id)!;
+    const node = baselineNode(projectBaseline({ baselines }, item.project), id);
+    return (
+      (item.task.delivery && node?.release) ||
+      node?.due ||
+      forecastDue(item.task, item.end)
+    );
+  };
+  const { orders, exhaustive } = recommendationOrders(
+    ids,
+    m,
+    risks,
+    target,
+    due,
+  );
+  const affected = new Set(ids);
+  for (const [id, row] of risks) {
+    if (row.rules.some((r) => r.source.leaves.some((t) => ids.includes(t.id))))
+      affected.add(id);
+  }
+  const { limits } = allocationOrder([], risks, data.calendar);
+  const late = (goal?: Item) => !!date && (goal?.end ?? "") > date;
+  type Candidate = {
+    ids: string[];
+    scores: Record<Strategy, number[]>;
+    bound?: Score;
+    result?: Trial;
+  };
+  const pool: Candidate[] = [];
+  const seen = new Set<string>();
+  // Score only new curves. An unchanged downstream row with clean gates
+  // needs no cascade. Recheck any ambiguous gates with the real trial.
+  for (const order of orders) {
+    const { fit } = place(data, m, owner, order, today, risks);
+    if (!fit) continue;
+    const signature = JSON.stringify(
+      [...fit.changes].sort(([a], [b]) => a.localeCompare(b)),
+    );
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    const changes = new Map<string, Task>();
+    const placed = new Map<
+      string,
+      { first: string; due: string; release: string }
+    >();
+    const updates = new Map<string, Item>();
+    let irreversible = 0;
+    let delay = 0;
+    for (const [id, { profile }] of fit.changes) {
+      const item = m.items.get(id)!;
+      const task = { ...item.task, profile };
+      const next = schedule(task, data.calendar);
+      if (same(item.slots, next.slots)) continue;
+      updates.set(id, { ...item, task, ...next });
+      changes.set(id, task);
+      // A cascade only adds leading pauses. It cannot restore an earlier
+      // first slot, shorten a curve or undo a change to a root task.
+      if (
+        linked &&
+        (!risks.get(id)!.rules.length ||
+          next.slots[0].day >= item.slots[0].day ||
+          next.end > item.end)
+      )
+        irreversible++;
+      delay += Math.max(
+        0,
+        workdayDelta(
+          forecastDue(item.task, item.end),
+          forecastDue(task, next.end),
+          data.calendar,
+        ),
+      );
+      placed.set(id, {
+        first: next.slots[0].day,
+        due: next.end,
+        release: next.release || next.end,
+      });
+    }
+    let uncertain = false,
+      blocked = false;
+    for (const id of affected) {
+      const row = risks.get(id)!;
+      if (!row.rules.length) continue;
+      const gate = limits(id, placed),
+        event = placed.get(id) ?? row;
+      if (
+        !gate ||
+        !event.due ||
+        event.first < gate.start ||
+        event.due < gate.finish
+      ) {
+        uncertain = true;
+        if (!linked && gate && event.due && row.violation === 0) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (blocked) continue;
+    const goal = updates.get(target) ?? m.items.get(target);
+    // On a still overloaded day, allocation cannot add new work. Only
+    // historical and frozen slots of the released bookings can remain.
+    const excess = fmt(
+      fit.remaining.reduce((total, day) => {
+        const c = m.cells.get(key(owner, day))!;
+        const freed = c.items.reduce(
+          (n, { item, load }) =>
+            n +
+            (fit.changes.has(item.task.id) &&
+            day >= today &&
+            day > (item.project.freezeUntil ?? "")
+              ? load
+              : 0),
+          0,
+        );
+        return total + c.used - c.limit - freed;
+      }, 0),
+    );
+    const score: Score = {
+      excess,
+      count: changes.size,
+      delay,
+      remaining: fit.remaining.length,
+      late: late(goal),
+      gap: gapAt(goal, date),
+      ...baselineImpact(m, { items: updates }, changes, baselines),
+    };
+    pool.push({
+      ids: order,
+      bound:
+        linked && uncertain
+          ? { ...score, remaining: 0, excess: 0, count: irreversible }
+          : undefined,
+      scores: {
+        保交期: cost(score, "保交期"),
+        少延期: cost(score, "少延期"),
+        少调整: cost(score, "少调整"),
+      },
+    });
+  }
+  if (!pool.length) return fallback(orders.length, exhaustive);
+  // A linked shift can change both the workload and the objective. Resolve
+  // those candidates separately; only fully replayed schedules can win.
+  const replay = (c: Candidate) => (c.result ??= run(c.ids));
+  const scoreOf = (r: Trial, mode: Strategy) =>
+    cost(
+      {
+        ...r,
+        excess: excess(r.model, owner),
+        count: r.changes.size,
+        late: late(r.model.items.get(target)),
+      },
+      mode,
+    );
+  const winners = new Map<Strategy, Trial>();
+  let complete = exhaustive;
+  for (const mode of modes) {
+    const ranked = [...pool].sort(
+      (a, b) =>
+        compare(a.scores[mode], b.scores[mode]) ||
+        Number(!!a.bound) - Number(!!b.bound),
+    );
+    let best: Trial | undefined, score: number[] | undefined;
+    // Do not let blocked cascades exhaust the budget for schedules that
+    // can stand on their own, even if many projections have equal scores.
+    let budget = ids.length <= 4 ? Infinity : 12;
+    for (const c of ranked) {
+      if (
+        score &&
+        compare(c.bound ? cost(c.bound, mode) : c.scores[mode], score) >= 0
+      )
+        continue;
+      if (c.bound && !c.result && budget-- <= 0) {
+        complete = false;
+        continue;
+      }
+      const result = replay(c);
+      if (result.error) continue;
+      const value = scoreOf(result, mode);
+      if (!score || compare(value, score) < 0) {
+        best = result;
+        score = value;
+      }
+    }
+    winners.set(mode, best ?? replay(ranked[0]));
+  }
+  // Later strategies may have replayed a linked schedule outside an
+  // earlier strategy's budget. Share all verified improvements.
+  if (!complete)
+    for (const mode of modes) {
+      let best = winners.get(mode)!;
+      for (const { result } of pool) {
+        if (!result || result.error) continue;
+        if (
+          best.error ||
+          compare(scoreOf(result, mode), scoreOf(best, mode)) < 0
+        )
+          best = result;
+      }
+      winners.set(mode, best);
+    }
+  return {
+    examined: orders.length,
+    exhaustive: complete,
+    best: (mode: Strategy) => winners.get(mode)!,
+  };
+}
+
+export function compareRecommendations(
+  data: Data,
+  m: Model,
+  owner: string,
+  ids: string[],
+  today: string,
+  linked: { editable?: string[] } | undefined,
+  target: string,
+  date: string,
+  baselines?: BaselineMap,
+) {
+  const { best, examined, exhaustive } = search(
+    data,
+    m,
+    owner,
+    ids,
+    today,
+    linked,
+    target,
+    date,
+    baselines,
+  );
+  return modes.map((mode) => {
+    const r = best(mode);
+    const goal = r.model.items.get(target);
+    return {
+      mode,
+      ids: r.ids,
+      error: r.error,
+      examined,
+      exhaustive,
+      remaining: r.remaining,
+      excess: excess(r.model, owner),
+      delay: r.delay,
+      changes: r.changes.size,
+      changedIds: [...r.changes.keys()],
+      targetDue: goal ? forecastDue(goal.task, goal.end) : "",
+      gap: r.gap,
+      group: r.model.conflicts.length,
+      misses: r.breaches,
+    };
+  });
+}
+
 export function recommend(
   data: Data,
   m: Model,
   owner: string,
   ids: string[],
   today: string,
-  strategy: Strategy,
+  strategy: Strategy | "减少调整" | "减少延期" | "优先保障交期",
   target: string,
   date: string,
   linked?: { editable?: string[] },
   baselines?: BaselineMap,
 ) {
-  const run = (order: string[]) =>
-    trial(data, m, owner, order, today, target, date, linked, baselines);
-  let best = run(ids);
-  const cost = (r: typeof best) => {
-    const n = r.changes.size;
-    return [
-      Number(!!r.error),
-      r.remaining,
-      ...(strategy === "保交期"
-        ? [
-            Number(!!date && (r.model.items.get(target)?.end ?? "") > date),
-            r.gap,
-            r.breaches,
-            r.breachDays,
-            r.delay,
-            n,
-          ]
-        : strategy === "少延期"
-          ? [r.breachDays, r.breaches, r.delay, n]
-          : [n, r.breaches, r.breachDays, r.delay]),
-    ];
-  };
-  const consider = (order: string[]) => {
-    const r = run(order),
-      a = cost(r),
-      b = cost(best);
-    const i = a.findIndex((x, i) => x !== b[i]);
-    if (i >= 0 && a[i] < b[i]) best = r;
-  };
-  if (ids.length <= 4 && m.items.size <= 200 && m.cells.size < 5000) {
-    function visit(order: string[], rest: string[]) {
-      for (const id of rest) {
-        const o = [...order, id];
-        consider(o);
-        visit(
-          o,
-          rest.filter((x) => x !== id),
-        );
-      }
-    }
-    visit([], ids);
-  } else {
-    const due = (id: string) => {
-      const i = m.items.get(id)!;
-      const node = baselineNode(projectBaseline({ baselines }, i.project), id);
-      return (
-        (i.task.delivery && node?.release) ||
-        node?.due ||
-        forecastDue(i.task, i.end)
-      );
-    };
-    consider([...ids].sort((a, b) => due(a).localeCompare(due(b))));
-    consider([...ids].reverse());
-    if (ids.includes(target)) {
-      consider([target, ...ids.filter((id) => id !== target)]);
-      if (ids.length > 1) consider(ids.filter((id) => id !== target));
-    }
-  }
-  return best;
+  const { best, examined, exhaustive } = search(
+    data,
+    m,
+    owner,
+    ids,
+    today,
+    linked,
+    target,
+    date,
+    baselines,
+  );
+  const mode =
+    strategy === "减少调整"
+      ? "少调整"
+      : strategy === "减少延期"
+        ? "少延期"
+        : strategy === "优先保障交期"
+          ? "保交期"
+          : strategy;
+  return { ...best(mode), examined, exhaustive };
 }

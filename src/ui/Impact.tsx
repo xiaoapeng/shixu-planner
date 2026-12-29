@@ -1,3 +1,4 @@
+import { memberLabels } from "../domain/names";
 import { useMemo, useState } from "react";
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import { varianceLabel } from "../domain/timeline";
@@ -141,7 +142,7 @@ export function ImpactList({
   data: Data;
 }) {
   const { s } = usePlan();
-  const people = new Map(data.people.map((a) => [a.id, a.name]));
+  const people = memberLabels(data.people);
   return (
     <div className="impactList">
       {rows.map((r, i) => {

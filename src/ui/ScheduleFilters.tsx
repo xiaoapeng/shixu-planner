@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, Search, SlidersHorizontal, X } from "lucide-react";
 import {
   filterItems,
+  facetValues,
   toggleOption,
   type Filter,
   type ScheduleRow,
@@ -43,7 +44,7 @@ function useOptions(rows: ScheduleRow[], tasksOnly: boolean) {
     flags: [
       "人力冲突",
       "已逾期",
-      ...(s.planning ? ["前置冲突", "依赖待定", "锁定排期"] : []),
+      ...(s.planning ? ["前置冲突", "依赖待定", "阶段超期", "锁定排期"] : []),
     ],
     type: s.resources
       ? [
@@ -62,7 +63,7 @@ function useOptions(rows: ScheduleRow[], tasksOnly: boolean) {
             "待验收",
             ...new Set(
               rows
-                .map((r) => r.progress)
+                .flatMap((r) => facetValues(r, "progress"))
                 .filter(
                   (v): v is string =>
                     !!v && !["未开始", "进行中", "受阻", "待验收"].includes(v),
@@ -155,10 +156,8 @@ export function ScheduleFilters({
                 if (!values.length) return null;
                 const counts = new Map<string, number>();
                 for (const row of filterItems(rows, filter, field)) {
-                  const value = row[field];
-                  for (const v of Array.isArray(value) ? value : [value])
-                    if (v !== undefined)
-                      counts.set(v, (counts.get(v) ?? 0) + 1);
+                  for (const v of facetValues(row, field))
+                    counts.set(v, (counts.get(v) ?? 0) + 1);
                 }
                 return (
                   <section

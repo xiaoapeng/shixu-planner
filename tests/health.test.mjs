@@ -43,6 +43,8 @@ async function setup(t) {
   );
   const js = join(dir, "assets", "app.js");
   writeFileSync(js, "app");
+  writeFileSync(join(dir, "api-guide.md"), "guide");
+  writeFileSync(join(dir, "shixu-planner.zip"), "archive");
   writeFileSync(join(dir, "assets", "app.css"), "body{}");
   const listeners = {};
   for (const name of ["phone", "control", "redirect", "ipv6"])
@@ -156,6 +158,10 @@ test("资源丢失或数据库不可读报 503，单个外部入口降级与主�
   await check(503, { assets: false });
   writeFileSync(js, "recovered");
   await check(200, { assets: true });
+  const archive = join(js, "../../shixu-planner.zip");
+  writeFileSync(archive, "");
+  await check(503, { assets: false });
+  writeFileSync(archive, "archive");
   t.mock.method(db, "one", async () => {
     throw Error("private");
   });

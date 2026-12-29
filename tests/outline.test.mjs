@@ -169,3 +169,20 @@ test("拖动到同级之后与根，祖先命中时折叠和叶子筛选仍生�
   });
   assert.throws(() => destination(indexTree(p), "a", "at1", "inside"));
 });
+
+test("拆分标题保留完整的表情、组合字符和后缀，父项原名不变", () => {
+  for (const emoji of ["🚀", "👩‍💻", "e\u0301"]) {
+    const prefix = "测".repeat(74);
+    const name = prefix + emoji + "联调";
+    const project = sample().projects[0];
+    const task = project.features[0].tasks[0];
+    task.name = name;
+    const result = splitEffort(project, task.id, ["x1", "x2"], 1, {});
+    assert.equal(result.name, name);
+    for (const [i, child] of result.tasks.entries()) {
+      assert.ok(child.name.isWellFormed());
+      assert.ok(child.name.length <= 80);
+      assert.equal(child.name, prefix + " · " + (i + 1));
+    }
+  }
+});

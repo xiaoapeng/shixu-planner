@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -13,7 +13,6 @@ import {
   week,
   type Person,
 } from "../domain/plan";
-import { today } from "../runtime";
 import { executionLabel, planLabel } from "../domain/execution";
 import {
   personalWork,
@@ -24,14 +23,17 @@ import {
 import { shiftSpan, workload } from "../domain/timeline";
 import { Avatar, usePlan } from "./common";
 import { taskMeasure } from "./taskLabels";
+import { useWorkLabels } from "./useWorkLabels";
 import { LoadWave } from "./Workload";
 import "./MyTasks.css";
 
 function WorkList({
+  labels,
   rows,
   now,
   team = false,
 }: {
+  labels: ReturnType<typeof useWorkLabels>;
   rows: (WorkRow & { load?: number })[];
   now: string;
   team?: boolean;
@@ -47,6 +49,7 @@ function WorkList({
     <div className="mineList">
       {rows.map(({ item, progress, risks, load }) => {
         const { task, project, overhead, start, end } = item;
+        const label = labels.get(task.id)!;
         const readOnly =
           s.mobile === "read" ||
           (overhead &&
@@ -72,11 +75,10 @@ function WorkList({
           >
             <span className="mineItem">
               <small>
-                {team && (m.people.get(task.owner)?.name ?? "未指派") + " · "}
-                {project.name}
-                {item.feature.id && " / " + item.feature.name}
+                {team && (m.memberNames.get(task.owner) ?? "未指派") + " · "}
+                {label.parent}
               </small>
-              <strong>{task.name}</strong>
+              <strong>{label.name}</strong>
               <span className="mineDates">
                 {planLabel(item, now)}
                 {start && " · " + start + (start !== end ? " 至 " + end : "")}
@@ -130,7 +132,15 @@ function WorkList({
   );
 }
 
-function PersonalSchedule({ person, now }: { person: Person; now: string }) {
+function PersonalSchedule({
+  person,
+  now,
+  labels,
+}: {
+  person: Person;
+  now: string;
+  labels: ReturnType<typeof useWorkLabels>;
+}) {
   const { s, m, open } = usePlan();
   const { data, work } = s;
   const groups = useMemo(
@@ -306,7 +316,8 @@ function PersonalSchedule({ person, now }: { person: Person; now: string }) {
               }
             >
               <span>
-                {task.name} <small>· {project.name}</small>
+                {labels.get(task.id)!.name}{" "}
+                <small>· {labels.get(task.id)!.parent}</small>
               </span>
               <span className="mineStrip">
                 {daily.map((map, i) => {
@@ -363,7 +374,7 @@ function PersonalSchedule({ person, now }: { person: Person; now: string }) {
           })}
         </div>
         <p className="mineHint">{hint}</p>
-        <WorkList rows={tabs[tab]} now={now} />
+        <WorkList labels={labels} rows={tabs[tab]} now={now} />
         {tab === "按日" && !entries.length && groups.全部.length > 0 && (
           <button className="btn mineAll" onClick={() => choose("全部")}>
             查看全部 {groups.全部.length} 项
@@ -375,22 +386,10 @@ function PersonalSchedule({ person, now }: { person: Person; now: string }) {
 }
 
 export function MyTasks() {
-  const { s, m, manager, setView } = usePlan();
+  const labels = useWorkLabels();
+  const { s, m, manager, setView, day: now } = usePlan();
   const [team, showTeam] = useState(false);
   const [review, filterReview] = useState(false);
-  const [now, setNow] = useState(today);
-  useEffect(() => {
-    const refresh = () => setNow(today());
-    const timer = setTimeout(
-      refresh,
-      Date.parse(add(now, 1) + "T00:00:00+08:00") - Date.now() + 50,
-    );
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [now]);
   const person = m.people.get(s.work?.person ?? "");
   const canReview = manager || s.me.projects.length > 0;
   const feedback = teamFeedback(m, s.me, s.work?.progress ?? []);
@@ -407,7 +406,7 @@ export function MyTasks() {
         {person && (
           <strong>
             <Avatar p={person} />
-            {person.name}
+            {m.memberNames.get(person.id)}
           </strong>
         )}
         {canReview && (
@@ -443,10 +442,16 @@ export function MyTasks() {
               </button>
             </div>
           </div>
-          <WorkList rows={review ? pending : feedback} now={now} team />
+          <WorkList
+            labels={labels}
+            rows={review ? pending : feedback}
+            now={now}
+            team
+          />
         </section>
       ) : person ? (
         <PersonalSchedule
+          labels={labels}
           key={s.id + "/" + person.id}
           person={person}
           now={now}

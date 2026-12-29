@@ -156,7 +156,7 @@ function Preview({
   can: boolean;
   apply: () => void;
 }) {
-  const { s, p } = usePlan();
+  const { s, p, m } = usePlan();
   const [shown, setShown] = useState(false);
   const { patch, start, end } = option;
   const plan = shown ? schedule({ ...task, ...patch }, s.data.calendar) : null;
@@ -213,8 +213,7 @@ function Preview({
             将
             {task.owner === patch.owner
               ? "保留负责人"
-              : "指派给 " +
-                s.data.people.find((person) => person.id === patch.owner)?.name}
+              : "指派给 " + m.memberNames.get(patch.owner)}
             ，将替换可调整的逐日投入，保存后生效。
           </p>
           {can && (
@@ -476,7 +475,7 @@ export function Staffing({
 
           {applied === task && task.owner && (
             <strong className="earlier" role="status">
-              已应用到草稿 · {m.people.get(task.owner)?.name} · 保存后生效
+              已应用到草稿 · {m.memberNames.get(task.owner)} · 保存后生效
             </strong>
           )}
           {pick && suggestion && !dates?.blocked && !alreadyChosen && (
@@ -485,7 +484,8 @@ export function Staffing({
                 {task.owner ? "按当前负责人排期" : "同时选择负责人"}
               </strong>
               <p>
-                {pick.person.name} · {pick.person.role || "未设角色"}
+                {m.memberNames.get(pick.person.id)} ·{" "}
+                {pick.person.role || "未设角色"}
                 {!pick.roleMatch && "（角色不同）"}
               </p>
               <p>
@@ -643,7 +643,7 @@ export function Staffing({
                 <div key={c.person.id} className="staffRow">
                   <div className="staffName">
                     <Avatar p={c.person} size={22} />
-                    <strong>{c.person.name}</strong>
+                    <strong>{m.memberNames.get(c.person.id)}</strong>
                     {c.person.role}
                     {task.role && (
                       <small>{c.roleMatch ? "角色匹配" : "角色不同"}</small>
@@ -699,7 +699,9 @@ export function Staffing({
                           ? "可用人力总量充足，但开发、测试和修复无法在目标交期内完成。请核对测试周期和修复安排，或调整目标交期。"
                           : continuous
                             ? "连续投入无法在允许的日期内完成，可尝试取消连续投入或延后交期。"
-                            : "从最早开始日到目标交期均无可用人力。请选择其他成员或延后目标交期。"}
+                            : result.finish
+                              ? "空闲人力集中在前置允许完成之前，符合要求的收尾日没有可用余量。请调整目标交期或更换负责人。"
+                              : "目标交期内无法完成排期，请核对可用日期和每日投入上限。"}
                       </p>
                     )
                   )}

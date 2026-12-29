@@ -1,0 +1,209 @@
+.body.trial {
+  padding-block: 14px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.trial .trialIntro {
+  gap: 6px;
+}
+.coordVersion {
+  color: var(--muted);
+  font-size: 12px;
+}
+.trial .coordPlans:has(:only-child),
+.trial .coordCompare:empty {
+  display: none;
+}
+.trialChoices.coordPlans {
+  position: relative;
+  gap: 6px;
+  padding-bottom: 0;
+}
+.trialChoices.coordPlans > button {
+  padding: 7px 11px;
+  gap: 1px;
+  font-size: 13px;
+}
+.coordResult {
+  background: #f3f7fd;
+  border-radius: 10px;
+  padding: 11px 14px;
+}
+.coordMetrics {
+  display: grid;
+  grid-template-columns: 1fr 1.12fr 1fr;
+  font-size: 12px;
+  color: #455d7f;
+}
+.coordMetrics strong {
+  display: block;
+  color: var(--ink);
+  font-size: 16px;
+}
+.coordMetrics > div + div {
+  border-left: 1px solid #dce6f4;
+  padding-left: 15px;
+}
+.coordChanges {
+  color: #254a7c;
+  font-size: 13px;
+  margin-top: 6px;
+  border-top: 1px solid #dce6f4;
+  padding-top: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.coordStart,
+.coordCaption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.coordStart br {
+  display: none;
+}
+.coordCaption {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.coordCandidates {
+  display: flex;
+  gap: 8px;
+}
+.coordOption {
+  background: white;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 10px 14px;
+  border: 1px solid #c9d9fa;
+  border-radius: 9px;
+  text-align: left;
+  white-space: normal;
+  color: var(--ink);
+  font-size: 14px;
+}
+.coordOption:hover:not(:disabled) {
+  background: #f5f9ff;
+  border-color: #3872ef;
+}
+.coordOption span:first-child {
+  font-weight: 600;
+  color: #164bad;
+}
+.coordOption small {
+  display: block;
+}
+.coordOption svg {
+  grid-area: 1/2/3/3;
+  color: #5370a3;
+}
+.trial .coordTrade {
+  color: #0b6f64;
+  font-weight: 500;
+  text-wrap: balance;
+}
+.coordHelp {
+  color: var(--muted);
+  font-size: 12px;
+}
+.coordHelp summary {
+  cursor: pointer;
+}
+.trial .coordWarning > small {
+  color: inherit;
+}
+.trial + footer .coordJump {
+  font-size: 13px;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (max-width: 760px) {
+  .body.trial {
+    gap: 8px;
+    padding: 9px 12px;
+  }
+  .trial .trialIntro .trialTools {
+    gap: 3px;
+  }
+  .trial .trialIntro .btn {
+    padding-inline: 8px;
+  }
+  .trial .trialIntro .icon {
+    height: 37px;
+    width: 37px;
+  }
+  .coordResult {
+    padding: 8px 10px;
+  }
+  .coordMetrics > div + div {
+    padding-left: 7px;
+  }
+  .coordMetrics strong {
+    font-size: clamp(13px, 4vw, 16px);
+  }
+  .coordStart br {
+    display: initial;
+  }
+  .coordCaption {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .coordCandidates {
+    flex-direction: column;
+    gap: 5px;
+  }
+  .trialChoices.coordPlans > button {
+    flex: 0 0 calc(50% - 3px);
+    padding-inline: 6px;
+    white-space: normal;
+    text-align: left;
+  }
+  .coordOption span:first-child {
+    min-width: 4em;
+  }
+  .coordOption {
+    grid-template-columns: auto minmax(0, 1fr) 14px;
+    gap: 6px;
+    padding: 6px 8px;
+    font-size: 13px;
+    min-height: 42px;
+  }
+  .coordOption svg {
+    grid-area: auto;
+  }
+  .trial .trialOptions {
+    gap: 6px;
+    padding-bottom: 5px;
+  }
+  .trial .trialRow .trialSort {
+    max-width: 90px;
+  }
+  .trial .trialRow .trialSort .icon {
+    height: 40px;
+    width: 40px;
+  }
+  .trial .trialRow label:not(.check) {
+    min-height: 40px;
+  }
+}
+@media (max-width: 375px) {
+  .coordVersion {
+    display: none;
+  }
+  .coordOption span:nth-child(2) {
+    font-size: 12px;
+  }
+  .coordOption small {
+    letter-spacing: -0.25px;
+  }
+  .trial + footer {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .trial + footer :is(.primary, .btn) {
+    padding-inline: 9px;
+  }
+}

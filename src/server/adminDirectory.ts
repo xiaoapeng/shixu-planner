@@ -82,9 +82,13 @@ export async function prepareDirectoryChange(
   members: Member[],
 ): Promise<Change> {
   const { revision, name, id, manager, projects } = body;
+  check(
+    body.receipt === undefined || body.receipt === true,
+    "目录回执参数无效",
+  );
   check(revision === row.revision, "工作组版本已更新，请刷新后核对", 409);
   if (body.op === "renameGroup") {
-    fields(body, ["group", "revision", "name"]);
+    fields(body, ["group", "revision", "name", "receipt"]);
     check(
       typeof name === "string" &&
         name.trim().length > 0 &&
@@ -98,7 +102,7 @@ export async function prepareDirectoryChange(
       name: name.trim(),
     };
   }
-  fields(body, ["group", "revision", "id", "manager", "projects"]);
+  fields(body, ["group", "revision", "id", "manager", "projects", "receipt"]);
   check(typeof id === "string" && id.startsWith("member-"), "请选择已注册账号");
   check(
     !members.some((m) => m.id === id),

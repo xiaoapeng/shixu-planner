@@ -1,7 +1,9 @@
+import { checkDecimals, DecimalInput, validDecimal } from "./DecimalInput";
 import { historyKeys } from "./shortcuts";
 import { confirmDiscard } from "./discard";
 import React, { useState, useRef } from "react";
 import { useDraftUndo } from "./useDraftUndo";
+import { useWorkLabels } from "./useWorkLabels";
 import { Trash2, Undo2, Redo2 } from "lucide-react";
 import { diff, fmt, overloads, validDate, type Project } from "../domain/plan";
 import { uid } from "../runtime";
@@ -42,20 +44,23 @@ function initialDraft(p: Project, item?: Overhead) {
 }
 type Draft = ReturnType<typeof initialDraft>;
 function reservation(d: Draft): Overhead {
+  // Phase rates cover the project, but switching back should restore the
+  // selected range. Only normalize the preview and the persisted record.
+  const scope = d.mode === "phases" ? "project" : d.scope;
   return {
     id: d.id,
     name: d.name.trim(),
     owner: d.owner,
     ...(d.role.trim() && { role: d.role.trim() }),
-    scope: d.scope,
-    ...(d.scope === "custom"
+    scope,
+    ...(scope === "custom"
       ? { from: d.from, to: d.to }
-      : d.scope === "phase"
+      : scope === "phase"
         ? { phaseId: d.phaseId }
         : {}),
     mode: d.mode,
     ...(d.mode === "fixed"
-      ? { days: Number(d.days) }
+      ? { days: validDecimal(d.days, 0.01, 3000) ? Number(d.days) : 0 }
       : d.mode === "rate"
         ? { rate: Number(d.rate) / 100 }
         : {
@@ -110,6 +115,7 @@ export function OverheadEditor() {
   const [projectId] = useState(modal.sub || p.id);
   const current = s.data.projects.find((x) => x.id === projectId);
   const item = current?.overheads?.find((o) => o.id === modal.id);
+  const label = useWorkLabels().get(modal.id ?? "");
   const [base, reset] = useState(() => ({
     revision: s.revision,
     project: current,
@@ -248,6 +254,7 @@ export function OverheadEditor() {
         <div className="body">
           <div className="overheadProject">
             {project.name} · {project.from} 至 {project.to}
+            {label?.repeated && <small>{label.name}</small>}
             {editable && s.dualDelivery && s.work && item && (
               <button
                 type="button"
@@ -312,7 +319,7 @@ export function OverheadEditor() {
                   <option value="">待分配</option>
                   {s.data.people.map((person) => (
                     <option key={person.id} value={person.id}>
-                      {person.name} {person.role}
+                      {m.memberNames.get(person.id)} {person.role}
                     </option>
                   ))}
                 </select>
@@ -346,11 +353,9 @@ export function OverheadEditor() {
                 <select
                   value={d.mode}
                   onChange={(e) => {
+                    if (!checkDecimals(root.current)) return;
                     const mode = e.target.value as Overhead["mode"];
-                    patch({
-                      mode,
-                      ...(mode === "phases" && { scope: "project" as const }),
-                    });
+                    patch({ mode }, true);
                   }}
                 >
                   <option value="rate">按投入率</option>
@@ -442,14 +447,12 @@ export function OverheadEditor() {
             {d.mode === "fixed" ? (
               <label>
                 总工作量（人日）
-                <input
-                  type="number"
-                  required
-                  min=".01"
+                <DecimalInput
+                  keepInvalid
+                  min={0.01}
                   max={3000}
-                  step=".01"
                   value={draft.days}
-                  onChange={(e) => patch({ days: e.target.value })}
+                  onValue={(v) => patch({ days: v })}
                 />
               </label>
             ) : d.mode === "rate" ? (

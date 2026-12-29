@@ -98,7 +98,9 @@ function releaseAtFinish(
       : Math.ceil(d.repair);
   const deadline = testStart(finish),
     repair = offset(round(finish), -n, cal);
-  return [deadline, repair].sort()[lower ? 0 : 1];
+  // To reach a lower bound either clock suffices. To stay under a ceiling
+  // both must fit. Both inverses therefore use the earlier release date.
+  return deadline < repair ? deadline : repair;
 }
 
 function mayEndOnRest(t: Task) {
@@ -725,6 +727,11 @@ function calculate(
   // Finish bounds apply to every contributing branch. A start bound applies
   // to the first contributor, without serialising its parallel siblings.
   const deadlines = new Map<string, { latest: string; next: string }>();
+  const releaseLimits = new Map<string, { latest: string; next: string }>();
+  function boundRelease(id: string, latest: string, next: string) {
+    const prev = releaseLimits.get(id);
+    if (!prev || prev.latest > latest) releaseLimits.set(id, { latest, next });
+  }
   function bound(id: string, latest: string, next: string) {
     const prev = deadlines.get(id);
     if (!prev || prev.latest > latest) deadlines.set(id, { latest, next });
@@ -746,6 +753,21 @@ function calculate(
           : limit.latest;
       row.next = limit.next;
     }
+    let latestFirst: string | undefined;
+    if (n.task.delivery?.unit === "calendar" && !n.task.actual && row.latest) {
+      // Several release dates can lead to the same finish over a weekend.
+      // Keep explicit release/start limits and propagate only dates that
+      // the forward schedule can actually reach.
+      let release = releaseAtFinish(n.task, row.latest, cal, false);
+      const cap = releaseLimits.get(n.id);
+      if (cap && cap.latest < release) {
+        release = cap.latest;
+        row.next = cap.next;
+      }
+      row.latest =
+        release && (repairCurve(n.task, release, cal, MAX_WORKDAYS)?.end ?? "");
+      latestFirst = spanOffset(n.task, release, 1 - spans.get(n.id)!, cal);
+    }
     if (row.projected && row.latest) {
       row.slack = workdayDelta(row.projected, row.latest, cal);
       row.status =
@@ -760,7 +782,7 @@ function calculate(
       if (e.source.phase) continue;
       const target =
         e.type[1] === "S"
-          ? startForFinish(n.task, row.latest, false)
+          ? (latestFirst ?? startForFinish(n.task, row.latest, false))
           : row.latest;
       const latest = sourceLimit(target, e.lag + Number(e.type === "FS"), cal);
       if (e.type[0] === "S") {
@@ -772,13 +794,9 @@ function calculate(
             ? offset(latest, -1, cal)
             : latest;
         const last = spanOffset(task, start, spans.get(source)! - 1, cal);
-        bound(
-          source,
-          task.delivery?.unit === "calendar"
-            ? (repairCurve(task, last, cal, MAX_WORKDAYS)?.end ?? "")
-            : last,
-          n.id,
-        );
+        if (task.delivery?.unit === "calendar")
+          boundRelease(source, last, n.id);
+        else bound(source, last, n.id);
       } else if (e.gate === "release") {
         // A release constraint is not a final-delivery deadline. Carry it
         // through each branch's own test window and repair curve.
@@ -790,6 +808,10 @@ function calculate(
           if (leaf.delivery.actual) continue;
           const release =
             latest && !work(latest, cal) ? offset(latest, -1, cal) : latest;
+          if (leaf.delivery.unit === "calendar") {
+            boundRelease(leaf.id, release, n.id);
+            continue;
+          }
           const end = repairCurve(leaf, release, cal, MAX_WORKDAYS)?.end;
           if (end) bound(leaf.id, end, n.id);
         }

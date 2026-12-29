@@ -1,4 +1,3 @@
-import { duplicateNames, displayName } from "./names.ts";
 import { baselineNode, projectBaseline } from "./baselines.ts";
 import { reserved } from "./delivery.ts";
 import { phaseRanges } from "./overhead.ts";
@@ -183,10 +182,7 @@ export function gapReport(
 ): GapReport {
   const { projects, calendar } = s.data;
   const graph = dependencyGraph(projects);
-  const repeated = duplicateNames(m.people.values());
-  const peopleNames = new Map(
-    Array.from(m.people.values(), (p) => [p.id, displayName(p, repeated)]),
-  );
+  const peopleNames = m.memberNames;
   const reports = new Map(projects.map((p) => [p.id, partition(p)]));
   const total = stats();
   function emit(
@@ -227,7 +223,7 @@ export function gapReport(
     const over = Math.min(movable, cents(used) - cents(limit));
     const names = [...new Set(items.map((x) => x.item.project.name))];
     const detail =
-      person.name +
+      peopleNames.get(person.id) +
       " 当日共排 " +
       used +
       " 人日" +

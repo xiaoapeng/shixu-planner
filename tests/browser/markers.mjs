@@ -156,11 +156,39 @@ try {
   assert.equal(await page.locator(".dateActions").count(), 0);
   assert.equal(await dialog.count(), 0);
   await page.reload();
-  await tick.waitFor();
+  // Before the first ResizeObserver measurement the same date is already
+  // visible, but its x position still belongs to the initial narrow layout.
+  const markLane = page.locator('.matrix[data-columns="split"] .markRow .lane');
+  await markLane.waitFor();
+  await tick.click({ trial: true });
+  const press = await markLane.evaluateHandle((lane) => {
+    const hit = {};
+    lane.addEventListener(
+      "pointerdown",
+      (event) => {
+        const column = [...document.querySelectorAll(".timeTicks span")].find(
+          (el) => {
+            const { left, right } = el.getBoundingClientRect();
+            return left <= event.clientX && event.clientX < right;
+          },
+        );
+        hit.date = column?.title.slice(0, 10);
+      },
+      { capture: true, once: true },
+    );
+    return hit;
+  });
   const target = await tick.boundingBox();
-  const lane = await page.locator(".markRow .lane").boundingBox();
+  const lane = await markLane.boundingBox();
   await page.mouse.click(target.x + target.width / 2, lane.y + 1);
-  assert.equal(await markDates.first().inputValue(), "2027-01-12");
+  const { date } = await press.jsonValue();
+  await press.dispose();
+  assert.equal(date, "2027-01-12", "按下时应命中目标日期列");
+  assert.equal(
+    await markDates.first().inputValue(),
+    date,
+    "预填应与按下时的日期相同",
+  );
   await button("取消", dialog).click();
   const phone = await browser.newPage({
     viewport: { width: 320, height: 690 },

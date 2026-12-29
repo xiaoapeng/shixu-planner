@@ -124,6 +124,11 @@ test("人员倒排收紧过晚目标，禁止使用超出截止的最早方案�
   const earlier = run(t, "组", d(4));
   assert.equal(earlier.candidates[0].earliest.end, d(5));
   assert.equal(earlier.candidates[0].latest, null);
+  data.calendar[d(4)] = false;
+  data.calendar[d(5)] = false;
+  data.calendar[d(6)] = false;
+  p.features[0].phaseDeadline = { ...gate, advance: 0 };
+  assert.match(run(t).blocked, /集成.*2027-01-06.*工作日/);
 });
 
 test("自动避让、整体平移、多人力协调和发布均不能绕过阶段截止；无关历史超期不阻塞", () => {

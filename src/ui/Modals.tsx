@@ -422,6 +422,8 @@ export function Modals() {
     selectGroup,
     manager,
     change,
+    saving,
+    clearSaveError,
     refresh,
   } = usePlan();
   const [err, E] = useState(""),
@@ -564,7 +566,7 @@ export function Modals() {
     );
   if (kind === "account")
     return (
-      <Dialog title="账号与数据" close={close}>
+      <Dialog title="账号与数据" close={close} pending={saving}>
         <div className="body">
           <h2>{s.me.name}</h2>
           <small>
@@ -625,8 +627,10 @@ export function Modals() {
               label="从 JSON 恢复组数据"
               accept=".json"
               onFile={async (file) => {
+                if (saving) return;
                 const request = ++fileRead.current;
                 setPending(null);
+                clearSaveError();
                 E("");
                 try {
                   const v = JSON.parse(await file.text());
@@ -672,22 +676,21 @@ export function Modals() {
               )}
               <button
                 className="primary danger"
-                onClick={async () => {
+                onClick={() => {
+                  if (saving) return;
                   if (s.revision !== pending.sourceRevision)
                     return E("工作组已变化，请重新选择文件并核对");
-                  if (
-                    !(await change(
-                      "恢复组数据",
-                      (d) => Object.assign(d, pending.data),
-                      false,
-                      "restore",
-                    ))
-                  )
-                    E("恢复失败，请核对文件");
+                  void change(
+                    "恢复组数据",
+                    (d) => Object.assign(d, pending.data),
+                    false,
+                    "restore",
+                  );
                 }}
               >
                 确认覆盖
               </button>
+              {saving && <p role="status">正在恢复组数据…</p>}
             </div>
           )}
           <ErrorLine text={err} />

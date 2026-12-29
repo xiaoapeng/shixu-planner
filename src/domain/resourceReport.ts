@@ -59,18 +59,25 @@ export function resourceReport(
 ) {
   const special = inputs.filter((i) => i.task.mode);
   const items = inputs.filter((i) => !i.task.mode);
-  const states = [
-    "已分配 · 已排期",
-    "已分配 · 未排期",
-    "待分配 · 已排期",
-    "待分配 · 未排期",
-  ].map((label) => ({ label, items: [] as Item[], days: 0 }));
+  const bucket = (label: string) => ({ label, items: [] as Item[], days: 0 });
+  const byState = {
+    assignedScheduled: bucket("已分配 · 已排期"),
+    assignedUnscheduled: bucket("已分配 · 未排期"),
+    unassignedScheduled: bucket("待分配 · 已排期"),
+    unassignedUnscheduled: bucket("待分配 · 未排期"),
+  };
   const byOwner = new Map<string, Item[]>();
   let from = p.from,
     to = p.to;
   for (const item of items) {
     const { task, end, start } = item;
-    const state = states[(task.owner ? 0 : 2) + (end ? 0 : 1)];
+    const state = task.owner
+      ? end
+        ? byState.assignedScheduled
+        : byState.assignedUnscheduled
+      : end
+        ? byState.unassignedScheduled
+        : byState.unassignedUnscheduled;
     state.items.push(item);
     state.days = fmt(state.days + task.days);
     if (!byOwner.has(task.owner)) byOwner.set(task.owner, []);
@@ -131,7 +138,7 @@ export function resourceReport(
       addBucket(
         month.member,
         owner,
-        m.people.get(owner)?.name ?? "待分配",
+        m.memberNames.get(owner) ?? "待分配",
         load,
       );
     }
@@ -139,7 +146,11 @@ export function resourceReport(
   return {
     items,
     special,
-    states,
+    states: Object.values(byState),
+    byState,
+    unscheduledDays: fmt(
+      byState.assignedUnscheduled.days + byState.unassignedUnscheduled.days,
+    ),
     owners,
     from,
     to,

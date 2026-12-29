@@ -1,3 +1,10 @@
+import {
+  checkDecimals,
+  DecimalInput,
+  validDecimal,
+  type DecimalDraft,
+} from "./DecimalInput";
+import { CurveDraft, type LostLoad } from "./ExactLoad";
 import { phaseRangeProblem } from "../domain/phaseBand";
 import { MarkerRows } from "./MarkerRows";
 import {
@@ -16,7 +23,13 @@ import { issueDraft } from "../integrations/issues";
 import { Description } from "./Description";
 import { DraftReview, useDraft } from "./DraftReview";
 import "./DraftReview.css";
-import { applyNodeDraft, draftTarget, nodeKind, taskToSave } from "./draft";
+import {
+  applyNodeDraft,
+  draftChanges,
+  draftTarget,
+  nodeKind,
+  taskToSave,
+} from "./draft";
 import { canMoveTo, indexTree, type TreeNode } from "../domain/tree";
 import { pathOf } from "../domain/treeActions";
 import { varianceLabel } from "../domain/timeline";
@@ -32,6 +45,7 @@ import { DeliveryChoice, DeliveryOptions } from "./DualDelivery";
 import {
   defaultDelivery,
   deliveryWarning,
+  estimateLimits,
   initialRepairs,
   repairBalance,
 } from "./deliveryDraft";
@@ -41,6 +55,7 @@ import {
   compareDue,
   containers,
   forecastDue,
+  fmt,
   duration,
   MAX_WORKDAYS,
   DESCRIPTION_LIMIT,
@@ -139,18 +154,24 @@ function DateField({
   max = "2099-12-31",
 }: {
   value: string;
-  onChange: (d: string) => void;
+  onChange: (d: string) => boolean | void;
   required?: boolean;
   max?: string;
 }) {
+  const [reset, setReset] = useState(0);
   return (
     <input
+      key={reset}
       type="date"
       min="2000-01-01"
       max={max}
       required={required}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => {
+        // WebKit can keep a rejected date invalid after React restores its
+        // value. Recreate only this input, leaving normal keyboard edits alone.
+        if (onChange(e.currentTarget.value) === false) setReset((n) => n + 1);
+      }}
     />
   );
 }
@@ -170,14 +191,24 @@ export function Editor() {
   const {
     s,
     p,
-    modal: { kind, id, sub, at },
+    modal: { kind, id: originalId, sub, at },
     open,
     edit,
     manager,
     m,
     change,
+    clearSaveError,
     project,
   } = usePlan();
+  // A verified creation can become an edit if typing continued offline.
+  const [type, setType] = useState(kind);
+  const [verified, setVerified] = useState<{
+    id: string;
+    parent: string;
+    type: string;
+  }>();
+  const recovered = verified?.type === type ? verified : undefined;
+  const id = recovered?.id ?? originalId;
   const [err, error] = useState(""),
     [deletionRevision, remove] = useState<number | null>(null),
     [busy, wait] = useState(false);
@@ -230,16 +261,15 @@ export function Editor() {
   const general = s.featureTree === true;
   const tree = useMemo(() => indexTree(p), [p]);
   const current = id ? tree.byId.get(id) : undefined;
-  const [type, setType] = useState(kind),
-    [selection, setParent] = useState(() =>
-      id
-        ? (current?.parentId ?? "")
-        : general
-          ? (sub ?? "")
-          : sub || p.features[0]?.id || "",
-    );
+  const [selection, setParent] = useState(() =>
+    id
+      ? (current?.parentId ?? "")
+      : general
+        ? (sub ?? "")
+        : sub || p.features[0]?.id || "",
+  );
   const parent = !general && type === "feature" ? "" : selection;
-  const [origin] = useState({
+  const [initialOrigin] = useState({
     revision: s.revision,
     group: s.id,
     user: s.me.id,
@@ -251,6 +281,9 @@ export function Editor() {
     dualDelivery: s.dualDelivery,
     allowed,
   });
+  const origin = recovered
+    ? { ...initialOrigin, parent: recovered.parent }
+    : initialOrigin;
   const updated = origin.revision !== s.revision;
   const isFeature = type === "feature" || type === "task";
   const latestTask =
@@ -276,17 +309,37 @@ export function Editor() {
       origin.dualDelivery !== s.dualDelivery);
   const can = allowed && !unavailable && !modeChanged;
   const options = type === "phase" ? p.phases : p.marks;
-  const taskDraft = useDraft<Task>(latestTask, () => ({
-    id: uid(),
-    name: "",
-    owner: "",
-    days: 3,
-    ...(s.dualDelivery && p.dualDefault
-      ? { delivery: defaultDelivery(3) }
-      : {}),
-    rate: 1,
-    start: at === "staffing" ? "" : at || "",
-  }));
+  const [invalidNumbers, setInvalidNumbers] = useState<
+    Record<string, string | undefined>
+  >({});
+  const invalidInput = Object.entries({
+    days: "工作量",
+    rate: "默认投入 / 日",
+    development: "开发投入",
+    repair: "修复预留",
+  })
+    .flatMap(([key, label]) =>
+      invalidNumbers[key] === undefined
+        ? []
+        : [label + " " + (invalidNumbers[key] || "空值")],
+    )
+    .join("、");
+  const taskDraft = useDraft<Task>(
+    latestTask,
+    () => ({
+      id: uid(),
+      name: "",
+      owner: "",
+      days: 3,
+      ...(s.dualDelivery && p.dualDefault
+        ? { delivery: defaultDelivery(3) }
+        : {}),
+      rate: 1,
+      start: at === "staffing" ? "" : at || "",
+    }),
+    !!invalidInput,
+    p.freezeUntil,
+  );
   const featureDraft = useDraft<Feature>(latestL2, () => ({
     id: uid(),
     name: "",
@@ -294,6 +347,44 @@ export function Editor() {
     tasks: [],
   }));
   const { draft: task } = taskDraft;
+  const [{ version: curveVersion, lostLoads }, setCurves] = useState({
+    version: 0,
+    lostLoads: [] as LostLoad[],
+  });
+  const needsReview = lostLoads.length > 0;
+  function recoverLoad(input: LostLoad) {
+    setCurves((previous) => {
+      // A curve unmounted by explicitly accepting the remote schedule
+      // must not restore the discarded local text during cleanup.
+      if (previous.version !== curveVersion) return previous;
+      return {
+        version: curveVersion,
+        lostLoads: [
+          ...previous.lostLoads.filter((p) => p.repair !== input.repair),
+          input,
+        ],
+      };
+    });
+  }
+  function discardLoad() {
+    let next = task;
+    for (const { repair, preview, before } of lostLoads) {
+      const current = repair ? task.delivery?.profile : task.profile;
+      // Never roll back a newer edit from another device or a resolved conflict.
+      if (JSON.stringify(current) !== JSON.stringify(preview)) continue;
+      if (!repair) next = { ...next, profile: before };
+      else if (next.delivery)
+        next = {
+          ...next,
+          delivery: {
+            ...next.delivery,
+            profile: before as number[] | undefined,
+          },
+        };
+    }
+    if (next !== task) taskDraft.update(next);
+    setCurves({ version: curveVersion, lostLoads: [] });
+  }
   const [repairFocus, focusRepair] = useState<{
     index: number;
     profile?: number[];
@@ -301,7 +392,7 @@ export function Editor() {
   const canRepair = can && !deleting && !busy && !task.actual && !task.locked;
   function openRepair(day: string) {
     const d = task.delivery;
-    if (!canRepair || !d) return;
+    if (!canRepair || !d || !canLeaveAllocation()) return;
     const index =
       scheduleInfo.timeline.findIndex((slot) => slot.day === day) -
       scheduleInfo.timeline.findIndex(
@@ -321,20 +412,26 @@ export function Editor() {
       : undefined;
   const progress =
     execution && s.work?.progress.find((v) => v.task === execution.id);
-  // Switching modes is reversible while the current draft is still based on the same revision.
+  // Hidden choices belong to the editor (including undo), not to the panel
+  // that happens to be mounted or to a revision of the entire group.
   const [previousModes, remember] = useState<{
-    revision: number;
-    effort?: Task;
-    wait?: Task;
+    base: Task;
+    effort?: Pick<Task, "days" | "rate" | "profile" | "delivery">;
+    wait?: Pick<Task, "waitDays" | "waitUnit">;
     start?: string;
-  }>({ revision: s.revision });
+    delivery?: Task["delivery"];
+    custom?: number[];
+  }>({ base: taskDraft.base });
+  if (previousModes.base !== taskDraft.base) {
+    const replaced =
+      !taskDraft.conflicts.includes("schedule") &&
+      draftChanges(previousModes.base, taskDraft.base).includes("schedule");
+    remember({ ...(replaced ? {} : previousModes), base: taskDraft.base });
+  }
   function switchMode(mode: Task["mode"]) {
-    const previous =
-      previousModes.revision === s.revision
-        ? previousModes
-        : { revision: s.revision };
+    if (!canLeaveAllocation()) return;
     const snapshot = {
-      ...previous,
+      ...previousModes,
       ...(!task.mode ? { effort: task } : {}),
       ...(task.mode === "wait" ? { wait: task } : {}),
       ...(task.mode !== "unknown" ? { start: task.start } : {}),
@@ -354,6 +451,10 @@ export function Editor() {
   }
   const { draft: l2 } = featureDraft;
   const active = type === "task" ? taskDraft : featureDraft;
+  // More than one revision may have arrived while the save was offline.
+  // Never turn a creation into an overwrite based on its ID alone.
+  const existing =
+    !id && isFeature && updated ? tree.byId.get(active.draft.id) : undefined;
   const [person, setPerson] = useState<Person>(
     () =>
       m.people.get(id || "") || {
@@ -365,6 +466,11 @@ export function Editor() {
         windows: [],
       },
   );
+  // Row identity belongs to the draft and its undo history, never to the
+  // stored person. Removing a sibling must not remount a decimal input.
+  const [windowDrafts, setWindowDrafts] = useState<
+    { key: string; invalid?: string }[]
+  >(() => person.windows.map(() => ({ key: uid() })));
   const [mark, setMark] = useState<Mark>(
     () =>
       options.find((v) => v.id === id) || {
@@ -425,7 +531,12 @@ export function Editor() {
             : mark;
   const scheduleInfo = schedule(task, s.data.calendar);
   const [tab, showTab] = useState(at === "staffing" ? 3 : 0);
+  function canLeaveAllocation() {
+    // The effort and rate fields stay editable on every panel.
+    return !needsReview && checkDecimals(formRef.current);
+  }
   function goToPanel(index: 2 | 3) {
+    if (!canLeaveAllocation()) return;
     const dialog = formRef.current?.closest("dialog");
     showTab(index);
     if (!dialog) return;
@@ -434,7 +545,7 @@ export function Editor() {
       .querySelectorAll<HTMLButtonElement>(".taskTabs button")
       [index]?.focus({ preventScroll: true });
   }
-  const descriptionTab = tab === 1;
+  const descriptionTab = type === "task" && tab === 1;
   const formRef = useRef<HTMLFormElement>(null);
   // Keep one chronological history for a form, including changes made in
   // child panels. Markdown has its own undo manager and is never replayed.
@@ -442,7 +553,10 @@ export function Editor() {
     {
       task,
       l2,
+      invalidNumbers,
+      separateEstimate,
       person,
+      windowDrafts,
       mark,
       proj,
       batch,
@@ -454,6 +568,8 @@ export function Editor() {
     },
     (entry) => {
       error("");
+      setInvalidNumbers(entry.invalidNumbers);
+      estimateSeparately(entry.separateEstimate);
       setBatch(entry.batch);
       if (isFeature) {
         const description = active.draft.description;
@@ -463,8 +579,10 @@ export function Editor() {
         setParent(entry.selection);
         remember(entry.previousModes);
         showTab(entry.tab);
-      } else if (type === "person") setPerson(entry.person);
-      else if (type === "project") {
+      } else if (type === "person") {
+        setPerson(entry.person);
+        setWindowDrafts(entry.windowDrafts);
+      } else if (type === "project") {
         setProj(entry.proj);
         setPreset(entry.preset);
       } else setMark(entry.mark);
@@ -482,17 +600,96 @@ export function Editor() {
         !active.conflicts.length,
     },
   );
+  function decimal(key: string): DecimalDraft {
+    return {
+      invalidDraft: invalidNumbers[key],
+      onInvalidDraft(text) {
+        history.record();
+        setInvalidNumbers((prev) => ({ ...prev, [key]: text }));
+      },
+    };
+  }
   function track<V>(write: (v: V) => void) {
     return (value: V) => {
       history.record();
       write(value);
     };
   }
-  const T = track(taskDraft.update),
+  const updateTask = track(taskDraft.update),
     L = track(featureDraft.update),
     P = track(setPerson),
     Q = track(setProj),
     M = track(setMark);
+  function editEstimate(
+    field: "days" | "development" | "repair",
+    amount: number,
+  ) {
+    const d = task.delivery;
+    if (!d) return T({ ...task, days: amount });
+    const split = separateEstimate || !!d.actual;
+    const development =
+      field === "development" ? amount : fmt(task.days - d.repair);
+    let repair = field === "repair" ? amount : d.repair;
+    let days = split
+      ? fmt(development + repair)
+      : field === "days"
+        ? amount
+        : task.days;
+
+    // Only the user's edit may admit a previously out-of-range draft. Apply
+    // both numbers together so preview, validation and undo share one snapshot.
+    const other = field === "repair" ? "development" : "repair";
+    const raw = invalidNumbers[other];
+    let resolved: typeof other | undefined;
+    if (raw !== undefined && !d.actual && (split || other === "repair")) {
+      const { min, max } = estimateLimits(days, repair, split)[other];
+      if (validDecimal(raw, min, max)) {
+        resolved = other;
+        if (other === "repair") repair = Number(raw);
+        if (split) days = fmt(amount + Number(raw));
+      }
+    }
+    return T({ ...task, days, delivery: { ...d, repair } }, resolved);
+  }
+  function T(next: Task, replaced?: "repair" | "development"): boolean {
+    // Disabled and read-only fields are excluded from native form validation.
+    // Check before completion, locking or a mode change can hide a bad value.
+    if (
+      (next.actual !== task.actual ||
+        next.locked !== task.locked ||
+        next.mode !== task.mode ||
+        !!next.delivery !== !!task.delivery ||
+        next.delivery?.actual !== task.delivery?.actual) &&
+      !canLeaveAllocation()
+    )
+      return false;
+    // Schedule changes outside a curve can remove the selected date too.
+    if (
+      next.start !== task.start ||
+      next.days !== task.days ||
+      next.rate !== task.rate ||
+      next.delivery?.repair !== task.delivery?.repair ||
+      next.delivery?.testDays !== task.delivery?.testDays ||
+      next.delivery?.unit !== task.delivery?.unit
+    ) {
+      for (const curve of formRef.current?.querySelectorAll(
+        ".allocation,.repairCurve",
+      ) ?? [])
+        if (!checkDecimals(curve)) return false;
+    }
+    if (replaced)
+      setInvalidNumbers((prev) => ({ ...prev, [replaced]: undefined }));
+    if (task.delivery && !next.mode && !next.delivery)
+      remember({ ...previousModes, delivery: task.delivery });
+    else if (
+      task.delivery?.profile &&
+      next.delivery &&
+      next.delivery.strategy !== "custom"
+    )
+      remember({ ...previousModes, custom: task.delivery.profile });
+    updateTask(next);
+    return true;
+  }
   const undoRepair =
     history.canUndo &&
     history.previous?.task.delivery?.strategy === "custom" &&
@@ -519,6 +716,9 @@ export function Editor() {
         : obj;
   const [initial] = useState(input);
   const dirty =
+    needsReview ||
+    Object.values(invalidNumbers).some((value) => value !== undefined) ||
+    windowDrafts.some((d) => d.invalid !== undefined) ||
     additions > 0 ||
     (isFeature
       ? active.dirty ||
@@ -581,6 +781,8 @@ export function Editor() {
         )
       : [];
   const blocked =
+    !!existing ||
+    needsReview ||
     (deleting && phaseUsers.length > 0) ||
     linkedOverheads.length > 0 ||
     tooLong ||
@@ -615,7 +817,7 @@ export function Editor() {
   const { delta } = comparison;
   const label = !can ? "查看" : id ? "编辑" : "新建";
   function switchLevel(next: "task" | "feature") {
-    if (type === next) return;
+    if (type === next || !canLeaveAllocation()) return;
     const {
       name,
       description,
@@ -645,6 +847,10 @@ export function Editor() {
     else if (type === "project") Q({ ...proj, name: v });
     else M({ ...mark, name: v });
   }
+  const draftGeneration = useRef(0);
+  useLayoutEffect(() => {
+    draftGeneration.current++;
+  }, [active.draft, type, parent, invalidNumbers, lostLoads, deleting]);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (blocked || expanded) return;
@@ -770,8 +976,14 @@ export function Editor() {
     const coordinate =
       (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
       "coordinate";
+    if (id && isFeature && updated && !dirty && !deleting) {
+      if (type === "task" && coordinate) open("coordinate", task.owner);
+      else open();
+      return;
+    }
     wait(true);
     error("");
+    const submittedGeneration = draftGeneration.current;
     const ok = await change(
       creatingMarker
         ? "新增" + additions + "个" + title + " · " + p.name
@@ -835,6 +1047,25 @@ export function Editor() {
           put(type === "phase" ? q.phases : q.marks, mark);
         }
       },
+      false,
+      undefined,
+      isFeature
+        ? {
+            pending: deleting ? undefined : active.rememberSubmission,
+            reconcile: (confirmed) => {
+              if (
+                draftGeneration.current === submittedGeneration &&
+                !formRef.current?.querySelector("input:invalid")
+              )
+                return true;
+              if (confirmed && !deleting) {
+                active.rebaseAfterConfirmation();
+                setVerified({ id: active.draft.id, parent, type });
+              }
+              return false;
+            },
+          }
+        : undefined,
     );
     wait(false);
     if (ok && type === "task" && coordinate) open("coordinate", task.owner);
@@ -880,6 +1111,7 @@ export function Editor() {
           disabled={busy}
           aria-pressed={tab === i}
           onClick={({ currentTarget }) => {
+            if (i !== tab && !canLeaveAllocation()) return;
             // Fullscreen is temporary. Keep the underlying panel and its inputs mounted.
             if (i === 1 && window.matchMedia("(max-width: 680px)").matches) {
               expand(currentTarget);
@@ -916,12 +1148,50 @@ export function Editor() {
             <button type="submit" hidden disabled={blocked} />
           )}
           <div className={type === "task" ? "body taskLayout" : "body"}>
+            {needsReview && (
+              <div className="modeWarning" role="alert">
+                排期已变化，以下输入无效。请撤销后按最新日期核对投入。
+                {lostLoads.map((input) => (
+                  <div key={input.label}>
+                    {input.label} · {input.text || "空值"}
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="plain blue"
+                  onClick={discardLoad}
+                >
+                  撤销本次投入输入
+                </button>
+              </div>
+            )}
             {unavailable ? (
               <ErrorLine text="原项目或特性已删除、移动，或当前账号已变更。草稿只读，无法保存。" />
             ) : modeChanged ? (
               <ErrorLine text="服务支持的排期版本已变更，请复制草稿后重新打开。" />
             ) : !allowed && origin.allowed ? (
               <ErrorLine text="编辑权限已撤回。草稿只读，无法保存。" />
+            ) : existing ? (
+              <div className="modeWarning" role="alert">
+                当前计划中已存在同一编号的特性「{existing.name}
+                」。已暂停新增，草稿仍在本页。
+                {can &&
+                existing.parentId === parent &&
+                !!existing.task === (type === "task") ? (
+                  <button
+                    type="button"
+                    className="plain blue"
+                    onClick={() => {
+                      clearSaveError();
+                      setVerified({ id: existing.id, parent, type });
+                    }}
+                  >
+                    核对已保存的特性
+                  </button>
+                ) : (
+                  "特性层级或类型已变化，请复制草稿后重新打开。"
+                )}
+              </div>
             ) : updated && !isFeature ? (
               <ErrorLine text="计划已更新。为避免覆盖其他修改，请复制需要保留的内容后重新打开。" />
             ) : deleting && deletionRevision !== s.revision ? (
@@ -947,7 +1217,21 @@ export function Editor() {
                 />
               </label>
             )}
-            {can && active.conflicts.length > 0 && <DraftReview {...active} />}
+            {can && active.conflicts.length > 0 && (
+              <DraftReview
+                {...active}
+                invalidInput={invalidInput}
+                resolve={(field, latest) => {
+                  if (latest && field === "schedule") {
+                    remember({ base: taskDraft.base });
+                    setInvalidNumbers({});
+                    setCurves({ version: curveVersion + 1, lostLoads: [] });
+                    focusRepair(undefined);
+                  }
+                  active.resolve(field, latest);
+                }}
+              />
+            )}
             {can && parentMissing && (
               <ErrorLine text="上级节点已删除或层级不可用，请重新选择。" />
             )}
@@ -1080,6 +1364,8 @@ export function Editor() {
                     {s.dualDelivery && !task.mode && (
                       <DeliveryChoice
                         task={task}
+                        last={previousModes.delivery}
+                        canSwitch={canLeaveAllocation}
                         update={T}
                         previous={latestTask?.delivery}
                       />
@@ -1162,31 +1448,23 @@ export function Editor() {
                           {task.delivery
                             ? "总工作量（人日）"
                             : "工作量（人日）"}
-                          <input
-                            required
-                            type="number"
+                          <DecimalInput
+                            {...decimal("days")}
                             min={s.resources ? 0.01 : 0.5}
-                            max="3000"
-                            step=".01"
+                            max={3000}
                             readOnly={!!task.delivery && separateEstimate}
                             value={task.days || ""}
-                            onChange={(e) =>
-                              T({ ...task, days: +e.target.value })
-                            }
+                            onValue={(v) => editEstimate("days", +v)}
                           />
                         </label>
                         <label>
                           默认投入 / 日
-                          <input
-                            required
-                            type="number"
-                            min=".01"
-                            max="1"
-                            step=".01"
+                          <DecimalInput
+                            {...decimal("rate")}
+                            min={0.01}
+                            max={1}
                             value={task.rate || ""}
-                            onChange={(e) =>
-                              T({ ...task, rate: +e.target.value })
-                            }
+                            onValue={(v) => T({ ...task, rate: +v })}
                           />
                         </label>
                       </div>
@@ -1290,7 +1568,7 @@ export function Editor() {
                         {[
                           ...new Set(
                             current?.leaves.map(
-                              (t) => m.people.get(t.owner)?.name || "未指派",
+                              (t) => m.memberNames.get(t.owner) || "未指派",
                             ),
                           ),
                         ].join("、") || "暂无执行项"}
@@ -1302,7 +1580,7 @@ export function Editor() {
                     请在叶子节点修改负责人和排期。
                     {l2.owner && (
                       <>
-                        原协调人 · {m.people.get(l2.owner)?.name}
+                        原协调人 · {m.memberNames.get(l2.owner)}
                         {can && (
                           <button
                             type="button"
@@ -1421,16 +1699,12 @@ export function Editor() {
                     </label>
                     <label>
                       默认可用人力
-                      <input
-                        required
-                        type="number"
-                        min="0"
-                        max="1"
-                        step=".01"
+                      <DecimalInput
+                        {...decimal("capacity")}
+                        min={0}
+                        max={1}
                         value={person.rate}
-                        onChange={(e) =>
-                          P({ ...person, rate: +e.target.value })
-                        }
+                        onValue={(v) => P({ ...person, rate: +v })}
                       />
                     </label>
                   </div>
@@ -1459,7 +1733,7 @@ export function Editor() {
                         ),
                       });
                     return (
-                      <div className="window" key={i}>
+                      <div className="window" key={windowDrafts[i].key}>
                         <DateField
                           required
                           value={w.from}
@@ -1470,24 +1744,34 @@ export function Editor() {
                           value={w.to}
                           onChange={(to) => editW({ to })}
                         />
-                        <input
-                          type="number"
-                          required
-                          min="0"
-                          max="1"
-                          step=".01"
+                        <DecimalInput
+                          min={0}
+                          max={1}
+                          label="时段可用人力"
                           value={w.rate}
-                          onChange={(e) => editW({ rate: +e.target.value })}
+                          invalidDraft={windowDrafts[i].invalid}
+                          onInvalidDraft={(invalid) => {
+                            history.record();
+                            setWindowDrafts(
+                              windowDrafts.map((draft, j) =>
+                                j === i ? { ...draft, invalid } : draft,
+                              ),
+                            );
+                          }}
+                          onValue={(v) => editW({ rate: +v })}
                         />
                         <button
                           type="button"
                           className="icon"
-                          onClick={() =>
+                          onClick={() => {
+                            setWindowDrafts(
+                              windowDrafts.filter((_, j) => i !== j),
+                            );
                             P({
                               ...person,
                               windows: person.windows.filter((_, j) => i !== j),
-                            })
-                          }
+                            });
+                          }}
                         >
                           <X />
                         </button>
@@ -1497,15 +1781,16 @@ export function Editor() {
                   <button
                     type="button"
                     className="plain blue"
-                    onClick={() =>
+                    onClick={() => {
+                      setWindowDrafts([...windowDrafts, { key: uid() }]);
                       P({
                         ...person,
                         windows: [
                           ...person.windows,
                           { from: today(), to: today(), rate: 0.5 },
                         ],
-                      })
-                    }
+                      });
+                    }}
                   >
                     <Plus />
                     添加时段
@@ -1626,82 +1911,92 @@ export function Editor() {
                     !task.locked
                   }
                 />
-                <div hidden={tab !== 0}>
-                  {task.delivery && tab === 0 && (
-                    <DeliveryOptions
-                      independent={separateEstimate}
-                      setIndependent={estimateSeparately}
-                      task={task}
-                      plan={scheduleInfo}
-                      update={T}
-                      can={canRepair}
-                      request={repairFocus}
-                      undoRepair={undoRepair}
-                    />
-                  )}
-                  {task.mode ? (
-                    <section className="modePreview" aria-live="polite">
-                      <strong>{taskMeasure(task)}</strong>
-                      {task.mode !== "unknown" && (
-                        <p>
-                          预计完成　<b>{scheduleInfo.end || "待排期"}</b>
-                        </p>
-                      )}
-                      <p>
-                        {task.mode === "unknown"
-                          ? "可先填写目标交期、角色和技能。完成估算后，切换至工作量模式安排日期。"
-                          : task.mode === "event"
-                            ? "事件日期可设为休息日。负责人仅跟进进度，不占用人力。"
-                            : "等待时长包含首日，不占用人力。" +
-                              (task.waitUnit === "work"
-                                ? "从首个工作日起计算。"
-                                : "周末及休息日计入等待。")}
-                      </p>
-                      {task.start &&
-                        scheduleInfo.start &&
-                        task.start !== scheduleInfo.start && (
-                          <p>休息日顺延至 {scheduleInfo.start}</p>
-                        )}
-                      {scheduleInfo.end &&
-                        (scheduleInfo.start < p.from ||
-                          scheduleInfo.end > p.to) && (
-                          <p className="red">
-                            排期超出项目周期 {p.from} 至 {p.to}
+                <CurveDraft.Provider
+                  key={curveVersion}
+                  value={{ task, recover: recoverLoad }}
+                >
+                  <div hidden={tab !== 0} inert={needsReview}>
+                    {task.delivery && tab === 0 && (
+                      <DeliveryOptions
+                        custom={previousModes.custom}
+                        decimal={decimal}
+                        editEstimate={editEstimate}
+                        independent={separateEstimate}
+                        setIndependent={(value) => {
+                          if (canLeaveAllocation()) estimateSeparately(value);
+                        }}
+                        task={task}
+                        plan={scheduleInfo}
+                        update={T}
+                        can={canRepair}
+                        request={repairFocus}
+                        undoRepair={undoRepair}
+                      />
+                    )}
+                    {task.mode ? (
+                      <section className="modePreview" aria-live="polite">
+                        <strong>{taskMeasure(task)}</strong>
+                        {task.mode !== "unknown" && (
+                          <p>
+                            预计完成　<b>{scheduleInfo.end || "待排期"}</b>
                           </p>
                         )}
-                      {latestTask && !latestTask.mode && (
-                        <p className="modeWarning">
-                          保存后将移除原工作量和逐日投入
-                          {latestTask.delivery ? "、验收周期与修复设置" : ""}
-                          {task.mode === "unknown" ? "及排期日期" : ""}
-                          。保存前可切换至工作量模式恢复原设置。
+                        <p>
+                          {task.mode === "unknown"
+                            ? "可先填写目标交期、角色和技能。完成估算后，切换至工作量模式安排日期。"
+                            : task.mode === "event"
+                              ? "事件日期可设为休息日。负责人仅跟进进度，不占用人力。"
+                              : "等待时长包含首日，不占用人力。" +
+                                (task.waitUnit === "work"
+                                  ? "从首个工作日起计算。"
+                                  : "周末及休息日计入等待。")}
                         </p>
-                      )}
-                    </section>
-                  ) : (
-                    <Allocation
-                      undoProfile={undoAllocation}
-                      onRepair={
-                        canRepair && task.delivery && tab === 0
-                          ? openRepair
-                          : undefined
-                      }
-                      parent={parent}
-                      task={task}
-                      plan={scheduleInfo}
-                      update={T}
-                      can={
-                        can &&
-                        !deleting &&
-                        !busy &&
-                        !task.actual &&
-                        !task.delivery?.actual &&
-                        tab === 0 &&
-                        !task.locked
-                      }
-                    />
-                  )}
-                </div>
+                        {task.start &&
+                          scheduleInfo.start &&
+                          task.start !== scheduleInfo.start && (
+                            <p>休息日顺延至 {scheduleInfo.start}</p>
+                          )}
+                        {scheduleInfo.end &&
+                          (scheduleInfo.start < p.from ||
+                            scheduleInfo.end > p.to) && (
+                            <p className="red">
+                              排期超出项目周期 {p.from} 至 {p.to}
+                            </p>
+                          )}
+                        {latestTask && !latestTask.mode && (
+                          <p className="modeWarning">
+                            保存后将移除原工作量和逐日投入
+                            {latestTask.delivery ? "、验收周期与修复设置" : ""}
+                            {task.mode === "unknown" ? "及排期日期" : ""}
+                            。保存前可切换至工作量模式恢复原设置。
+                          </p>
+                        )}
+                      </section>
+                    ) : (
+                      <Allocation
+                        undoProfile={undoAllocation}
+                        onRepair={
+                          canRepair && task.delivery && tab === 0
+                            ? openRepair
+                            : undefined
+                        }
+                        parent={parent}
+                        task={task}
+                        plan={scheduleInfo}
+                        update={T}
+                        can={
+                          can &&
+                          !deleting &&
+                          !busy &&
+                          !task.actual &&
+                          !task.delivery?.actual &&
+                          tab === 0 &&
+                          !task.locked
+                        }
+                      />
+                    )}
+                  </div>
+                </CurveDraft.Provider>
               </div>
             )}
             {type === "project" && !unavailable && !deleting && (

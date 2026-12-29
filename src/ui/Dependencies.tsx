@@ -1,6 +1,6 @@
 import { phaseRangeProblem } from "../domain/phaseBand";
 import { confirmDiscard } from "./discard";
-import { taskMeasure, taskOwner } from "./taskLabels";
+import { dependencyLabels, taskMeasure, taskOwner } from "./taskLabels";
 import { explainDependency, impactWarnings } from "./Impact";
 import { FeatureLink, useDialogDestination } from "./FeaturePeek";
 import { useMemo, useState } from "react";
@@ -97,6 +97,7 @@ export function DependencyFields<T extends Feature | Task>({
     [active, plan, s.data],
   );
   if (!lookup || !s.planning) return null;
+  const labels = dependencyLabels(lookup.graph.sources, p.marks);
   const graph = plan?.graph;
   const node = graph?.nodes.get(task.id);
   const reachable = graph?.successors(task.id);
@@ -174,7 +175,7 @@ export function DependencyFields<T extends Feature | Task>({
           <span>
             {source ? <FeatureLink node={source} /> : <b>{name}</b>}
             <small>
-              {source?.path ?? "请核对前置项"}
+              {labels.path(id)}
               <span className="relWhen">
                 {eventLabel(type, event, source, gate)}
               </span>
@@ -309,7 +310,7 @@ export function DependencyFields<T extends Feature | Task>({
             )}
           {p.marks.map((x) => (
             <option key={x.id} value={x.id}>
-              {x.name} · {x.date}
+              {labels.mark(x.id)}
             </option>
           ))}
         </Select>
@@ -340,7 +341,7 @@ export function DependencyFields<T extends Feature | Task>({
               .filter((n) => !selected.has(n.id))
               .map((n) => (
                 <option key={n.id} value={n.id} disabled={!!reason(n)}>
-                  {n.path} · {reason(n) || n.kind}
+                  {labels.path(n.id)} · {reason(n) || n.kind}
                 </option>
               ))}
           </optgroup>
@@ -408,13 +409,13 @@ export function DependencyFields<T extends Feature | Task>({
                     <label className="check">
                       <input
                         type="checkbox"
-                        aria-label={n.path}
+                        aria-label={labels.path(n.id)}
                         disabled={!!why}
                         checked={selected.has(n.id)}
                         onChange={() => choose(n.id)}
                       />
                       <span>
-                        {n.name}{" "}
+                        {labels.path(n.id, true)}{" "}
                         <small>
                           {n.kind}
                           {n.feature ? " · 汇总" : ""}
@@ -565,7 +566,6 @@ export function RiskDialog() {
   const [delay, setDelay] = useState("0");
   const [avoid, setAvoid] = useState(false);
   const [busy, wait] = useState(false);
-  const [failed, fail] = useState(false);
   const stale =
     initial.revision !== s.revision ||
     initial.project !== p.id ||
@@ -642,12 +642,9 @@ export function RiskDialog() {
     !blocked.length;
   async function save() {
     if (!allowed) return;
-    if (initial.day !== today()) {
-      fail(true);
-      return;
-    }
+    if (initial.day !== today()) return;
     wait(true);
-    const ok = await change(
+    await change(
       "联动顺延 · " + p.name + " · " + changes.size + " 项",
       (data) => {
         for (const project of data.projects)
@@ -659,7 +656,6 @@ export function RiskDialog() {
       },
     );
     wait(false);
-    fail(!ok);
   }
   return (
     <>
@@ -723,7 +719,6 @@ export function RiskDialog() {
                     select("");
                     setDelay("0");
                   }
-                  fail(false);
                   reset({
                     revision: s.revision,
                     project: p.id,
@@ -850,7 +845,7 @@ export function RiskDialog() {
                       )}
                       <span className="push">
                         {task.mode && taskMeasure(task) + " · "}
-                        {taskOwner(task, m.people.get(task.owner)?.name)}
+                        {taskOwner(task, m.memberNames.get(task.owner))}
                       </span>
                     </div>
                     <div className="riskDates">
@@ -944,9 +939,6 @@ export function RiskDialog() {
                 );
               })}
           </div>
-          {failed && !stale && (
-            <ErrorLine text="保存失败，请核对版本、项目权限与锁定状态。" />
-          )}
         </div>
         <footer>
           <button

@@ -1,3 +1,4 @@
+import { DecimalInput } from "./DecimalInput";
 import { taskMeasure, taskOwner } from "./taskLabels";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -44,6 +45,7 @@ type Drop = {
 const message = (err: unknown) =>
   err instanceof Error ? err.message : "请重新选择位置";
 
+const gripIcon = <GripVertical size={16} />;
 export function useHierarchy(tree: TreeIndex, expand: (id: string) => void) {
   const { s, p, change, open, edit, notify } = usePlan();
   const [drag, setDrag] = useState<(Drop & { source: string }) | null>(null);
@@ -231,7 +233,7 @@ export function useHierarchy(tree: TreeIndex, expand: (id: string) => void) {
         onContextMenu={(e) => e.preventDefault()}
         onClick={() => open("hierarchy", node.id)}
       >
-        <GripVertical size={16} />
+        {gripIcon}
       </button>
     );
   }
@@ -276,10 +278,38 @@ function canNest(tree: TreeIndex, node: TreeNode, target: TreeNode) {
 }
 
 type Mode = "move" | "split" | "leaf" | "shift" | "nest";
+// The shared save handler owns the outcome. Only dismiss this dialog on
+// delayed confirmation if no further input has been made since submission.
+function useHierarchySave() {
+  const { change } = usePlan();
+  const generation = useRef(0);
+  const [confirmed, setConfirmed] = useState(false);
+  return {
+    confirmed,
+    edited() {
+      generation.current++;
+    },
+    submit(label: string, mutate: (data: Data) => void) {
+      const sent = generation.current;
+      return change(label, mutate, false, undefined, {
+        reconcile: (matched) => {
+          if (generation.current === sent) return true;
+          setConfirmed(matched);
+          return false;
+        },
+      });
+    },
+  };
+}
+
 export function HierarchyDialog() {
-  const { s, p, edit, modal, open, change, m } = usePlan();
+  const { s, p, edit, modal, open, clearSaveError, m } = usePlan();
+  const { submit, edited, confirmed } = useHierarchySave();
   const tree = useMemo(() => indexTree(p), [p]);
   const [revision] = useState(s.revision);
+  const scope = JSON.stringify([s.id, s.me.id, p.id, modal.id]);
+  const [originalScope] = useState(scope);
+  const [quantityText, setQuantityText] = useState<string>();
   const node = tree.byId.get(modal.id!);
   const [parent, setParent] = useState(node?.parentId ?? "");
   const [before, setBefore] = useState(() => {
@@ -297,16 +327,41 @@ export function HierarchyDialog() {
   );
   const [delta, setDelta] = useState(1);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const close = () => {
     if (!busy) open();
   };
-  if (!node || !edit || !s.featureTree || revision !== s.revision)
+  if (
+    !node ||
+    !edit ||
+    !s.featureTree ||
+    scope !== originalScope ||
+    revision !== s.revision
+  ) {
+    const canCopy =
+      edit &&
+      s.featureTree &&
+      scope === originalScope &&
+      quantityText !== undefined &&
+      (mode === "leaf" || (mode === "split" && pair));
     return (
       <Dialog title="计划已更新" close={close}>
-        <div className="body">请关闭后重新选择要调整的节点。</div>
+        <div className="body" data-draft={canCopy ? "" : undefined}>
+          {confirmed &&
+            (mode === "split" ? "上次拆分已保存。" : "上次修改已保存。")}
+          {canCopy && (
+            <>
+              <p>以下输入保留在本页，可复制后再关闭。</p>
+              <label>
+                {mode === "split" ? "第一项工作量（人日）" : "工作量（人日）"}
+                <input readOnly value={quantityText} />
+              </label>
+            </>
+          )}
+          请关闭后重新选择要调整的节点。
+        </div>
       </Dialog>
     );
+  }
   const { id, task, children, leaves } = node;
   const siblings = tree.byId.get(node.parentId)?.children ?? tree.roots;
   const i = siblings.indexOf(node);
@@ -329,19 +384,10 @@ export function HierarchyDialog() {
   ) {
     if (busy) return;
     setBusy(true);
-    setError("");
-    const ok = await change(label + " · " + node!.name, (d) => {
-      try {
-        mutate(d.projects.find((v) => v.id === p.id)!, d);
-      } catch (e) {
-        setError(message(e));
-        throw e;
-      }
+    const ok = await submit(label + " · " + node!.name, (d) => {
+      mutate(d.projects.find((v) => v.id === p.id)!, d);
     });
-    if (!ok) {
-      setError((prev) => prev || "未保存，请检查网络和计划版本后重试。");
-      setBusy(false);
-    }
+    if (!ok) setBusy(false);
   }
   const move = (pid: string, ref?: string) =>
     save("移动特性", (q) => moveNode(q, id, pid, ref));
@@ -354,8 +400,8 @@ export function HierarchyDialog() {
     days > 3000 ||
     Math.abs(days * 100 - Math.round(days * 100)) > 1e-6;
   return (
-    <Dialog title="管理层级" close={close}>
-      <div className="body hierarchyBody">
+    <Dialog title="管理层级" close={close} pending={busy}>
+      <div className="body hierarchyBody" onChangeCapture={edited}>
         <div>
           <small>
             {node.kind} · {pathOf(tree, id)}
@@ -372,7 +418,8 @@ export function HierarchyDialog() {
                 key={key}
                 className={mode === key ? "on" : ""}
                 onClick={() => {
-                  setError("");
+                  edited();
+                  clearSaveError();
                   setMode(key);
                 }}
               >
@@ -380,11 +427,6 @@ export function HierarchyDialog() {
               </button>
             ))}
           </div>
-        )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
         )}
         {mode === "move" && (
           <>
@@ -509,21 +551,18 @@ export function HierarchyDialog() {
               分为两个执行项（每项至少 {minimum} 人日）
             </label>
             {task.delivery && (
-              <small>
-                双阶段交付的开发准出和完整交付须保留在同一子项中。
-              </small>
+              <small>双阶段交付的开发准出和完整交付须保留在同一子项中。</small>
             )}
             {two ? (
               <>
                 <label>
                   第一项工作量（人日）
-                  <input
-                    type="number"
+                  <DecimalInput
                     min={minimum}
-                    step=".01"
                     max={fmt(task.days - minimum)}
+                    onDraft={setQuantityText}
                     value={days || ""}
-                    onChange={(e) => setDays(+e.target.value)}
+                    onValue={(v) => setDays(+v)}
                   />
                 </label>
                 <strong>
@@ -558,13 +597,12 @@ export function HierarchyDialog() {
             ) : (
               <label>
                 工作量（人日）
-                <input
-                  type="number"
+                <DecimalInput
                   min={minimum}
-                  max="3000"
-                  step=".01"
+                  max={3000}
+                  onDraft={setQuantityText}
                   value={days || ""}
-                  onChange={(e) => setDays(+e.target.value)}
+                  onValue={(v) => setDays(+v)}
                 />
               </label>
             )}
@@ -662,20 +700,48 @@ function shiftPreview(
 }
 
 export function AddChild({ id }: { id: string }) {
-  const { s, p, m, open, edit, change } = usePlan();
-  const [revision] = useState(s.revision);
+  const { s, p, m, open, edit, clearSaveError } = usePlan();
+  const { submit, edited, confirmed } = useHierarchySave();
+  const [revision, reviewed] = useState(s.revision);
+  const [origin] = useState({
+    group: s.id,
+    account: s.me.id,
+    project: p.id,
+    id,
+  });
+  const stale = s.revision !== revision;
   const [name, setName] = useState("");
   const [busy, wait] = useState(false);
-  const [error, fail] = useState("");
   const item = m.items.get(id),
     node = indexTree(p).byId.get(id);
   const close = () => {
     if (!busy) open();
   };
-  if (!item || !node?.task || !edit || s.revision !== revision)
+  if (
+    !edit ||
+    origin.group !== s.id ||
+    origin.account !== s.me.id ||
+    origin.project !== p.id ||
+    origin.id !== id
+  )
     return (
       <Dialog title="计划已更新" close={close}>
         <div className="body">当前执行项或权限已变化，请关闭后重新核对。</div>
+      </Dialog>
+    );
+  if (!item || !node?.task)
+    return (
+      <Dialog title="计划已更新" close={close}>
+        <div className="body" data-draft={name.trim() || undefined}>
+          {confirmed
+            ? "上次添加的子项已保存，之后修改的名称尚未提交。"
+            : "原执行项已移除或转为汇总，无法继续添加。"}
+          可复制子项名称后关闭。
+          <label>
+            子项名称
+            <input readOnly value={name} />
+          </label>
+        </div>
       </Dialog>
     );
   const t = item.task;
@@ -689,27 +755,31 @@ export function AddChild({ id }: { id: string }) {
         : "";
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || reason || busy) return;
+    if (!name.trim() || reason || busy || stale) return;
     wait(true);
-    const ok = await change("新增子项 · " + name.trim(), (d) => {
+    await submit("新增子项 · " + name.trim(), (d) => {
       const q = d.projects.find((x) => x.id === p.id)!;
       const branch = splitNode(q, id, uid());
       delete branch.owner;
       branch.tasks[0].name = name.trim();
     });
-    if (!ok) fail("未添加子项，原工作保持不变。请核对最新版本和排期保护。");
     wait(false);
   }
   return (
-    <Dialog title="添加子项" close={close}>
-      <form onSubmit={save} data-draft={name.trim() || undefined} inert={busy}>
+    <Dialog title={stale ? "计划已更新" : "添加子项"} close={close}>
+      <form
+        onSubmit={save}
+        onChangeCapture={edited}
+        data-draft={name.trim() || undefined}
+        inert={busy}
+      >
         <div className="body">
           <div className="inheritPlan">
             <strong>{t.name}</strong>
             <small>将转为汇总节点</small>
             <div>
               <span>执行负责人</span>
-              <b>{taskOwner(t, m.people.get(t.owner)?.name)}</b>
+              <b>{taskOwner(t, m.memberNames.get(t.owner))}</b>
               <span>原工作量</span>
               <b>{taskMeasure(t)}</b>
               <span>排期</span>
@@ -722,9 +792,30 @@ export function AddChild({ id }: { id: string }) {
               )}
             </div>
           </div>
+          {stale && !reason && (
+            <div role="alert">
+              请核对上方最新的负责人、工作量和排期，再确认继承。
+              <button
+                type="button"
+                className="plain blue"
+                onClick={() => {
+                  reviewed(s.revision);
+                  clearSaveError();
+                }}
+              >
+                已核对，保留输入
+              </button>
+            </div>
+          )}
           {reason ? (
             <p className="red" role="alert">
               {reason}
+              {name && (
+                <label>
+                  子项名称
+                  <input readOnly value={name} />
+                </label>
+              )}
             </p>
           ) : (
             <>
@@ -747,18 +838,16 @@ export function AddChild({ id }: { id: string }) {
               </small>
             </>
           )}
-          {error && (
-            <p className="red" role="alert">
-              {error}
-            </p>
-          )}
         </div>
         <footer>
           <button type="button" className="btn" onClick={close}>
             取消
           </button>
           {!reason && (
-            <button className="primary push" disabled={!name.trim() || busy}>
+            <button
+              className="primary push"
+              disabled={!name.trim() || busy || stale}
+            >
               确认添加
             </button>
           )}

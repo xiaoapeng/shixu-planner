@@ -4,6 +4,7 @@ import {
   draftChanges,
   mergeDraft,
   restoreField,
+  scheduleChoice,
   applyNodeDraft,
   taskToSave,
 } from "../src/ui/draft.ts";
@@ -18,6 +19,72 @@ const task = {
 };
 const delivery = { repair: 1, testDays: 5, unit: "work", strategy: "parallel" };
 const dual = { ...task, delivery };
+test("准出后核对开发保护字段，保留测试和修复修改时沿用执行事实与释放记录", () => {
+  const latest = {
+    ...dual,
+    delivery: {
+      ...delivery,
+      actual: "2027-03-03",
+      freeDevelopment: "2027-03-04",
+      repairing: true,
+    },
+  };
+  for (const local of [
+    task,
+    { ...dual, start: "2027-03-02" },
+    { ...dual, days: 5 },
+    { ...dual, rate: 0.5 },
+    { ...dual, profile: [0.5] },
+    { ...dual, delivery: { ...delivery, repair: 2 } },
+  ])
+    assert.equal(scheduleChoice(latest, local, false).keep, undefined);
+  const local = {
+    ...dual,
+    name: "已核对",
+    days: 5,
+    delivery: { ...delivery, repair: 2, testDays: 6 },
+  };
+  assert.deepEqual(scheduleChoice(latest, local, false).keep, {
+    ...local,
+    delivery: { ...latest.delivery, repair: 2, testDays: 6 },
+  });
+  const delivered = {
+    ...dual,
+    actual: "2027-03-09",
+    delivery: { ...delivery, actual: "2027-03-03", freeRepair: "2027-03-10" },
+  };
+  const kept = scheduleChoice(delivered, local, false).keep;
+  assert.equal(kept.actual, delivered.actual);
+  assert.equal(kept.delivery.freeRepair, delivered.delivery.freeRepair);
+  const withdrawn = scheduleChoice(dual, latest, false).keep;
+  assert.equal(withdrawn.delivery.actual, undefined);
+  assert.equal(withdrawn.delivery.freeDevelopment, undefined);
+  const single = scheduleChoice(
+    task,
+    {
+      ...latest,
+      name: "调长验收周期",
+      delivery: {
+        ...latest.delivery,
+        testDays: 8,
+        strategy: "custom",
+        profile: [0, 1],
+      },
+    },
+    false,
+  );
+  assert.deepEqual(single.keep.delivery, {
+    ...delivery,
+    testDays: 8,
+    strategy: "custom",
+    profile: [0, 1],
+  });
+  assert.equal(single.keep.name, "调长验收周期");
+  assert.equal(
+    scheduleChoice({ ...task, actual: "2027-03-10" }, latest, false).keep,
+    undefined,
+  );
+});
 test("双阶段 · 草稿和双阶段工作流并发调整应提示，改名可自动合并", () => {
   assert.deepEqual(draftChanges(task, dual), ["schedule"]);
   assert.deepEqual(draftChanges(dual, structuredClone(dual)), []);

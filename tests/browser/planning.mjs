@@ -1,3 +1,4 @@
+import { checkSlowWrite } from "../slow-write.mjs";
 import { handle } from "../../src/server/service.ts";
 import { owner } from "../../portable/factory.mjs";
 import { sample } from "../../src/domain/sample.ts";
@@ -146,12 +147,17 @@ try {
   assert.match(await p.locator(".trial").innerText(), /1\/22/);
   await btn(p, "核对变更 · 2 项").click();
   await p.getByLabel("发布原因").fill("优先保证登录");
+  await checkSlowWrite(p, "publish", "发布原因", "确认发布 · 2 项");
   const publish = p.waitForResponse(
     (r) => r.request().postDataJSON()?.op === "publish",
   );
   await btn(p, "确认发布 · 2 项").click();
   const saved = await publish;
   if (!saved.ok()) throw Error((await saved.json()).error);
+  const submitted = saved.request().postDataJSON();
+  assert.equal(submitted.viewer, owner.id);
+  assert.ok(submitted.writeId);
+  assert.equal((await saved.json()).confirmedWrite, submitted.writeId);
   assert.equal((await read(p)).revision, original.revision + 1);
   await btn(p, "排期工具").click();
   await btn(p, "查看历史版本").click();
@@ -159,7 +165,12 @@ try {
   assert.equal(await p.locator(".versionDiff article").count(), 2);
   await shot(p, "planVersions");
   await p.getByLabel("评审结论").fill("同意调整");
+  await checkSlowWrite(p, "snapshot", "评审结论", "保存评审快照");
+  const snapshot = p.waitForRequest((r) => r.postDataJSON()?.op === "snapshot");
   await btn(p, "保存评审快照").click();
+  const review = (await snapshot).postDataJSON();
+  assert.equal(review.viewer, owner.id);
+  assert.ok(review.writeId && review.writeId !== submitted.writeId);
   await p.locator("dialog").waitFor({ state: "hidden" });
   console.log("A/B comparison, cancel, publish, snapshot OK");
   await btn(p, "特性树").click();
@@ -298,6 +309,51 @@ try {
   console.log(
     "手机和桌面统一批准基线，手动目标、双节点风险、试排及倒排预览不改计划",
   );
+  const twins = ["设计甲", "设计乙"].map((name, i) => ({
+    id: "draft" + i,
+    name,
+    start: "",
+    owner: "p0",
+    days: 7,
+    rate: 1,
+    delivery: {
+      strategy: "custom",
+      repair: 1,
+      profile: [0.25, 0.75],
+      testDays: 3,
+      unit: "work",
+    },
+  }));
+  (project.rootTasks ??= []).push(...twins);
+  await commit();
+  twins.forEach((task, i) => {
+    task.name = "合并评审";
+    task.rate = i ? 0.6 : 0.4;
+    if (i) {
+      task.delivery.strategy = "after";
+      delete task.delivery.profile;
+    } else task.delivery.profile.reverse();
+  });
+  await commit();
+  for (const width of [320, 1280]) {
+    const client = await page(width);
+    await btn(client, "排期工具").click();
+    await btn(client, "查看历史版本").click();
+    const changes = client.locator(".versionDiff article");
+    await changes.first().waitFor();
+    const rows = await changes.allInnerTexts();
+    for (const [i, t] of twins.entries()) {
+      const row = rows.find((text) => text.includes("编号 " + t.id));
+      assert.ok(row?.includes(i ? "设计乙" : "设计甲"));
+      assert.ok(row.includes(project.name + " / 合并评审"));
+      assert.ok(row.includes("1 人日/工作日"));
+      assert.ok(row.includes(t.rate + " 人日/工作日"));
+      assert.ok(row.includes("自定义修复"));
+      assert.ok(row.includes(i ? "测试后集中修复" : "0.25 → 0.75"));
+    }
+    await fit(client);
+    await client.close();
+  }
   assert.deepEqual(errors, []);
   console.log(
     "staffing, reverse scheduling, member timeline and phone widths OK",

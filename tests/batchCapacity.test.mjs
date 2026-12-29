@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { batchCapacity } from "../src/domain/batchCapacity.ts";
+import { planUnassigned } from "../src/domain/autoSchedule.ts";
+import { recommend } from "../src/domain/staffing.ts";
 import { analyze, schedule } from "../src/domain/plan.ts";
 
 const day = (n) => "2027-01-" + String(n).padStart(2, "0");
@@ -269,4 +271,71 @@ test("远期完成下限当天无可用人力，保留可提前投入的部分�
   assert.equal(offer.result?.end, "2042-01-07", offer.blocked);
   assert.ok(offer.result.slots[0].day < closing);
   publish(data, [offer]);
+});
+
+test("等待远期人力不消耗工期，遇到缺口可后移起点，实际工期仍不超过上限", () => {
+  for (const [days, rate, windows, start] of [
+    [1, 0, [{ from: "2042-01-06", to: "2042-01-06", rate: 1 }], "2042-01-06"],
+    [36, 0.01, [{ from: day(5), to: day(5), rate: 0 }], day(6)],
+  ]) {
+    const job = task("job", { days });
+    const data = setup([person("p", { rate, windows })], job);
+    const place = (from) => batchCapacity(data, ["p"])(job, from, "", "");
+    const early = place(day(4));
+    assert.equal(early.result?.start, start, early.blocked);
+    assert.equal(early.result.end, place(start).result.end);
+    assert.ok(early.result.timeline.length <= 3600);
+    const opts = { today: day(4), from: day(4), target: "2027-02-01" };
+    const [batch] = planUnassigned(data, data.projects[0], {
+      ...opts,
+      members: ["p"],
+      ids: ["job"],
+    });
+    assert.match(batch.warnings.join(), /晚于项目结束日/);
+    const [single] = recommend(
+      data,
+      analyze(data),
+      data.projects[0],
+      job,
+      opts,
+    ).candidates;
+    assert.equal(single.latest, null);
+    assert.equal(single.earliest?.end, rate ? "2040-10-23" : "2042-01-06");
+    assert.equal(single.earliest.end, batch.end);
+    assert.deepEqual(
+      schedule({ ...job, ...single.earliest.patch }, data.calendar),
+      early.result,
+    );
+    publish(data, [early]);
+  }
+  const tooLong = task("too-long", { days: 36.01 });
+  const data = setup([person("p", { rate: 0.01 })], tooLong);
+  assert.match(
+    batchCapacity(data, ["p"])(tooLong, day(4), "", "").blocked,
+    /3600/,
+  );
+});
+
+test("后移起点时双阶段的验收和修复仍占用同一个工期窗口", () => {
+  const job = task("job", {
+    days: 35.99,
+    delivery: { repair: 0.01, testDays: 1, strategy: "after", unit: "work" },
+  });
+  const windows = [{ from: day(5), to: day(5), rate: 0 }];
+  const data = setup([person("p", { rate: 0.01, windows })], job);
+  const fit = batchCapacity(data, ["p"])(job, day(4), "", "");
+  assert.equal(fit.result?.start, day(6), fit.blocked);
+  assert.equal(fit.result.timeline.length, 3600);
+  const [single] = recommend(data, analyze(data), data.projects[0], job, {
+    today: day(4),
+    from: day(4),
+    target: day(29),
+  }).candidates;
+  assert.equal(single.earliest?.end, fit.result.end);
+  assert.equal(single.earliest.start, day(6));
+  assert.equal(
+    schedule({ ...job, ...single.earliest.patch }, data.calendar).end,
+    fit.result.end,
+  );
+  publish(data, [fit]);
 });

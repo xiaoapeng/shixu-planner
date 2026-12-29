@@ -1,10 +1,17 @@
 import {
   duration,
+  schedule,
   trimProfile,
+  type Calendar,
   type Feature,
   type Project,
   type Task,
 } from "../domain/plan.ts";
+import {
+  changesReleasedDevelopment,
+  frozenTask,
+  lockedInputsChanged,
+} from "../domain/protection.ts";
 import {
   canMoveTo,
   indexTree,
@@ -14,6 +21,99 @@ import {
 } from "../domain/tree.ts";
 
 export type Draft = Task | Feature;
+
+function conflictsWithLock(
+  latest: Draft,
+  local: Draft,
+  invalidSchedule: boolean,
+) {
+  return (
+    !("tasks" in latest) &&
+    !("tasks" in local) &&
+    !!latest.locked &&
+    (invalidSchedule || lockedInputsChanged(latest, local))
+  );
+}
+
+export function scheduleChoice<T extends Draft>(
+  latest: T,
+  local: T,
+  invalidSchedule: boolean,
+  freeze?: { until: string; calendar: Calendar },
+): { keep?: T; notice?: string } {
+  const choice = planningInputs(latest, local, invalidSchedule);
+  const candidate = choice.keep;
+  if (!freeze || !candidate || "tasks" in candidate || "tasks" in latest)
+    return choice;
+  const { until, calendar } = freeze;
+  const saved = taskToSave(
+    candidate,
+    latest,
+    schedule(candidate, calendar).start,
+  );
+  if (
+    frozenTask(latest, calendar, until) !== frozenTask(saved, calendar, until)
+  )
+    return {
+      notice:
+        "项目已冻结至 " +
+        until +
+        "（含）。本地排期会更改冻结期内的投入或日期。可调整排期或采用最新值，保留名称等其他修改。",
+    };
+  return choice;
+}
+
+// A choice of planning inputs must never implicitly undo a delivery transition.
+function planningInputs<T extends Draft>(
+  latest: T,
+  local: T,
+  invalidSchedule: boolean,
+): { keep?: T; notice?: string } {
+  if ("tasks" in latest || "tasks" in local) return { keep: local };
+  if (conflictsWithLock(latest, local, invalidSchedule))
+    return {
+      notice:
+        "另一端已锁定排期。可先复制本地输入。采用最新排期将舍弃本地排期修改，保留名称和描述等其他修改。",
+    };
+  if (changesReleasedDevelopment(latest, local))
+    return {
+      notice:
+        "另一端已确认开发准出，开始日期、开发工作量、默认日投入和开发曲线已锁定。可采用最新排期并保留名称等修改。如需调整开发排期，请先单独撤回准出。",
+    };
+  const saved = latest.delivery,
+    d = local.delivery;
+  if (!d) return { keep: local };
+  if (!saved && latest.actual)
+    return {
+      notice:
+        "最新计划为已完成的单阶段交付。可采用最新排期并保留名称等修改。如需改为双阶段交付，请先撤回完成。",
+    };
+  if (!saved?.actual && !d.actual) return { keep: local };
+  if (invalidSchedule && (saved?.actual || latest.actual))
+    return {
+      notice: "开发已准出。请先修正无效输入，或采用最新排期并保留名称等修改。",
+    };
+  // If a release was withdrawn and the task subsequently became single
+  // stage, rebuild only the local configuration. There are no saved gates.
+  const delivery: NonNullable<Task["delivery"]> = {
+    ...saved,
+    repair: d.repair,
+    testDays: d.testDays,
+    unit: d.unit,
+    strategy: d.strategy,
+  };
+  if (d.profile) delivery.profile = d.profile;
+  else delete delivery.profile;
+  const keep = { ...local, delivery, actual: latest.actual };
+  if (!latest.actual) delete keep.actual;
+  return {
+    keep,
+    notice: !saved
+      ? "最新计划已改为单阶段交付。保留本地设置将恢复双阶段排期，开发仍未准出，原人力释放记录不会恢复。"
+      : "保留本地排期设置时，将沿用最新的准出、交付状态和人力释放记录。",
+  };
+}
+
 const fields = {
   name: ["name"],
   description: ["description"],
@@ -68,7 +168,15 @@ export function draftChanges(
         before.phaseDeadline?.id !== after.phaseDeadline?.id ||
         before.phaseDeadline?.advance !== after.phaseDeadline?.advance
       );
-    if (field === "kind") return nodeKind(before) !== nodeKind(after);
+    // The server trims these labels on save. Keep Markdown whitespace exact.
+    if (field === "name") return before.name.trim() !== after.name.trim();
+    if (field === "kind")
+      return nodeKind(before).trim() !== nodeKind(after).trim();
+    if (field === "role")
+      return (
+        ((before as Task).role ?? "").trim() !==
+        ((after as Task).role ?? "").trim()
+      );
     if (field === "owner")
       return "tasks" in before && (before.owner ?? "") !== (after.owner ?? "");
     if (field === "schedule" && "tasks" in before) return false;
@@ -123,16 +231,34 @@ export function mergeDraft<T extends Draft>(
   latest: T,
   pending: Field[] = [],
   phaseIds?: PhaseIds,
+  invalidSchedule = false,
+  submitted: readonly Field[] = [],
 ) {
-  const changed = draftChanges(base, latest, phaseIds);
-  const different = draftChanges(local, latest, phaseIds);
+  const changed = new Set(draftChanges(base, latest, phaseIds));
+  const different = new Set(draftChanges(local, latest, phaseIds));
+  const edited = new Set(draftChanges(base, local, phaseIds));
+  // A → B → A is an explicit edit if any unconfirmed attempt sent B.
+  // Compare against the real remote base, never assume B was committed by us.
+  for (const field of submitted) edited.add(field);
+  // A paste can be invalid from the first character, leaving the numeric
+  // preview identical to the base or even to the incoming schedule.
+  if (invalidSchedule) {
+    edited.add("schedule");
+    different.add("schedule");
+  }
+  // A lock disables inputs and native validation. Keep the title editable and
+  // require an explicit choice before discarding the protected local changes.
+  if (
+    edited.has("schedule") &&
+    conflictsWithLock(latest, local, invalidSchedule)
+  )
+    changed.add("schedule");
   const conflicts: Field[] = [];
   // The editor never owns child lists or sibling order. Start from the latest snapshot.
   let draft = latest;
-  for (const field of draftChanges(base, local, phaseIds)) {
-    if (!different.includes(field)) continue;
-    if (changed.includes(field) || pending.includes(field))
-      conflicts.push(field);
+  for (const field of edited) {
+    if (!different.has(field)) continue;
+    if (changed.has(field) || pending.includes(field)) conflicts.push(field);
     draft = restoreField(draft, local, field, phaseIds);
   }
   return { draft, conflicts };

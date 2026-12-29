@@ -7,6 +7,7 @@ import {
   type Delivery,
 } from "./delivery.ts";
 export type { Delivery } from "./delivery.ts";
+import { memberLabels } from "./names.ts";
 import { overheadItem, phaseRanges, type Overhead } from "./overhead.ts";
 
 import {
@@ -156,6 +157,8 @@ export type State = {
   localAccounts?: boolean;
   projectUndo?: boolean;
   history: { by: string; at: number; action: string }[];
+  /** Only present for the signed-in author of the current revision. */
+  confirmedWrite?: string;
 };
 export function hasResources(data: Data) {
   return data.projects.some(
@@ -251,14 +254,14 @@ export function duration(t: Task, calendar?: Calendar): number {
   return count + Math.ceil(Math.max(left, 0) / step);
 }
 
-export function* workingDays(start: string, calendar: Calendar) {
+export function* workingDays(
+  start: string,
+  calendar: Calendar,
+  limit = MAX_WORKDAYS,
+) {
   if (!validDate(start)) return;
   let count = 0;
-  for (
-    let d = start;
-    d <= "2099-12-31" && count < MAX_WORKDAYS;
-    d = add(d, 1)
-  ) {
+  for (let d = start; d <= "2099-12-31" && count < limit; d = add(d, 1)) {
     if (!work(d, calendar)) continue;
     count++;
     yield d;
@@ -401,7 +404,15 @@ export function analyze(data: Data) {
       if (!errors.has(id)) errors.set(id, []);
       errors.get(id)!.push(c);
     }
-  return { items, people, cells, errors, conflicts, projects: data.projects };
+  return {
+    items,
+    people,
+    memberNames: memberLabels(data.people),
+    cells,
+    errors,
+    conflicts,
+    projects: data.projects,
+  };
 }
 export type Model = ReturnType<typeof analyze>;
 export function projectConflicts(
@@ -943,8 +954,8 @@ export function nextAvailable(
     draftDeadline !== undefined
       ? draftDeadline || undefined
       : savedPhaseLimit(task, model, calendar)?.date;
+  const limit = add(task.start, 365);
   if (task.delivery) {
-    const limit = add(task.start, 365);
     for (const start of workingDays(task.start, calendar)) {
       if (start > limit) break;
       const shifted = schedule({ ...task, start }, calendar);
@@ -958,21 +969,16 @@ export function nextAvailable(
     step = Math.round(task.rate * 100);
   let remaining = amount,
     from = "";
-  for (let i = 0; i <= 365 + Math.ceil(amount / step) * 2 && i < 10000; i++) {
-    const day = add(task.start, i);
-    if (day > "2099-12-31" || (deadline !== undefined && day > deadline))
-      return "";
-    if (!work(day, calendar)) continue;
+  if (Math.ceil(amount / step) > MAX_WORKDAYS) return "";
+  for (const day of workingDays(task.start, calendar, Infinity)) {
+    if ((!from && day > limit) || (deadline && day > deadline)) return "";
     const need = Math.min(step, remaining);
     if (need > cents(availability(task, model, day).free)) {
       from = "";
       remaining = amount;
       continue;
     }
-    if (!from) {
-      if (i > 365) return "";
-      from = day;
-    }
+    from ||= day;
     remaining -= need;
     if (!remaining) return from;
   }

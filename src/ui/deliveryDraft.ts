@@ -10,6 +10,17 @@ import {
 
 export type Delivery = NonNullable<Task["delivery"]>;
 
+export function estimateLimits(total: number, repair: number, split: boolean) {
+  const development = fmt(total - repair);
+  return {
+    development: { min: 0.01, max: fmt(3000 - repair) },
+    repair: {
+      min: 0,
+      max: split ? fmt(3000 - development) : Math.max(0, fmt(total - 0.01)),
+    },
+  };
+}
+
 export function defaultDelivery(total: number): Delivery {
   return {
     repair: fmt(Math.max(0, total) * 0.2),

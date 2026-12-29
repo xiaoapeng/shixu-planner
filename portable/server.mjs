@@ -1,4 +1,4 @@
-import { webPath } from "./web-path.mjs";
+import { webPath, compressibleAsset } from "./web-path.mjs";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
@@ -108,6 +108,15 @@ if (
   );
 }
 
+function acceptsGzip(header = "") {
+  return header.split(",").some((part) => {
+    const m =
+      /^gzip(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(
+        part.trim(),
+      );
+    return m && Number(m[1] ?? 1) > 0;
+  });
+}
 export function serveFile(res, pathname) {
   const path = pathname === "/" ? "index.html" : pathname.slice(1);
   if (path === "shixu-planner.zip") {
@@ -126,7 +135,19 @@ export function serveFile(res, pathname) {
     res.writeHead(404).end();
     return;
   }
-  const body = readFileSync(resolve(dir, path));
+  let body;
+  if (compressibleAsset.test(path)) {
+    res.setHeader("Vary", "Accept-Encoding");
+    if (acceptsGzip(res.req?.headers["accept-encoding"])) {
+      try {
+        body = readFileSync(resolve(dir, path + ".gz"));
+        res.setHeader("Content-Encoding", "gzip");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+  }
+  body ??= readFileSync(resolve(dir, path));
   res.setHeader("Content-Type", types[extname(path)]);
   res.end(body);
 }

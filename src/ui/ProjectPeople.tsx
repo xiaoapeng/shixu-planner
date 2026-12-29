@@ -102,7 +102,7 @@ function Items({
                   </small>
                 </td>
                 <td data-label="成员 / 角色">
-                  {m.people.get(t.owner)?.name ?? "待分配"}
+                  {m.memberNames.get(t.owner) ?? "待分配"}
                   <small>{itemRole(i, m) || "岗位待定"}</small>
                 </td>
                 <td data-label="计划日期">
@@ -150,7 +150,7 @@ function Items({
 }
 
 function Members({ report }: { report: ResourceReport }) {
-  const { jump, open, p } = usePlan();
+  const { jump, open, p, m } = usePlan();
   const tree = useMemo(() => indexTree(p), [p]);
   const scheduled = report.effort.scheduled.days;
   return (
@@ -177,7 +177,7 @@ function Members({ report }: { report: ResourceReport }) {
                 <td>
                   <span className="flex">
                     <Avatar p={r.person} />
-                    {r.person?.name ?? "待分配"}
+                    {r.person ? m.memberNames.get(r.person.id) : "待分配"}
                   </span>
                 </td>
                 <td data-label="已排期工作量">
@@ -459,8 +459,9 @@ export function ProjectPeople() {
             <>
               <div className="resourceIntro">
                 <span>
-                  {pending.length} 项未指定负责人 · 已排期 {states[2].days} 人日
-                  · 未排期 {states[3].days} 人日
+                  {pending.length} 项未指定负责人 · 已排期{" "}
+                  {report.byState.unassignedScheduled.days} 人日 · 未排期{" "}
+                  {report.byState.unassignedUnscheduled.days} 人日
                 </span>
                 <button
                   className="plain blue"

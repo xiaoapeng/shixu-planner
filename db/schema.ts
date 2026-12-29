@@ -100,6 +100,8 @@ export const firstBaselines = sqliteTable(
 );
 
 // Historical work numbers are reserved even before a baseline is selected.
+// Migration 0007 replaces only the insert trigger. Materialize each project
+// once per new snapshot, preserving the 0006 rows and composite key.
 export const workIdentities = sqliteTable(
   "work_identities",
   {

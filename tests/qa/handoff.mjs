@@ -88,6 +88,51 @@ try {
       }
     }
   }
+  async function checkContrast(id, rules = ["color-contrast"]) {
+    await page.addScriptTag({ path: process.env.AXE_PATH });
+    const issues = await page.evaluate(async (runOnly) => {
+      await document.fonts.ready;
+      await Promise.allSettled(
+        document.getAnimations()
+          .filter((animation) => animation instanceof CSSTransition)
+          .map((animation) => animation.finished),
+      );
+      const result = await window.axe.run({ runOnly });
+      return result.violations.map((rule) => ({
+        id: rule.id,
+        count: rule.nodes.length,
+        examples: [...new Set(rule.nodes.map((node) => node.failureSummary))],
+      }));
+    }, rules);
+    check(id, !issues.length, JSON.stringify(issues));
+  }
+  if (process.env.AXE_PATH) {
+    const desktop = page.viewportSize();
+    for (const viewport of [
+      { width: 320, height: 568 },
+      { width: 390, height: 844 },
+      desktop,
+    ]) {
+      await page.setViewportSize(viewport);
+      for (const view of ["", "tree", "effort", "workload"]) {
+        await go(view);
+        await checkContrast(`BB01 ${viewport.width} ${view || "timeline"}`);
+      }
+    }
+    for (const mode of ["热力", "人员时间轴"]) {
+      await btn(mode).click();
+      await page.getByLabel("人力开始日期").fill("2027-01-04");
+      await page
+        .locator(".load.over")
+        .filter({ hasText: /\d/ })
+        .first()
+        .waitFor();
+      await checkContrast("BB02 " + mode);
+    }
+    await btn("管理员系统").click();
+    await page.getByText(/已有账号可直接添加至工作组/).waitFor();
+    await checkContrast("BB03 管理员系统");
+  }
   await go("", "beta");
   await btn("我的任务").click();
   await btn("人力管理").click();
@@ -167,20 +212,9 @@ try {
   }
   await go("calendar");
   if (process.env.AXE_PATH) {
-    await page.addScriptTag({ path: process.env.AXE_PATH });
-    const issues = await page.evaluate(async () => {
-      const result = await window.axe.run({
-        runOnly: ["color-contrast", "link-in-text-block"],
-      });
-      return result.violations.map((rule) => ({
-        id: rule.id,
-        count: rule.nodes.length,
-        examples: [...new Set(rule.nodes.map((node) => node.failureSummary))],
-      }));
-    });
-    check("QA07/08", !issues.length, JSON.stringify(issues));
+    await checkContrast("QA07/08", ["color-contrast", "link-in-text-block"]);
   } else {
-    console.warn("跳过 QA07/08：设置 AXE_PATH 后可检查日历对比度和链接。");
+    console.warn("跳过 BB01–03 和 QA07/08，请设置 AXE_PATH 检查对比度和链接。");
   }
   await importTab("QA03", "导出模板");
   await page.getByRole("button", { name: /账号与数据/ }).click();

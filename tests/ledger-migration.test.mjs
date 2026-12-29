@@ -361,3 +361,83 @@ test("历史编号从全部快照回填，区分项目、工作来源和非工�
     ["child", "f", "new", "o", "r", "t"],
   );
 });
+
+test("0007 原子替换快照触发器，保留历史编号与台账，每个项目只提取一次编号", async (t) => {
+  const { old, file } = oldDatabase(t);
+  const dir = new URL("../drizzle/", import.meta.url);
+  for (const name of readdirSync(dir)
+    .filter((x) => /^000[456]_.*\.sql$/.test(x))
+    .sort()) {
+    old.exec(readFileSync(new URL(name, dir), "utf8"));
+    old.prepare("INSERT INTO applied VALUES(?)").run(name);
+  }
+  const trigger =
+    "SELECT sql FROM sqlite_master WHERE name='remember_work_identities'";
+  const versions = "SELECT * FROM plan_versions ORDER BY team,revision";
+  const identities = "SELECT * FROM work_identities ORDER BY team,project,node";
+  const update =
+    "UPDATE teams SET data=?,work_delta='{}',revision=revision+1 WHERE id='a'";
+  const data = (id) =>
+    JSON.stringify({
+      projects: ["p", "q"].map((project) => ({
+        id: project,
+        rootTasks: [{ id, mergedFrom: "child" }],
+        overheads: [{ id: "meeting" }],
+        features: [
+          {
+            id: "parent",
+            tasks: [
+              {
+                id: "leaf",
+                lineage: ["origin", "ignore"],
+                predecessors: [{ id: "ref" }],
+              },
+            ],
+          },
+        ],
+        marks: [{ id: "mark" }],
+        phases: [{ id: "phase" }],
+      })),
+    });
+  old.prepare(update).run(data("old"));
+  const before = [trigger, versions, identities, rows].map((sql) =>
+    old.prepare(sql).all(),
+  );
+  old.exec(
+    "CREATE TRIGGER interrupt BEFORE INSERT ON applied BEGIN SELECT RAISE(ABORT,'interrupt'); END",
+  );
+  old.close();
+  assert.throws(() => connect(file), /interrupt/);
+  const retry = new DatabaseSync(file);
+  assert.deepEqual(
+    [trigger, versions, identities, rows].map((sql) =>
+      retry.prepare(sql).all(),
+    ),
+    before,
+  );
+  retry.exec("DROP TRIGGER interrupt");
+  retry.close();
+  const db = connect(file);
+  try {
+    assert.match((await db.one(trigger)).sql, /AS MATERIALIZED/i);
+    for (const [i, sql] of [versions, identities, rows].entries())
+      assert.deepEqual(await db.all(sql), before[i + 1]);
+    await db.write(update, data("new"));
+    assert.deepEqual(
+      (await db.all(identities)).map((r) => r.project + "/" + r.node),
+      ["p", "q"].flatMap((project) =>
+        ["child", "leaf", "meeting", "new", "old", "origin", "parent"].map(
+          (id) => project + "/" + id,
+        ),
+      ),
+    );
+  } finally {
+    db.close();
+  }
+  const restarted = connect(file);
+  t.after(() => restarted.close());
+  assert.equal((await restarted.all(versions)).length, before[1].length + 1);
+  assert.deepEqual(await restarted.all(rows), before[3]);
+  assert.equal((await restarted.all(identities)).length, 14);
+  assert.deepEqual(await restarted.all("PRAGMA foreign_key_check"), []);
+});

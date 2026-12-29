@@ -286,7 +286,14 @@ export function Workload() {
                 <strong>
                   {people && (expanded.includes(p.id) ? "▾" : "▸")}
                   <Avatar p={p} size={22} />
-                  <span className="ell">{p.name}</span>
+                  <span className="ell" title={m.memberNames.get(p.id)}>
+                    {p.name}
+                  </span>
+                  {m.memberNames.get(p.id) !== p.name && (
+                    <small className="memberNumber" title={p.id}>
+                      #{p.id}
+                    </small>
+                  )}
                 </strong>
                 <small>
                   {amount(sum)} / {amount(cap)}
@@ -300,7 +307,7 @@ export function Workload() {
                   const title =
                     d +
                     " · " +
-                    p.name +
+                    m.memberNames.get(p.id) +
                     " · 已安排 " +
                     value +
                     " / 可用 " +
@@ -452,7 +459,7 @@ function PersonLanes({
                 const title =
                   d +
                   " · " +
-                  person.name +
+                  m.memberNames.get(person.id) +
                   " · " +
                   (rest
                     ? "休息日"
@@ -478,8 +485,8 @@ function PersonLanes({
         ))}
         {picked && (
           <div className="staffActions" role="status">
-            {picked.d} · {person.name} · 可用 {picked.cap} · 已安排{" "}
-            {picked.value} ·{" "}
+            {picked.d} · {m.memberNames.get(person.id)} · 可用 {picked.cap} ·
+            已安排 {picked.value} ·{" "}
             {picked.over
               ? "超载 " + picked.over
               : "剩余 " + fmt(picked.cap - picked.value)}{" "}

@@ -1,4 +1,4 @@
-import type { WorkEvent } from "../domain/execution";
+import type { WorkAction, WorkEvent } from "../domain/execution";
 import type { Data, Member, State } from "../domain/plan";
 
 type Group = { group: string };
@@ -25,8 +25,8 @@ export type AdminDirectoryData = {
 };
 type Responses = {
   adminDirectory: AdminDirectoryData;
-  addMember: State;
-  renameGroup: State;
+  addMember: Pick<State, "id" | "revision">;
+  renameGroup: Pick<State, "id" | "revision">;
   workHistory: { events: WorkEvent[] };
   bind: State;
   progress: State;
@@ -63,15 +63,15 @@ type Responses = {
   unlock: { ok: true };
   logout: object;
 };
-type WorkRequest<K extends import("../domain/execution").WorkAction["op"]> =
-  Group & { viewer: string } & Omit<
-      Extract<import("../domain/execution").WorkAction, { op: K }>,
-      "op"
-    >;
+type WorkRequest<K extends WorkAction["op"]> = Group & {
+  viewer: string;
+} & Omit<Extract<WorkAction, { op: K }>, "op">;
+type PlanWrite = Version & { viewer: string; writeId: string };
 type Requests = {
   adminDirectory: undefined;
-  addMember: Version & Pick<Member, "id" | "manager" | "projects">;
-  renameGroup: Version & { name: string };
+  addMember: Version &
+    Pick<Member, "id" | "manager" | "projects"> & { receipt?: true };
+  renameGroup: Version & { name: string; receipt?: true };
   workHistory: Version & {
     viewer: string;
     project: string;
@@ -86,17 +86,16 @@ type Requests = {
   transition: WorkRequest<"transition">;
   versions: Group & { limit?: number; beforeRevision?: number };
   version: Version & { project?: string };
-  snapshot: Version & { reason: string };
-  publish: Version & { reason: string; data: Data };
+  snapshot: PlanWrite & { reason: string };
+  publish: PlanWrite & { reason: string; data: Data };
   list: undefined;
   read: Group;
   join: Group;
-  save: Version & {
+  save: PlanWrite & {
     action: string;
     data: Data;
     restoreDeleted?: true;
     restorePlan?: boolean;
-    viewer?: string;
   };
   poll: Version & Pick<State, "admin" | "setup"> & { viewer: string };
   create: { name: string };
@@ -114,38 +113,191 @@ type Requests = {
   logout: undefined;
 };
 
+type ResponseWatch = { signal: AbortSignal; progress: () => void };
+// Both save paths retain the user's input if the response is inconclusive.
+// The request is never replayed by the transport.
+const watchedWrites: Record<
+  WorkAction["op"] | "save" | "publish" | "snapshot",
+  true
+> = {
+  save: true,
+  publish: true,
+  snapshot: true,
+  bind: true,
+  progress: true,
+  logEffort: true,
+  transition: true,
+  accept: true,
+  verifyEffort: true,
+};
+
+// Large groups can take much longer than 15s on mobile. Limit inactivity,
+// including a stalled body after the headers, not total transfer time.
+async function watchResponse<T>(
+  controller: AbortController,
+  read: (watch: ResponseWatch) => Promise<T>,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function progress() {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), 15000);
+  }
+  progress();
+  try {
+    return await read({ signal: controller.signal, progress });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function pollPlan(body: Requests["poll"], controller: AbortController) {
+  return watchResponse(controller, (watch) => api("poll", body, watch));
+}
+
+export function readPlanForSave(group: string) {
+  return watchResponse(new AbortController(), (watch) =>
+    api("read", { group }, watch),
+  );
+}
+
+async function readStream(
+  stream: ReadableStream<Uint8Array>,
+  watch: ResponseWatch,
+) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value.byteLength) continue;
+      watch.progress();
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function api<K extends keyof Requests>(
   op: K,
-  ...args: Requests[K] extends undefined ? [] : [Requests[K]]
+  ...args: [K] extends ["poll"]
+    ? [Requests[K], watch: ResponseWatch]
+    : [K] extends ["read"]
+      ? [Requests[K], watch?: ResponseWatch]
+      : Requests[K] extends undefined
+        ? []
+        : [Requests[K]]
 ): Promise<Responses[K]> {
-  const response = await fetch("/api/plan", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-shixu": "1" },
-    body: JSON.stringify({
-      op,
-      ...args[0],
-      ...([
-        "save",
-        "publish",
-        "logEffort",
-        "verifyEffort",
-        "transition",
-        "progress",
-        "accept",
-      ].includes(op)
-        ? { dualDelivery: true }
-        : {}),
-      workSummary: true,
-      ...(["read", "poll", "join", "save", "publish"].includes(op)
-        ? { phaseDependencies: true, phaseDeadlines: true }
-        : {}),
-      dependencyTree: true,
-      resources: true,
-      ...(op === "save" || op === "publish"
-        ? { featureTree: true, planning: true }
-        : {}),
-    }),
+  const body = JSON.stringify({
+    op,
+    ...args[0],
+    ...([
+      "save",
+      "publish",
+      "logEffort",
+      "verifyEffort",
+      "transition",
+      "progress",
+      "accept",
+    ].includes(op)
+      ? { dualDelivery: true }
+      : {}),
+    workSummary: true,
+    ...(["read", "poll", "join", "save", "publish"].includes(op)
+      ? { phaseDependencies: true, phaseDeadlines: true }
+      : {}),
+    dependencyTree: true,
+    resources: true,
+    ...(op === "save" || op === "publish"
+      ? { featureTree: true, planning: true }
+      : {}),
   });
+  if (Object.hasOwn(watchedWrites, op)) {
+    return watchResponse(new AbortController(), (watch) =>
+      request(op, body, watch),
+    );
+  }
+  return request(op, body, args[1]);
+}
+
+const planHeaders = { "content-type": "application/json", "x-shixu": "1" };
+
+// Even a small plan can take longer than the idle timeout to upload.
+// Fetch only exposes progress for the response.
+function uploadPlan(body: string, watch: ResponseWatch): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/plan");
+    xhr.responseType = "arraybuffer";
+    for (const [name, value] of Object.entries(planHeaders))
+      xhr.setRequestHeader(name, value);
+    function track() {
+      let received = 0;
+      return ({ loaded }: ProgressEvent) => {
+        if (loaded <= received) return;
+        received = loaded;
+        watch.progress();
+      };
+    }
+    xhr.upload.onprogress = track();
+    xhr.onprogress = track();
+    let status = 0;
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState !== XMLHttpRequest.HEADERS_RECEIVED) return;
+      status = xhr.status;
+      watch.progress();
+    };
+    const abort = () => xhr.abort();
+    watch.signal.addEventListener("abort", abort, { once: true });
+    xhr.onloadend = () => watch.signal.removeEventListener("abort", abort);
+    xhr.onabort = xhr.onerror = () => {
+      if (status >= 400 && status < 500)
+        reject(
+          Object.assign(Error("请求被拒绝，请核对最新计划和权限。"), {
+            status,
+          }),
+        );
+      else reject(watch.signal.reason ?? new TypeError("网络连接已中断"));
+    };
+    xhr.onload = () => {
+      const headers = new Headers();
+      for (const key of ["x-shixu-clock", "x-shixu-session"]) {
+        const value = xhr.getResponseHeader(key);
+        if (value) headers.set(key, value);
+      }
+      if (xhr.status < 200) return reject(new Error("未收到有效响应"));
+      resolve(
+        new Response(xhr.response?.byteLength ? xhr.response : null, {
+          status: xhr.status,
+          headers,
+        }),
+      );
+    };
+    xhr.send(body);
+  });
+}
+
+async function request<K extends keyof Requests>(
+  op: K,
+  body: string,
+  watch?: ResponseWatch,
+): Promise<Responses[K]> {
+  const response =
+    watch &&
+    (op === "save" || op === "publish") &&
+    typeof XMLHttpRequest !== "undefined"
+      ? await uploadPlan(body, watch)
+      : await fetch("/api/plan", {
+          method: "POST",
+          signal: watch?.signal,
+          headers: planHeaders,
+          body,
+        });
+  watch?.signal.throwIfAborted();
+  watch?.progress();
   if (
     process.env.NEXT_PUBLIC_PORTABLE === "true" &&
     typeof window !== "undefined"
@@ -161,7 +313,16 @@ export async function api<K extends keyof Requests>(
     )
       window.dispatchEvent(new Event("sx-expired"));
   }
-  const value: unknown = await response.json();
+  let value: unknown;
+  try {
+    value =
+      watch && response.body
+        ? await readStream(response.body, watch)
+        : await response.json();
+  } catch (error) {
+    // A truncated rejection is still a rejection, even without its text.
+    if (response.status < 400 || response.status >= 500) throw error;
+  }
   if (!response.ok) {
     const message =
       value &&

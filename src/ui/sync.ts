@@ -10,7 +10,12 @@ export function subscribePlan(
 ) {
   let stream: EventSource | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let liveMode: boolean | undefined;
   function schedule(live: boolean) {
+    // EventSource can retry faster than the fallback poll interval. Repeated
+    // errors must leave the next poll due at its original time.
+    if (liveMode === live) return;
+    liveMode = live;
     clearInterval(timer);
     setLive(live);
     // A periodic check also catches admin session expiration without a write.
@@ -18,6 +23,7 @@ export function subscribePlan(
   }
   function disconnect() {
     clearInterval(timer);
+    liveMode = undefined;
     stream?.close();
     stream = undefined;
   }

@@ -19,6 +19,15 @@ import { loginLimits } from "./login-queue.mjs";
 export { loginLimits };
 
 export async function phoneRequest(db, mode, body, member = null) {
+  const { value, status } = await memberReply(db, mode, body, member);
+  return Response.json(value, { status });
+}
+
+async function unpack(response) {
+  return { value: await response.json(), status: response.status };
+}
+
+async function memberReply(db, mode, body, member) {
   if (
     mode !== "member" ||
     !member ||
@@ -40,16 +49,16 @@ export async function phoneRequest(db, mode, body, member = null) {
       "transition",
     ].includes(body?.op)
   ) {
-    return Response.json(
-      { error: "请使用已登录账号在授权范围内操作" },
-      { status: 403 },
-    );
+    return {
+      value: { error: "请使用已登录账号在授权范围内操作" },
+      status: 403,
+    };
   }
-  const response = await handle(db, member, body, "");
-  const value = await response.json();
+  const reply = await unpack(await handle(db, member, body, ""));
+  const { value } = reply;
   if (value.groups) value.groups = value.groups.filter((g) => g.joined);
   if (value.groups || value.me) value.mobile = mode;
-  return Response.json(value, { status: response.status });
+  return reply;
 }
 
 export function page(res, content, title = "局域网入口") {
@@ -609,10 +618,11 @@ export function access(
       }
       if (["unlock", "logout"].includes(data?.op))
         return json(res, 403, { error: "请使用账号登录页" });
-      const reply = isAdmin
-        ? await handle(db, owner, { ...data, secure: tls }, admin, "", true)
-        : await phoneRequest(db, "member", data, user);
-      const result = await reply.json();
+      const { status, value: result } = isAdmin
+        ? await unpack(
+            await handle(db, owner, { ...data, secure: tls }, admin, "", true),
+          )
+        : await memberReply(db, "member", data, user);
       // Preserve owner IDs and the historical authors in old plans.
       if (isAdmin && result.me) result.me.name = owner.name;
       for (const profile of [
@@ -622,7 +632,11 @@ export function access(
         if (profile.id === owner.id) profile.name = owner.name;
       }
       if (isAdmin && result.groups) result.localAccounts = true;
-      if (reply.ok && ["read", "poll", "join"].includes(data?.op)) {
+      if (
+        status >= 200 &&
+        status < 300 &&
+        ["read", "poll", "join"].includes(data?.op)
+      ) {
         const generation =
           (
             await db.one(
@@ -634,7 +648,7 @@ export function access(
           JSON.stringify({ ...clock, viewer: user.id, generation }),
         );
       }
-      return json(res, reply.status, result);
+      return json(res, status, result);
     }
     if (
       !user &&

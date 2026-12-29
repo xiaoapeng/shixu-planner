@@ -365,7 +365,7 @@
   }
   .treeDetail > span:nth-child(3):before {
     content: "日投入 ";
-    color: #687891;
+    color: var(--muted);
   }
   .treeDetail .startDate {
     grid-row: 3;

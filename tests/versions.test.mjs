@@ -34,6 +34,78 @@ async function fixture(t) {
   return { db, call, plan };
 }
 
+test("保存、发布和评审核对页面账号，拒绝时保留原版本和历史", async (t) => {
+  const { call, plan } = await fixture(t);
+  const before = await call("versions");
+  for (const op of ["snapshot", "publish", "save"]) {
+    const body = {
+      ...flags,
+      revision: plan.revision,
+      reason: "评审",
+      action: "保存",
+      ...(op === "snapshot" ? {} : { data: plan.data }),
+    };
+    for (const viewer of [other.id, null, {}])
+      assert.equal((await call(op, { ...body, viewer })).status, 409, op);
+    for (const writeId of [null, "", "不是请求编号", {}])
+      assert.equal(
+        (await call(op, { ...body, viewer: owner.id, writeId })).status,
+        400,
+        op,
+      );
+    assert.equal(
+      (await call(op, { ...body, writeId: crypto.randomUUID() })).status,
+      400,
+    );
+  }
+  assert.deepEqual(await call("read"), plan);
+  assert.deepEqual(await call("versions"), before);
+});
+
+test("提交编号仅供当前版本的实际写入账号核对，不进入公开历史和计划快照", async (t) => {
+  const { call } = await fixture(t);
+  const sameName = { ...other, name: owner.name };
+  let current = await call("join", {}, sameName);
+  for (const op of ["save", "publish", "snapshot"]) {
+    const writeId = crypto.randomUUID();
+    const data = current.data;
+    first(data).start = "2027-01-06";
+    if (op === "publish") first(data).profile = [1, 0];
+    current = await call(op, {
+      ...flags,
+      revision: current.revision,
+      viewer: owner.id,
+      writeId,
+      action: "计划",
+      reason: "评审",
+      ...(op === "snapshot" ? {} : { data }),
+    });
+    assert.equal(current.status, 200, current.error);
+    assert.equal(current.confirmedWrite, writeId);
+    assert.equal((await call("read")).confirmedWrite, writeId);
+    assert.equal(
+      (await call("poll", { revision: current.revision - 1 })).confirmedWrite,
+      writeId,
+    );
+    assert.ok(
+      !JSON.stringify(await call("read", {}, sameName)).includes(writeId),
+    );
+    assert.ok(!JSON.stringify(current.history).includes(writeId));
+    assert.ok(!JSON.stringify(await call("versions")).includes(writeId));
+    assert.ok(
+      !JSON.stringify(
+        await call("version", { revision: current.revision }),
+      ).includes(writeId),
+    );
+  }
+  const legacy = await call("snapshot", {
+    revision: current.revision,
+    reason: "旧客户端",
+  });
+  assert.equal(legacy.status, 200);
+  assert.equal((await call("read")).confirmedWrite, undefined);
+});
+
 test("初始计划、评审、全量与批量调整原子留存，历史数据不含成员、撤销授权或凭据", async (t) => {
   const { plan, call, db } = await fixture(t);
   assert.equal(plan.planning, true);

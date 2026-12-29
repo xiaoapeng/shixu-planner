@@ -3,7 +3,8 @@
 :root {
   --blue: #265fed;
   --ink: #182338;
-  --muted: #748095;
+  --muted: #5c6c83;
+  --alert-text: #b43629;
   --line: #e5e9f1;
   --edge: #dce2eb;
   --bg: #f5f7fb;
@@ -132,7 +133,7 @@ b {
 }
 .red,
 .error {
-  color: #d84b42 !important;
+  color: var(--alert-text) !important;
 }
 .push,
 .right {
@@ -444,7 +445,7 @@ main {
 }
 .warning {
   background: #fff3f0;
-  color: #d54d39;
+  color: var(--alert-text);
   border: 1px solid #ffd9d1;
   padding: 0 10px;
   font-size: 0.85rem;
@@ -813,7 +814,7 @@ main {
 .outside {
   left: 10px;
   font-size: 0.8rem;
-  color: #72839c;
+  color: var(--muted);
   border: 1px dashed #cdd7e3;
   border-radius: 6px;
   padding: 4px 8px;
@@ -826,7 +827,7 @@ main {
 footer {
   min-height: 47px;
   padding: 9px 19px;
-  color: #738096;
+  color: var(--muted);
   gap: 10px;
   flex-shrink: 0;
   font-size: 0.82rem;
@@ -911,7 +912,7 @@ footer strong {
   --light: #ffebce;
   --tint: #fff2db;
   --accent: #f4a341;
-  --dark: #a86314;
+  --dark: #93520d;
 }
 .c4 {
   --light: #ffdeea;
@@ -1044,6 +1045,10 @@ dialog footer {
   top: 0;
   z-index: 1;
 }
+dialog header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 dialog footer {
   padding: 15px 22px;
   border-top: 1px solid var(--line);
@@ -1081,7 +1086,7 @@ fieldset,
 .hint,
 .help p,
 .note {
-  color: #64748b;
+  color: var(--muted);
   line-height: 1.7;
   font-size: 0.87rem;
 }
@@ -1102,6 +1107,9 @@ fieldset {
   border: 0;
   padding: 0;
   min-width: 0;
+}
+fieldset.dialogControls {
+  display: block;
 }
 input:not([hidden], [type="checkbox"]),
 textarea,
@@ -1344,7 +1352,7 @@ progress {
 }
 .load.over {
   background: #ffdcd6;
-  color: #cb3926;
+  color: var(--alert-text);
   font-weight: 600;
 }
 .load:not(:disabled):hover {

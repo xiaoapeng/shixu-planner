@@ -71,6 +71,17 @@ def verify_release(root, version):
     return folder
 
 
+def verify_web(web):
+    index = web / "index.html"
+    require(index.is_file(), "缺少独立版构建")
+    files = re.findall(r"""(?:src|href)=["']/(assets/[\w.-]+\.(?:js|css))["']""",
+                       index.read_text(encoding="utf8"))
+    require({Path(name).suffix for name in files} == {".js", ".css"}, "独立版构建缺少首页脚本或样式引用")
+    for name in files + ["api-guide.md", "shixu-planner.zip"]:
+        path = web / name
+        require(path.is_file() and path.stat().st_size, "独立版构建缺少文件或文件为空：" + name)
+
+
 def stage(root, source, web):
     source, web = source.resolve(), web.resolve()
     require(source not in root.resolve().parents and source != root.resolve(), "生产目录不能位于开发树内")
@@ -89,10 +100,10 @@ def stage(root, source, web):
                 shutil.copyfile(path, dest)
         for src, dest in ((web, "portable/web"), (source / "node_modules/zod", "node_modules/zod")):
             shutil.copytree(src, out / dest, symlinks=True)
-        require((out / "portable/web/index.html").is_file(), "缺少独立版构建")
         require(not any(p.suffix in {".sqlite", ".pem", ".key", ".token"} or p.name.startswith(".env")
                         for p in out.rglob("*")), "构建夹带本地运行文件")
         seal(out)
+        verify_web(out / "portable/web")
         version = digest(out / "manifest.json")[:16]
         if not (releases / version).exists():
             out.rename(releases / version)

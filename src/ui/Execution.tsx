@@ -1,3 +1,4 @@
+import { checkDecimals, DecimalInput, validDecimal } from "./DecimalInput";
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import { confirmDiscard } from "./discard";
 import { useMemo, useState } from "react";
@@ -17,6 +18,7 @@ import { today } from "../runtime";
 import { api, Dialog, usePlan } from "./common";
 import { FeatureLink } from "./FeaturePeek";
 import { taskMeasure } from "./taskLabels";
+import { useWorkLabels } from "./useWorkLabels";
 import { renderDescription } from "./markdown";
 import { WorkLedger } from "./WorkLedger";
 import { DeliveryProgress } from "./DeliveryProgress";
@@ -40,12 +42,18 @@ function sameProgress(a?: Progress, b?: Progress) {
 }
 
 export function Execution() {
-  const { s, m, modal, open, workAction, jump } = usePlan();
+  const { s, m, modal, open, workAction, jump, day, clearSaveError } =
+    usePlan();
   const item = m.items.get(modal.id ?? "");
+  const labels = useWorkLabels();
   const plan = useMemo(() => groupSchedule(s.data), [s.data]);
   const progress = s.work?.progress.find((p) => p.task === modal.id);
   const [base, reset] = useState(() => ({
     revision: s.revision,
+    group: s.id,
+    account: s.me.id,
+    person: s.work?.person,
+    dual: !!item?.task.delivery,
     owner: item?.task.owner,
     mode: item?.task.mode,
     progress,
@@ -57,7 +65,8 @@ export function Execution() {
   const [remaining, setRemaining] = useState(
     progress?.remaining?.toString() ?? "",
   );
-  const [actual, setActual] = useState(today);
+  const [chosenDate, setChosenDate] = useState<string>();
+  const actual = chosenDate ?? day;
   const [logging, setLogging] = useState(false);
   const [flow, setFlow] = useState(false);
   const [epoch, redraw] = useState(0);
@@ -83,6 +92,11 @@ export function Execution() {
   if (
     !s.work ||
     !item ||
+    s.id !== base.group ||
+    s.me.id !== base.account ||
+    s.work.person !== base.person ||
+    !!item.task.delivery !== base.dual ||
+    item.task.mode !== base.mode ||
     item.project.id !== modal.sub ||
     item.task.owner !== base.owner ||
     (!editor && !own)
@@ -97,7 +111,7 @@ export function Execution() {
   const { task: t, project } = item;
   const source = projectBaseline(s, project);
   const target = item.overhead ? undefined : baselineNode(source, t.id);
-  const node = plan.graph.nodes.get(t.id)!;
+  const label = labels.get(t.id)!;
   const risk = plan.rows.get(t.id);
   const canReport = own && !t.actual && !item.overhead;
   const events =
@@ -108,33 +122,62 @@ export function Execution() {
   const busy = saving || logging || flow;
   const canAccept = eligible;
   const stale = base.revision !== s.revision;
+  // Switching back to review hides the estimate without discarding it.
+  // Compare only what this action sends, including legacy reviews with no estimate.
+  const savedNote = status === "idle" ? undefined : note.trim() || undefined;
+  const showRemaining = !t.mode && status !== "idle" && status !== "review";
+  const invalidRemaining =
+    showRemaining && !!remaining && !validDecimal(remaining, 0, 3000);
+  const savedRemaining =
+    t.mode || status === "idle"
+      ? undefined
+      : status === "review"
+        ? 0
+        : remaining
+          ? Number(remaining)
+          : undefined;
   const changed =
+    invalidRemaining ||
     status !== (base.progress?.status ?? "idle") ||
-    note !== (base.progress?.note ?? "") ||
-    remaining !== (base.progress?.remaining?.toString() ?? "");
+    savedNote !== (base.progress?.note?.trim() || undefined) ||
+    savedRemaining !==
+      (base.progress?.status === "review" && !t.mode
+        ? 0
+        : base.progress?.remaining);
   const dirty = canReport && changed;
-  const feedbackDraft = dirty || (canAccept && actual !== today());
+  // The identity and access checks above still apply. Acceptance on another
+  // device ends editing, but does not discard this device's unsent text.
+  const closedFeedback =
+    stale && own && !item.overhead && !!t.actual && changed;
+  const closedReview = stale && !canAccept && chosenDate !== undefined;
+  const feedbackDraft = dirty || closedFeedback || chosenDate !== undefined;
   const hasDraft = feedbackDraft || logging || flow;
   const invalid =
     status === "blocked" && !note.trim()
       ? "请填写阻塞原因。"
       : status === "review" && !item.end
         ? "请先排期，再申请完成。"
-        : "";
+        : invalidRemaining
+          ? "剩余工作量应为 0 至 3000 人日，最多两位小数。"
+          : "";
   async function reload() {
-    if (hasDraft && !(await confirmDiscard("载入最新记录会覆盖未保存的反馈。")))
+    if (
+      hasDraft &&
+      !(await confirmDiscard("载入最新记录会覆盖未保存的反馈和实际投入。"))
+    )
       return;
-    reset({ revision: s.revision, owner: t.owner, progress, mode: t.mode });
+    reset({ ...base, revision: s.revision, progress });
+    clearSaveError();
     setStatus(progress?.status ?? "idle");
     setNote(progress?.note ?? "");
     setRemaining(progress?.remaining?.toString() ?? "");
-    setActual(today());
+    setChosenDate(undefined);
     setLogging(false);
     setFlow(false);
     redraw(epoch + 1);
   }
   async function submit(accept: boolean) {
-    if (busy || stale) return;
+    if (busy || stale || (accept ? dirty : chosenDate !== undefined)) return;
     wait(true);
     const common = { task: t.id, revision: base.revision };
     try {
@@ -145,14 +188,8 @@ export function Execution() {
           op: "progress",
           status,
           ...(status !== "idle" && {
-            note: note.trim() || undefined,
-            remaining: t.mode
-              ? undefined
-              : status === "review"
-                ? 0
-                : remaining
-                  ? Number(remaining)
-                  : undefined,
+            note: savedNote,
+            remaining: savedRemaining,
           }),
         });
     } finally {
@@ -171,12 +208,8 @@ export function Execution() {
       >
         <div className="body">
           <section>
-            <small>
-              {item.overhead
-                ? project.name + " / 公共投入"
-                : (plan.graph.nodes.get(node.parentId)?.path ?? project.name)}
-            </small>
-            <h3>{t.name}</h3>
+            <small>{label.parent}</small>
+            <h3>{label.name}</h3>
             <div className="executionFacts">
               <div>
                 <small>计划状态</small>
@@ -194,7 +227,7 @@ export function Execution() {
               {taskMeasure(t)}
             </p>
             <p>
-              {m.people.get(t.owner)?.name ?? "待分配"}
+              {m.memberNames.get(t.owner) ?? "待分配"}
               {target?.due &&
                 source &&
                 " · " +
@@ -211,14 +244,36 @@ export function Execution() {
           </section>
           {stale && (
             <div role="alert" className="executionNotice">
-              工作组已更新。请核对最新日期和执行反馈，再继续编辑。
+              {closedFeedback || closedReview
+                ? "工作组已更新。任务状态已变化，以下草稿仅供复制，无法提交。"
+                : logging
+                  ? "工作组已更新。请在「实际投入」核对当日记录，或取消输入。"
+                  : "工作组已更新。请核对最新日期和执行反馈，再继续编辑。"}
+              {closedFeedback && (
+                <>
+                  <label>
+                    反馈说明
+                    <textarea rows={3} readOnly value={note} />
+                  </label>
+                  {remaining && status !== "review" && (
+                    <p>剩余工作量草稿 · {remaining} 人日</p>
+                  )}
+                </>
+              )}
+              {closedReview && (
+                <p>实际完成日期草稿 · {chosenDate || "未填写"}</p>
+              )}
               {dirty &&
+                !closedReview &&
                 base.mode === t.mode &&
                 sameProgress(progress, base.progress) && (
                   <button
                     type="button"
                     className="plain blue"
-                    onClick={() => reset({ ...base, revision: s.revision })}
+                    onClick={() => {
+                      reset({ ...base, revision: s.revision });
+                      clearSaveError();
+                    }}
                   >
                     保留输入继续编辑
                   </button>
@@ -236,12 +291,17 @@ export function Execution() {
               onDirty={setFlow}
             />
           )}
+          {/* The ledger checks its own revision. A ledger write must never
+              authorize a feedback draft based on another device's progress. */}
           <WorkLedger
             key={"ledger" + epoch}
             item={item}
-            disabled={stale || saving || flow || feedbackDraft}
+            disabled={saving || flow || feedbackDraft}
             onDirty={setLogging}
-            onSaved={(revision) => reset({ ...base, revision })}
+            onSaved={(revision) => {
+              if (sameProgress(progress, base.progress))
+                reset({ ...base, revision });
+            }}
           />
           {progress && (
             <div className="executionLog">
@@ -268,10 +328,34 @@ export function Execution() {
                   min="2000-01-01"
                   max={today()}
                   value={actual}
-                  onChange={(e) => setActual(e.target.value)}
-                  disabled={busy || stale}
+                  onChange={(e) =>
+                    setChosenDate(
+                      e.target.value === day ? undefined : e.target.value,
+                    )
+                  }
+                  disabled={busy || stale || dirty}
                 />
               </label>
+              {dirty && !stale && (
+                <small role="status">
+                  请先保存反馈，或将反馈改回原值，再登记验收日期。保存反馈不会自动验收。
+                </small>
+              )}
+              {chosenDate !== undefined && !stale && (
+                <div>
+                  <button
+                    className="plain blue"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setChosenDate(undefined)}
+                  >
+                    恢复为今天
+                  </button>
+                  {canReport && (
+                    <small>恢复默认日期后可编辑反馈，不会提交验收。</small>
+                  )}
+                </div>
+              )}
               {actual && actual < item.start && (
                 <p>早于计划开始日，请核实日期。</p>
               )}
@@ -306,7 +390,10 @@ export function Execution() {
             </section>
           )}
           {canReport && (
-            <fieldset disabled={stale || busy} className="executionActions">
+            <fieldset
+              disabled={stale || busy || chosenDate !== undefined}
+              className="executionActions"
+            >
               <legend>我的反馈</legend>
               <div>
                 {options
@@ -321,7 +408,9 @@ export function Execution() {
                       key={id}
                       type="button"
                       aria-pressed={status === id}
-                      onClick={() => setStatus(id)}
+                      onClick={(e) => {
+                        if (checkDecimals(e.currentTarget.form)) setStatus(id);
+                      }}
                     >
                       <Icon size={16} />
                       {id === "active" && progress?.status === "blocked"
@@ -338,18 +427,17 @@ export function Execution() {
               </div>
               {status !== "idle" && (
                 <>
-                  {status !== "review" && !t.mode && (
+                  {showRemaining && (
                     <label>
                       剩余工作量（人日）
-                      <input
-                        type="number"
+                      <DecimalInput
+                        optional
+                        keepInvalid
                         min={0}
                         max={3000}
-                        step={0.01}
-                        inputMode="decimal"
                         value={remaining}
                         placeholder="未估算"
-                        onChange={(e) => setRemaining(e.target.value)}
+                        onValue={(v) => setRemaining(v)}
                       />
                     </label>
                   )}
@@ -481,7 +569,9 @@ export function Execution() {
             <button
               type="submit"
               className="primary push"
-              disabled={!!invalid || !dirty || busy || stale}
+              disabled={
+                !!invalid || !dirty || busy || stale || chosenDate !== undefined
+              }
             >
               保存反馈
             </button>

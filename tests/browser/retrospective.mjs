@@ -79,6 +79,43 @@ try {
     page.setDefaultTimeout(5200);
     const button = (name, scope = page) =>
       scope.getByRole("button", { name, exact: true });
+    async function checkPending(label, field) {
+      const input = page.getByRole("dialog").getByLabel(field);
+      if (field === "计划快照")
+        await page
+          .getByRole("dialog")
+          .getByText(/研发预算/)
+          .waitFor();
+      const before = await input.inputValue();
+      const started = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const intercept = async (route) => {
+        if (route.request().postDataJSON().op !== "save")
+          return route.continue();
+        started.resolve();
+        await release.promise;
+        await route.fulfill({ status: 400, json: { error: "模拟保存被拒绝" } });
+      };
+      await page.route("**/api/plan", intercept);
+      const submit = button(label);
+      try {
+        await submit.click();
+        await started.promise;
+        assert.ok(await input.isDisabled());
+        assert.ok(await submit.isDisabled());
+        await page.keyboard.press("Escape");
+        assert.ok(await input.isVisible());
+      } finally {
+        release.resolve();
+      }
+      await page.locator(".saveFailure").waitFor();
+      await page.unroute("**/api/plan", intercept);
+      assert.equal(await input.inputValue(), before);
+      assert.ok(await input.isEnabled());
+      assert.ok(await submit.isEnabled());
+      if (width === 320) await submit.tap();
+      else await submit.click();
+    }
     const fit = async () => {
       assert.ok(
         await page.evaluate(
@@ -113,7 +150,7 @@ try {
       assert.match(await management.innerText(), /完整交付/);
       await fit();
       await button("更新基线", management).tap();
-      await button("确认更新基线").tap();
+      await checkPending("确认更新基线", "计划快照");
       await management.waitFor({ state: "hidden" });
     }
     if (width === 1280) await management.locator("header button").click();
@@ -122,11 +159,11 @@ try {
     assert.ok(page.url().includes("view=review"));
     if (width === 1280) {
       await button("选择立项基线").click();
-      await button("设为立项基线").click();
+      await checkPending("设为立项基线", "计划快照");
       await page.getByText(/对比 V2/).waitFor();
       await button("登记项目交付").click();
       await page.locator(".reviewForm input").fill("2024-03-12");
-      await button("确认交付日期").click();
+      await checkPending("确认交付日期", "项目实际交付日");
       await button("核对交付").waitFor();
       assert.match(await page.locator(".rvCards").innerText(), /待核对/);
     } else {

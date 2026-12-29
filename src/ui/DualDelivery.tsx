@@ -1,5 +1,5 @@
+import { checkDecimals, DecimalInput, type DecimalDraft } from "./DecimalInput";
 import { projectBaseline, baselineNode } from "../domain/baselines";
-import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import {
   fmt,
@@ -13,6 +13,7 @@ import { varianceLabel } from "../domain/timeline";
 import { Select, usePlan } from "./common";
 import {
   defaultDelivery,
+  estimateLimits,
   initialRepairs,
   repairBalance,
   deliveryWarning,
@@ -24,22 +25,24 @@ import "./DualDelivery.css";
 type Props = {
   task: Task;
   plan: ReturnType<typeof schedule>;
-  update: (task: Task) => void;
+  update: (task: Task, preset?: "repair") => void;
   can: boolean;
 };
 
 export function DeliveryChoice({
   task,
   update,
+  canSwitch,
   previous,
+  last,
 }: {
   task: Task;
   update: Props["update"];
+  canSwitch: () => boolean;
   previous?: Delivery;
+  last?: Delivery;
 }) {
-  const { s } = usePlan();
   const d = task.delivery;
-  const [last, setLast] = useState<{ revision: number; value: Delivery }>();
   return (
     <div className="dualChoice">
       <label>
@@ -48,14 +51,12 @@ export function DeliveryChoice({
           disabled={!!d?.actual}
           value={d ? "dual" : "single"}
           onChange={(e) => {
-            if (d) setLast({ revision: s.revision, value: d });
+            if (!canSwitch()) return;
             update({
               ...task,
               delivery:
                 e.target.value === "dual"
-                  ? last?.revision === s.revision
-                    ? last.value
-                    : defaultDelivery(task.days)
+                  ? (last ?? defaultDelivery(task.days))
                   : undefined,
             });
           }}
@@ -146,6 +147,9 @@ export function GateSummary({
 }
 
 export function DeliveryOptions({
+  custom,
+  decimal,
+  editEstimate,
   task,
   plan,
   update,
@@ -155,6 +159,9 @@ export function DeliveryOptions({
   request,
   undoRepair,
 }: Props & {
+  custom?: number[];
+  decimal: (key: string) => DecimalDraft;
+  editEstimate: (field: "development" | "repair", amount: number) => void;
   request?: { index: number; profile?: number[] };
   undoRepair?: () => void;
   independent: boolean;
@@ -162,19 +169,11 @@ export function DeliveryOptions({
 }) {
   const { s } = usePlan();
   const d = task.delivery!;
-  const [custom, setCustom] = useState<{
-    revision: number;
-    profile: number[];
-  }>();
   const split = !!d.actual || independent;
+  const limits = estimateLimits(task.days, d.repair, split);
+  const repairDraft = decimal("repair");
   const patch = (change: Partial<Delivery>) =>
-    update({
-      ...task,
-      ...(split && change.repair !== undefined
-        ? { days: fmt(task.days - d.repair + change.repair) }
-        : {}),
-      delivery: { ...d, ...change },
-    });
+    update({ ...task, delivery: { ...d, ...change } });
   const warning = deliveryWarning(task, false);
   const development = fmt(task.days - d.repair);
   const percent = task.days ? fmt((100 * d.repair) / task.days) : 0;
@@ -213,33 +212,22 @@ export function DeliveryOptions({
           {split && (
             <label>
               开发投入（人日）
-              <input
-                type="number"
+              <DecimalInput
+                {...decimal("development")}
                 readOnly={!!d.actual}
-                required
-                min={0.01}
-                step={0.01}
-                max={fmt(3000 - d.repair)}
+                {...limits.development}
                 value={development || ""}
-                onChange={(e) =>
-                  update({ ...task, days: fmt(+e.target.value + d.repair) })
-                }
+                onValue={(v) => editEstimate("development", +v)}
               />
             </label>
           )}
           <label>
             修复预留（人日）
-            <input
-              type="number"
-              min={0}
-              max={
-                split
-                  ? fmt(3000 - development)
-                  : Math.max(0, fmt(task.days - 0.01))
-              }
-              step={0.01}
+            <DecimalInput
+              {...repairDraft}
+              {...limits.repair}
               value={d.repair}
-              onChange={(e) => patch({ repair: +e.target.value })}
+              onValue={(v) => editEstimate("repair", +v)}
             />
           </label>
           {!split && (
@@ -250,9 +238,22 @@ export function DeliveryOptions({
                   <button
                     type="button"
                     key={n}
-                    aria-pressed={d.repair === fmt((task.days * n) / 100)}
+                    disabled={decimal("days").invalidDraft !== undefined}
+                    aria-pressed={
+                      repairDraft.invalidDraft === undefined &&
+                      d.repair === fmt((task.days * n) / 100)
+                    }
                     onClick={() =>
-                      patch({ repair: fmt((task.days * n) / 100) })
+                      update(
+                        {
+                          ...task,
+                          delivery: {
+                            ...d,
+                            repair: fmt((task.days * n) / 100),
+                          },
+                        },
+                        "repair",
+                      )
                     }
                   >
                     {n}%
@@ -300,16 +301,13 @@ export function DeliveryOptions({
             <Select
               value={d.strategy}
               onChange={(e) => {
+                if (!checkDecimals(e.target.form)) return;
                 const strategy = e.target.value as Delivery["strategy"];
-                if (d.profile)
-                  setCustom({ revision: s.revision, profile: d.profile });
                 patch({
                   strategy,
                   profile:
                     strategy === "custom"
-                      ? custom?.revision === s.revision
-                        ? custom.profile
-                        : initialRepairs(task, s.data.calendar)
+                      ? (custom ?? initialRepairs(task, s.data.calendar))
                       : undefined,
                 });
               }}

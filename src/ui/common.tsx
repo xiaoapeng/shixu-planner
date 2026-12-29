@@ -21,8 +21,16 @@ export type View =
 import type { Filter } from "../domain/scheduleFilters";
 export type { Filter };
 export type Scale = "日" | "月" | "全局";
+export type DraftRecovery = {
+  pending?: () => void;
+  retry?: () => void;
+  reconcile: (confirmed: boolean) => boolean;
+};
 export type Ctx = {
+  day: string;
+  saving: boolean;
   saveError?: string;
+  clearSaveError: () => void;
   s: State;
   p: Project;
   m: Model;
@@ -37,6 +45,7 @@ export type Ctx = {
     mutate: (d: Data) => void,
     keep?: boolean,
     operation?: "publish" | "snapshot" | "restore",
+    recovery?: DraftRecovery,
   ) => Promise<boolean>;
   workAction: (
     input: import("../domain/execution").WorkAction,
@@ -73,13 +82,14 @@ export const Context = createContext<Ctx>(null!);
 export const usePlan = () => useContext(Context);
 export { api } from "./api";
 export function Avatar({ p, size = 26 }: { p?: Person; size?: number }) {
+  const plan = usePlan();
   return (
     <span
-      title={p?.name || "未指派"}
+      title={p ? (plan?.m.memberNames.get(p.id) ?? p.name) : "未指派"}
       className={"avatar c" + (p?.color ?? 7)}
       style={{ width: size, height: size, fontSize: Math.max(12, size * 0.46) }}
     >
-      {p?.name.slice(0, 1) || "?"}
+      {(p && Array.from(p.name)[0]) || "?"}
     </span>
   );
 }
@@ -112,6 +122,7 @@ export function Dialog({
   title,
   children,
   close,
+  pending,
   wide = false,
   planner = false,
   tabs,
@@ -119,12 +130,14 @@ export function Dialog({
   title: string;
   children: React.ReactNode;
   close: () => void;
+  pending?: boolean;
   wide?: boolean;
   planner?: boolean;
   tabs?: React.ReactNode;
 }) {
   const saveError = usePlan()?.saveError;
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPointer = useRef<number | null>(null);
   // Close before unmount so the browser can restore the invoking control.
   React.useLayoutEffect(() => {
     const d = ref.current!;
@@ -141,7 +154,13 @@ export function Dialog({
           </small>
         )}
       </div>
-      <button type="button" className="icon" onClick={close} aria-label="关闭">
+      <button
+        type="button"
+        className="icon"
+        disabled={pending}
+        onClick={close}
+        aria-label="关闭"
+      >
         <X />
       </button>
     </header>
@@ -151,12 +170,32 @@ export function Dialog({
       className={planner ? "planner" : wide ? "wide" : ""}
       ref={ref}
       aria-label={title}
+      aria-busy={pending || undefined}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if (!pending) close();
+      }}
+      onPointerDownCapture={(e) => {
+        backdropPointer.current =
+          e.isPrimary && e.button === 0 && e.target === e.currentTarget
+            ? e.pointerId
+            : null;
+      }}
+      onPointerUpCapture={(e) => {
+        if (
+          e.pointerId !== backdropPointer.current ||
+          e.target !== e.currentTarget
+        )
+          backdropPointer.current = null;
+      }}
+      onPointerCancelCapture={() => {
+        backdropPointer.current = null;
       }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        const outside =
+          backdropPointer.current !== null && e.target === e.currentTarget;
+        backdropPointer.current = null;
+        if (outside && !pending) close();
       }}
     >
       <div>
@@ -168,7 +207,13 @@ export function Dialog({
         ) : (
           heading
         )}
-        {children}
+        {pending === undefined ? (
+          children
+        ) : (
+          <fieldset className="dialogControls" disabled={pending}>
+            {children}
+          </fieldset>
+        )}
       </div>
     </dialog>
   );
@@ -293,7 +338,8 @@ export function useUndo(
   redo?: () => void,
   root?: React.RefObject<HTMLElement | null>,
 ) {
-  useEffect(() => {
+  // Install the matching shortcut in the same commit as the visible button.
+  React.useLayoutEffect(() => {
     if (!undo && !redo) return;
     const onKey = (e: KeyboardEvent) =>
       handleUndo(e, undo, redo, root?.current);

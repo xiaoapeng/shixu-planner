@@ -17,6 +17,9 @@ import {
 } from "../domain/plan";
 import { actionableConflict } from "../domain/conflictGroups";
 import { varianceLabel } from "../domain/timeline";
+import { compareVersionTrees, profileChanges } from "../domain/versionTree";
+import { workLabels } from "../domain/workLabels";
+import { releasedCapacityLabels } from "./taskLabels";
 import { dependencyRisks } from "../domain/dependencies";
 import { api, Dialog, Select, usePlan } from "./common";
 import type { Revision } from "./api";
@@ -110,7 +113,7 @@ export function Decisions() {
               >
                 {people.map((x) => (
                   <option value={x.id} key={x.id}>
-                    {x.name} · {count.get(x.id) ?? 0} 天超载
+                    {m.memberNames.get(x.id)} · {count.get(x.id) ?? 0} 天超载
                   </option>
                 ))}
               </Select>
@@ -193,7 +196,30 @@ export function Decisions() {
   );
 }
 
-function Diff({
+function curveDetails(
+  label: string,
+  days: number[],
+  before: (number | null)[] | undefined,
+  after: (number | null)[] | undefined,
+  missing = "默认",
+) {
+  if (!days.length) return null;
+  return (
+    <div>
+      {label}（人日） ·{" "}
+      {days
+        .slice(0, 3)
+        .map(
+          (day) =>
+            `第 ${day + 1} 个工作日 ${before?.[day] ?? missing} → ${after?.[day] ?? missing}`,
+        )
+        .join("、")}
+      {days.length > 3 && `，共 ${days.length} 天变化`}
+    </div>
+  );
+}
+
+const Diff = React.memo(function Diff({
   before,
   after,
   first,
@@ -208,13 +234,21 @@ function Diff({
     [before, after],
   );
   const ids = [...new Set([...a.items.keys(), ...b.items.keys()])];
-  function describe(m: Model, id: string) {
+  const tree = useMemo(
+    () => compareVersionTrees(before.projects, after.projects),
+    [before, after],
+  );
+  const [oldLabels, newLabels] = useMemo(
+    () => [workLabels(before), workLabels(after)],
+    [before, after],
+  );
+  function describe(m: Model, id: string, showRate: boolean) {
     const i = m.items.get(id);
     if (!i) return "—";
     const t = i.task;
     const ref = i.project.review?.baseline ?? i.project.review?.original;
     return [
-      m.people.get(t.owner)?.name || "未指派",
+      m.memberNames.get(t.owner) || "未指派",
       ...(t.role ? [t.role] : []),
       i.overhead
         ? "公共投入 " + t.days + " 人日"
@@ -227,6 +261,7 @@ function Diff({
                 t.waitDays +
                 (t.waitUnit === "work" ? " 个工作日" : " 个自然日")
               : t.days + " 人日",
+      ...(showRate && !t.mode && !i.overhead ? [t.rate + " 人日/工作日"] : []),
       t.start || "未排期",
       t.actual ? "实际 " + t.actual : forecastDue(t, i.end) || "待定",
       ...(ref ? ["项目基线 V" + ref] : []),
@@ -244,6 +279,12 @@ function Diff({
               t.delivery.testDays +
               (t.delivery.unit === "work" ? " 工作日" : " 自然日"),
             "修复预留 " + t.delivery.repair + " 人日",
+            {
+              parallel: "测试期间修复",
+              after: "测试后集中修复",
+              custom: "自定义修复波形",
+            }[t.delivery.strategy],
+            ...releasedCapacityLabels(t.delivery),
             ...(t.delivery.repairing ? ["修复中"] : []),
           ]
         : []),
@@ -252,6 +293,14 @@ function Diff({
   const rows = ids.map((id) => {
     const l = a.items.get(id),
       r = b.items.get(id);
+    const order = tree.reordered.get(id);
+    const oldKind = l?.task.kind || "L3",
+      newKind = r?.task.kind || "L3";
+    const curve = profileChanges(l?.task.profile, r?.task.profile);
+    const repairs =
+      l && r && (l.task.delivery?.profile || r.task.delivery?.profile)
+        ? profileChanges(l.task.delivery?.profile, r.task.delivery?.profile)
+        : [];
     const diff = (x: unknown, y: unknown) =>
       JSON.stringify(x) !== JSON.stringify(y);
     const changes = !l
@@ -260,6 +309,8 @@ function Diff({
         ? ["移除"]
         : [
             l.task.name !== r.task.name && "改名",
+            oldKind !== newKind && `类型 ${oldKind} → ${newKind}`,
+            order && `同级顺序（保留项）第 ${order[0]} → 第 ${order[1]}`,
             l.project.id !== r.project.id && "项目",
             l.feature.id !== r.feature.id && "归属",
             l.task.owner !== r.task.owner && "负责人",
@@ -280,7 +331,8 @@ function Diff({
               (r.project.review?.baseline ?? r.project.review?.original) &&
               "项目基线",
             l.end !== r.end && "预计交期",
-            diff(l.slots, r.slots) && "投入",
+            curve.length ? "投入曲线" : diff(l.slots, r.slots) && "投入",
+            repairs.length > 0 && "修复曲线",
             l.task.description !== r.task.description && "描述",
             diff(l.task.skills, r.task.skills) && "技能",
             diff(l.task.predecessors, r.task.predecessors) && "前置",
@@ -291,30 +343,34 @@ function Diff({
           ].filter(Boolean);
     const from = l && forecastDue(l.task, l.end),
       to = r && forecastDue(r.task, r.end);
+    const oldLabel = oldLabels.get(id),
+      newLabel = newLabels.get(id);
     return {
       id,
-      i: (r ?? l)!,
+      path: newLabel?.path ?? oldLabel?.path ?? (r ?? l)!.task.name,
+      oldPath:
+        oldLabel &&
+        newLabel &&
+        (oldLabel.parent !== newLabel.parent || l?.task.name !== r?.task.name)
+          ? oldLabel.path
+          : undefined,
+      showRate: l?.task.rate !== r?.task.rate,
       changes,
+      curve: l && r ? curve : [],
+      repairs,
       variance:
         from !== to ? varianceLabel(compareDue(from, to, after.calendar)) : "",
     };
   });
   const changed = rows.filter((x) => x.changes.length);
-  const metadata = (d: Data) =>
-    d.projects.map((p) => ({
-      ...p,
-      rootTasks: undefined,
-      overheads: undefined,
-      features: p.features.map((f) => ({ ...f, tasks: undefined })),
-    }));
   const conditions = [
     "工作日历",
     "成员与可用量",
     "项目、阶段或汇总节点",
   ].filter(
     (_, i) =>
-      JSON.stringify([before.calendar, before.people, metadata(before)][i]) !==
-      JSON.stringify([after.calendar, after.people, metadata(after)][i]),
+      JSON.stringify([before.calendar, before.people, tree.before][i]) !==
+      JSON.stringify([after.calendar, after.people, tree.after][i]),
   );
   return (
     <div className="versionDiff">
@@ -329,23 +385,45 @@ function Diff({
         </button>
       </div>
       {conditions.length > 0 && <p>另有变化 · {conditions.join("、")}</p>}
-      {(all ? rows : changed).map(({ i, id, changes, variance }) => (
-        <article key={id}>
-          <b>{i.task.name}</b>{" "}
-          <small>
-            {i.project.name} · {changes.join("、") || "无变化"}
-          </small>
-          <div>原　{describe(a, id)}</div>
-          <div>新　{describe(b, id)}</div>
-          <small>
-            {Object.hasOwn(first, id) && "首次手动填写的交期 " + first[id]}
-            {variance && " · " + variance + "（按右侧版本日历）"}
-          </small>
-        </article>
-      ))}
+      {(all ? rows : changed).map(
+        ({
+          path,
+          oldPath,
+          id,
+          changes,
+          variance,
+          curve,
+          repairs,
+          showRate,
+        }) => (
+          <article key={id}>
+            <b>{path}</b> <small>{changes.join("、") || "无变化"}</small>
+            {oldPath && <div>原路径　{oldPath}</div>}
+            <div>原　{describe(a, id, showRate)}</div>
+            <div>新　{describe(b, id, showRate)}</div>
+            {curveDetails(
+              "开发逐日投入",
+              curve,
+              a.items.get(id)?.task.profile,
+              b.items.get(id)?.task.profile,
+            )}
+            {curveDetails(
+              "修复逐日投入",
+              repairs,
+              a.items.get(id)?.task.delivery?.profile,
+              b.items.get(id)?.task.delivery?.profile,
+              "无自定义值",
+            )}
+            <small>
+              {Object.hasOwn(first, id) && "首次手动填写的交期 " + first[id]}
+              {variance && " · " + variance + "（按右侧版本日历）"}
+            </small>
+          </article>
+        ),
+      )}
     </div>
   );
-}
+});
 const versionPageSize = 50;
 function mergeVersions(current: Revision[], page: Revision[]) {
   const byRevision = new Map(current.map((x) => [x.revision, x]));
@@ -353,8 +431,9 @@ function mergeVersions(current: Revision[], page: Revision[]) {
   return [...byRevision.values()].sort((a, b) => b.revision - a.revision);
 }
 export function Versions() {
-  const { s, open, change, manager } = usePlan();
+  const { s, open, change, manager, saving } = usePlan();
   const [list, setList] = useState<{
+    groupRevision: number;
     versions: Revision[];
     firstBaselines: Record<string, string>;
     cursor?: number;
@@ -368,47 +447,57 @@ export function Versions() {
     before: Data;
     after: Data;
   }>();
-  const [error, fail] = useState(""),
-    [reason, setReason] = useState(""),
-    [busy, wait] = useState(false);
-  const [retry, refresh] = useState(0);
+  const [listError, setListError] = useState(""),
+    [pageError, setPageError] = useState<{ cursor: number; message: string }>(),
+    [pairError, setPairError] = useState<{
+      a: number;
+      b: number;
+      message: string;
+    }>(),
+    [reason, setReason] = useState("");
+  const [listRetry, refreshList] = useState(0);
+  const [pairRetry, refreshPair] = useState(0);
   const [reviewVersion, reviewAt] = useState(s.revision);
+  const [reviewRequest, requestReview] = useState<number>();
   const stale = !!reason && reviewVersion !== s.revision;
+  const checking = stale && reviewRequest === s.revision;
   const group = s.id;
   useEffect(() => {
     let live = true;
     api("versions", { group, limit: versionPageSize })
       .then((x) => {
-        if (live)
-          setList((old) => {
-            // A collaborator may add versions while we compare older snapshots.
-            // Retain both selections, filling any gap from the new page boundary.
-            const overlap =
-              old &&
-              x.versions.some((v) => v.revision === old.versions[0]?.revision);
-            return {
-              firstBaselines: x.firstBaselines,
-              versions: mergeVersions(old?.versions ?? [], x.versions),
-              cursor: overlap
-                ? old.cursor
-                : x.hasMore
-                  ? x.versions.at(-1)?.revision
-                  : undefined,
-            };
-          });
+        if (!live) return;
+        setListError("");
+        setList((old) => {
+          // A collaborator may add versions while we compare older snapshots.
+          // Retain both selections, filling any gap from the new page boundary.
+          const overlap =
+            old &&
+            x.versions.some((v) => v.revision === old.versions[0]?.revision);
+          return {
+            groupRevision: s.revision,
+            firstBaselines: x.firstBaselines,
+            versions: mergeVersions(old?.versions ?? [], x.versions),
+            cursor: overlap
+              ? old.cursor
+              : x.hasMore
+                ? x.versions.at(-1)?.revision
+                : undefined,
+          };
+        });
       })
       .catch((e) => {
-        if (live) fail(e.message);
+        if (live) setListError(e.message);
       });
     return () => {
       live = false;
     };
-  }, [group, s.revision, retry]);
+  }, [group, s.revision, listRetry]);
   async function loadEarlier() {
     const beforeRevision = list?.cursor;
     if (!beforeRevision || loadingMore) return;
     setLoadingMore(true);
-    fail("");
+    setPageError(undefined);
     try {
       const page = await api("versions", {
         group,
@@ -425,7 +514,10 @@ export function Versions() {
           : old,
       );
     } catch (e) {
-      fail(e instanceof Error ? e.message : "未能读取更早版本");
+      setPageError({
+        cursor: beforeRevision,
+        message: e instanceof Error ? e.message : "未能读取更早版本",
+      });
     } finally {
       setLoadingMore(false);
     }
@@ -433,24 +525,40 @@ export function Versions() {
   const versions = list?.versions ?? [];
   const a = left ?? versions[1]?.revision ?? versions[0]?.revision,
     b = right ?? versions[0]?.revision;
+  const comparisonFailed = pairError && pairError.a === a && pairError.b === b;
+  // A feedback or membership update can advance the group without producing
+  // a plan snapshot. Check the latest list request, not its first snapshot ID.
+  const currentList = list?.groupRevision === s.revision && !listError;
+  const selectedPair = pair?.a === a && pair?.b === b && !comparisonFailed;
+  const ready = currentList && (!versions.length || selectedPair);
+  if (checking && ready && left === undefined && right === undefined)
+    reviewAt(s.revision);
   useEffect(() => {
     if (a === undefined || b === undefined) return;
     let live = true;
     Promise.all([a, b].map((revision) => api("version", { group, revision })))
       .then(([l, r]) => {
-        if (live) setPair({ a, b, before: l.data, after: r.data });
+        if (!live) return;
+        setPairError(undefined);
+        setPair({ a, b, before: l.data, after: r.data });
       })
       .catch((e) => {
-        if (live) fail(e.message);
+        if (live) setPairError({ a, b, message: e.message });
       });
     return () => {
       live = false;
     };
-  }, [group, a, b, retry]);
+  }, [group, a, b, pairRetry]);
   const select = (label: string, value: number, set: (x: number) => void) => (
     <label>
       {label}
-      <Select value={value} onChange={(e) => set(+e.target.value)}>
+      <Select
+        value={value}
+        onChange={(e) => {
+          requestReview(undefined);
+          set(+e.target.value);
+        }}
+      >
         {versions.map((x) => (
           <option key={x.revision} value={x.revision}>
             V{x.revision} · {x.reason}
@@ -471,22 +579,16 @@ export function Versions() {
     </label>
   );
   return (
-    <Dialog
-      wide
-      title="历史版本与快照"
-      close={() => {
-        if (!busy) open();
-      }}
-    >
+    <Dialog wide title="历史版本与快照" pending={saving} close={() => open()}>
       <div className="body versions">
-        {error && (
+        {listError && (
           <div className="red" role="alert">
-            {error}{" "}
+            版本列表加载失败 · {listError}{" "}
             <button
               className="btn"
               onClick={() => {
-                fail("");
-                refresh(retry + 1);
+                setListError("");
+                refreshList(listRetry + 1);
               }}
             >
               重试
@@ -504,14 +606,42 @@ export function Versions() {
             {loadingMore ? "加载中…" : "加载更早版本"}
           </button>
         )}
-        {list && pair && pair.a === a && pair.b === b ? (
+        {pageError && pageError.cursor === list?.cursor && (
+          <div className="red" role="alert">
+            更早版本加载失败 · {pageError.message}。请重新点击「加载更早版本」。
+          </div>
+        )}
+        {comparisonFailed && (
+          <div className="red" role="alert">
+            V{a} 与 V{b} 对比失败 · {pairError.message}{" "}
+            <button
+              className="btn"
+              onClick={() => {
+                setPairError(undefined);
+                refreshPair(pairRetry + 1);
+              }}
+            >
+              重试
+            </button>
+          </div>
+        )}
+        {currentList &&
+          versions.length > 0 &&
+          versions[0].revision < s.revision && (
+            <small>
+              工作组已更新至 V{s.revision}，最新计划快照仍为 V
+              {versions[0].revision}。
+            </small>
+          )}
+        {list && pair && selectedPair && (!checking || currentList) ? (
           <Diff
             before={pair.before}
             after={pair.after}
             first={list.firstBaselines}
           />
         ) : (
-          !error && (
+          !comparisonFailed &&
+          !listError && (
             <small>
               {list && !versions.length ? "暂无版本记录" : "正在读取版本…"}
             </small>
@@ -526,17 +656,23 @@ export function Versions() {
           {stale && (
             <button
               className="btn"
+              disabled={saving || checking}
               onClick={() => {
                 L(undefined);
                 R(undefined);
-                reviewAt(s.revision);
+                requestReview(s.revision);
               }}
             >
-              已更新，核对 V{s.revision}
+              {!checking
+                ? "已更新，核对 V" + s.revision
+                : listError || comparisonFailed
+                  ? "核对未完成，请重试"
+                  : "正在读取最新计划…"}
             </button>
           )}
           <input
             aria-label="评审结论"
+            disabled={saving}
             maxLength={100}
             placeholder={"为正式计划 V" + s.revision + " 记录评审结论"}
             value={reason}
@@ -547,12 +683,8 @@ export function Versions() {
           />
           <button
             className="primary"
-            disabled={!reason.trim() || busy || stale}
-            onClick={async () => {
-              wait(true);
-              await change(reason.trim(), () => {}, false, "snapshot");
-              wait(false);
-            }}
+            disabled={!reason.trim() || saving || stale || !ready}
+            onClick={() => change(reason.trim(), () => {}, false, "snapshot")}
           >
             保存评审快照
           </button>

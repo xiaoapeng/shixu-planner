@@ -17,7 +17,12 @@ import {
   type PhaseLimit,
   type Task,
 } from "./plan.ts";
-import { developmentCents, minimumTail, reserved } from "./delivery.ts";
+import {
+  developmentCents,
+  minimumTail,
+  repairSearch,
+  reserved,
+} from "./delivery.ts";
 import { normalized } from "./staffing.ts";
 
 type Match = {
@@ -69,12 +74,20 @@ export function batchCapacity(data: Data, memberIds: readonly string[]) {
     // Capacity only decreases during a preview. Skip already exhausted days
     // when placing independent items with the same earliest starting date.
     const cursor = new Map<string, string>();
+    const windows = person.windows
+      .filter((w) => w.rate)
+      .sort((a, b) => a.from.localeCompare(b.from));
+    const last = person.rate ? "2099-12-31" : (windows.at(-1)?.to ?? "");
     function first(from: string, before?: string) {
-      const start = cursor.get(from) ?? from;
+      let start = cursor.get(from) ?? from;
       if (!start || (before && start >= before)) return "";
-      if (!person.rate && !person.windows.some((w) => w.rate && w.to >= start))
-        return "";
-      for (const day of workingDays(start, calendar)) {
+      if (!person.rate) {
+        const next = windows.find((w) => w.to >= start);
+        if (!next) return "";
+        if (start < next.from) start = next.from;
+      }
+      for (const day of workingDays(start, calendar, Infinity)) {
+        if (day > last) break;
         if (before && day >= before) return "";
         if (free(day)) {
           cursor.set(from, day);
@@ -84,7 +97,7 @@ export function batchCapacity(data: Data, memberIds: readonly string[]) {
       cursor.set(from, "");
       return "";
     }
-    return { person, skills, normal, bonus, claims, free, first };
+    return { person, skills, normal, bonus, claims, free, first, last };
   }
   const ids = [...new Set(memberIds)];
   const members = ids.flatMap((id) => {
@@ -236,15 +249,53 @@ export function batchCapacity(data: Data, memberIds: readonly string[]) {
         anchors.set(end, earliest);
         if (earliest > anchor) anchor = earliest;
       }
-      const start = member.first(anchor, best?.fit.end);
+      let start = member.first(anchor, best?.fit.end);
       if (!start) continue;
-      const fit = allocate(
-        { ...task, start },
-        calendar,
-        member.free,
-        undefined,
-        closing,
-      );
+      const place = (date: string) =>
+        allocate(
+          { ...task, start: date },
+          calendar,
+          member.free,
+          undefined,
+          closing,
+        );
+      let fit = place(start);
+      if (!fit) {
+        // The cap limits the task's span, not how long it may wait to start.
+        // Scan once, keeping the shortest suffix with enough development
+        // capacity. A longer suffix cannot leave more room for the repair tail.
+        const forecast = task.delivery
+          ? repairSearch(
+              task,
+              workingDays(start, calendar, Infinity),
+              Infinity,
+              member.free,
+            )
+          : null;
+        const dates: string[] = [];
+        const loads: number[] = [];
+        let left = 0,
+          sum = 0;
+        for (const day of workingDays(start, calendar, Infinity)) {
+          if (day > member.last || (best && day >= best.fit.end)) break;
+          const load = Math.min(daily, cents(member.free(day)));
+          dates.push(day);
+          loads.push(load);
+          sum += load;
+          while (
+            dates.length - left > MAX_WORKDAYS ||
+            sum - loads[left] >= needed
+          )
+            sum -= loads[left++];
+          if (!load || sum < needed || !left) continue;
+          const remaining = MAX_WORKDAYS - (dates.length - left);
+          const end = forecast ? forecast(dates.length - 1, remaining) : day;
+          if (!end || end < closing) continue;
+          start = dates[left];
+          fit = place(start);
+          break;
+        }
+      }
       if (!fit || (best && fit.end >= best.fit.end)) continue;
       best = { candidate, start, fit };
       if (fit.end === ideal || fit.end === closing) break;

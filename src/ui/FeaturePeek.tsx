@@ -345,7 +345,7 @@ function SavedFeature({
             return (
               <span key={id}>
                 <Avatar p={person} size={23} />
-                {person?.name || "未指派"}
+                {m.memberNames.get(id) || "未指派"}
               </span>
             );
           })}
@@ -441,7 +441,7 @@ function Booking({
         <div className="peekBookingHead">
           <FeatureLink node={node} />
           <span>
-            {taskOwner(task, m.people.get(task.owner)?.name)} ·{" "}
+            {taskOwner(task, m.memberNames.get(task.owner))} ·{" "}
             {taskMeasure(task)}
           </span>
         </div>

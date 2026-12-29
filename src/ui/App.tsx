@@ -49,7 +49,8 @@ import {
   type Project,
   week,
 } from "../domain/plan";
-import { today } from "../runtime";
+import { useBeijingDay } from "./useBeijingDay";
+import { today, uid } from "../runtime";
 import {
   Context,
   api,
@@ -61,12 +62,20 @@ import {
   type Popup,
   type View,
   type Ctx,
+  type DraftRecovery,
   type Filter,
   type Scale,
 } from "./common";
 import { overheadItem } from "../domain/overhead";
 import { readRoute, resolveProject, routePath, type Route } from "./navigation";
 import { subscribePlan } from "./sync";
+import { pollPlan } from "./api";
+import {
+  confirmPlanWrite,
+  pendingSaveMatcher,
+  readForConfirmation,
+  UnconfirmedSave,
+} from "./planSave";
 import { ProjectReview } from "./ProjectReview";
 import { Schedule } from "./Schedule";
 import { People, Calendar, ProjectPeople } from "./Reports";
@@ -196,7 +205,7 @@ function Top({
   );
 }
 function ProjectHead() {
-  const { s, p, edit, manager, view, open, project, setView, m, notify } =
+  const { s, p, day, edit, manager, view, open, project, setView, m, notify } =
     usePlan();
   const [menu, set] = useState(false);
   const projectButton = usePopupEscape(menu, () => set(false));
@@ -264,9 +273,9 @@ function ProjectHead() {
           >
             {p.review?.actual
               ? "已交付"
-              : today() < p.from
+              : day < p.from
                 ? "未开始"
-                : today() > p.to
+                : day > p.to
                   ? "已到期"
                   : "进行中"}
           </span>
@@ -417,13 +426,45 @@ function protectedState(data: Data) {
   ]);
 }
 
+// A notification expiring should not re-render the whole plan. Read the
+// live undo step here so a newer version can still remove a stale action.
+function Toast({ ref }: { ref: React.Ref<(text: string) => void> }) {
+  const { undoable, undo, redo } = usePlan();
+  const [message, setMessage] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const show = React.useCallback((text: string) => {
+    clearTimeout(timer.current);
+    setMessage(text);
+    if (text) timer.current = setTimeout(() => setMessage(""), 4800);
+  }, []);
+  React.useImperativeHandle(ref, () => show, [show]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const replay = undoable ? undo : redo;
+  if (!message) return null;
+  return (
+    <div className="toast" role="status" onClick={() => show("")}>
+      {message}
+      {replay && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            replay();
+          }}
+        >
+          {undoable ? "撤销" : "重做"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   useSessionNavigation();
+  const day = useBeijingDay();
   const [s, setS] = useState<State | null>(null),
     [pid, setPid] = useState(""),
     [view, setScreen] = useState<View>("时间轴"),
     [modal, setModal] = useState<Popup>({ kind: "" }),
-    [msg, tell] = useState(""),
     [fail, setFail] = useState(""),
     [choose, setChoose] = useState(false);
   const [months, swap] = useState(false),
@@ -442,14 +483,26 @@ export default function App() {
   const clearFocus = React.useCallback(() => highlight(""), []);
   const busy = useRef(false),
     epoch = useRef(0),
-    timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    toast = useRef<((text: string) => void) | null>(null),
     pendingRefresh = useRef(false),
-    refreshing = useRef(false);
+    refreshing = useRef<AbortController | null>(null);
+  function cancelPoll() {
+    refreshing.current?.abort();
+    refreshing.current = null;
+  }
+  function advanceEpoch() {
+    // A superseded read must not hold the next version's refresh queue.
+    cancelPoll();
+    return ++epoch.current;
+  }
+  useEffect(() => cancelPoll, []);
   const now = useRef<State | null>(null);
   const session = useSessionGuard(now, (latest) => {
+    advanceEpoch();
+    pendingRefresh.current = false;
     receive(latest);
     setSaveError("");
-    tell("");
+    notify("");
   });
   const [updates, setUpdates] = useState<string[]>([]);
   const burst = useRef<{
@@ -481,23 +534,35 @@ export default function App() {
     };
   }
   const [calendarDirty, setCalendarDirty] = useState(false);
+  const discardCalendar = useRef<(() => void) | null>(null);
   // A response belongs to the picker that started it, even on re-opening.
   const activeModal = useRef(modal);
+  type PendingWrite = {
+    modal: Popup;
+    writeId: string;
+    matches: (latest: State) => boolean;
+    recovery?: DraftRecovery;
+    replay?: "undo" | "redo";
+    stepAfterSave: (latest: State) => SavedStep | null;
+  };
+  const uncertain = useRef<PendingWrite[]>([]);
   React.useLayoutEffect(() => {
     activeModal.current = modal;
+    // Page drafts and undo/redo survive opening an unrelated dialog.
+    uncertain.current = uncertain.current.filter(
+      (attempt) => !attempt.modal.kind,
+    );
   }, [modal]);
   const m = useMemo(
     () => analyze(s?.data || { projects: [], people: [], calendar: {} }),
-    [s],
+    [s?.data],
   );
   const p =
     s?.data.projects.find((x) => x.id === pid) || s?.data.projects[0] || blank;
   const [review, showReview] = useState<Review | null>(null);
   const [saveError, setSaveError] = useState("");
   function notify(t: string) {
-    clearTimeout(timer.current);
-    tell(t);
-    timer.current = setTimeout(() => tell(""), 4800);
+    toast.current?.(t);
   }
   function open(kind = "", id?: string, sub?: string, at?: string) {
     if (busy.current) return;
@@ -517,6 +582,50 @@ export default function App() {
     setModal({ kind, id, sub, at });
   }
   function receive(x: State) {
+    if (x.id !== now.current?.id || x.me.id !== now.current?.me.id) {
+      // A poll may have started in the old group while the picker was loading.
+      cancelPoll();
+      pendingRefresh.current = false;
+    }
+    // Any attempt against this revision could have committed first.
+    const pending =
+      uncertain.current.find(
+        (attempt) => attempt.writeId === x.confirmedWrite,
+      ) ?? uncertain.current.at(-1);
+    let confirmed = false;
+    if (
+      pending &&
+      (x.id !== now.current?.id ||
+        x.me.id !== now.current?.me.id ||
+        x.revision !== now.current?.revision)
+    ) {
+      uncertain.current = [];
+      if (
+        (pending.modal === activeModal.current || !pending.modal.kind) &&
+        x.id === now.current?.id &&
+        x.me.id === now.current.me.id
+      ) {
+        confirmed = pending.matches(x);
+        if (pending.replay) {
+          if (confirmed)
+            notify(
+              pending.replay === "undo"
+                ? "已核对，已撤销上次修改"
+                : "已核对，已重做上次修改",
+            );
+        } else if (pending.recovery) {
+          const unchanged = pending.recovery.reconcile(confirmed);
+          if (pending.modal.kind)
+            setSaveError(
+              confirmed ? "" : "工作组已更新，请核对最新计划和本地草稿。",
+            );
+          if (confirmed && unchanged) {
+            if (pending.modal.kind) setModal({ kind: "" });
+            notify("已核对，上次修改已保存");
+          } else if (confirmed) notify("上次修改已保存，请核对后续编辑");
+        }
+      }
+    }
     if (
       now.current?.me.id !== x.me.id ||
       now.current?.id !== x.id ||
@@ -524,20 +633,21 @@ export default function App() {
     ) {
       clearBurst();
       setUpdates([]);
-      tell("");
+      notify("");
     }
     if (
       now.current?.revision !== x.revision ||
       now.current.id !== x.id ||
       now.current.me.id !== x.me.id
     )
-      prev(null);
+      prev(confirmed && pending ? pending.stepAfterSave(x) : null);
     if (now.current && now.current.me.id !== x.me.id) {
       setModal({ kind: "" });
     }
     now.current = x;
     setS(x);
     off(false);
+    return confirmed;
   }
   function setAnchor(d: string, count = 0) {
     anchorAt(d);
@@ -581,7 +691,7 @@ export default function App() {
       return false;
     }
     if (calendarDirty && !(await leaveCalendar())) return false;
-    const ticket = ++epoch.current;
+    const ticket = advanceEpoch();
     const x = await api(join ? "join" : "read", { group: id });
     if (ticket !== epoch.current || activeModal.current !== modal) return false;
     const selected = resolveProject(x.data.projects, route?.project ?? "");
@@ -623,7 +733,8 @@ export default function App() {
       setFail(e instanceof Error ? e.message : "无法打开项目");
     }
   }
-  const linked = useRef(false);
+  const position = useRef<number | null>(null);
+  const navigating = useRef(false);
   const group = s?.id;
   useEffect(() => {
     if (!group) return;
@@ -632,11 +743,26 @@ export default function App() {
       project: p.id,
       view,
     });
-    if (location.pathname + location.search !== path) {
-      if (linked.current) history.pushState(history.state, "", path);
-      else history.replaceState(history.state, "", path);
+    if (position.current === null) {
+      position.current = Number.isSafeInteger(history.state?.sxIndex)
+        ? history.state.sxIndex
+        : 0;
+      history.replaceState(
+        { ...history.state, sxIndex: position.current },
+        "",
+        path,
+      );
+    } else if (
+      !navigating.current &&
+      location.pathname + location.search !== path
+    ) {
+      position.current++;
+      history.pushState(
+        { ...history.state, sxIndex: position.current },
+        "",
+        path,
+      );
     }
-    linked.current = true;
     document.title = [p.id ? p.name : "", view, "时序"]
       .filter(Boolean)
       .join(" · ");
@@ -646,34 +772,58 @@ export default function App() {
       location.reload();
       return;
     }
+    const currentPath = routePath({ group: s.id, project: p.id, view });
+    // Returning to the original entry after cancelling a traversal also
+    // fires popstate. Leave focus, scroll and the draft untouched.
     if (
+      navigating.current ||
+      (history.state?.sxIndex === position.current &&
+        location.pathname + location.search === currentPath)
+    )
+      return;
+    navigating.current = true;
+    const stay =
       busy.current ||
       session.locked.current ||
       (document.querySelector("[data-draft]") &&
-        !(await confirmDiscard("离开当前页面后，未保存的修改将丢失。")))
-    ) {
-      history.pushState(
-        history.state,
-        "",
-        routePath({ group: s.id, project: p.id, view }),
-      );
+        !(await confirmDiscard("离开当前页面后，未保存的修改将丢失。")));
+    navigating.current = false;
+    const target = history.state?.sxIndex;
+    if (stay) {
+      if (
+        position.current !== null &&
+        Number.isSafeInteger(target) &&
+        target !== position.current
+      )
+        history.go(position.current - target);
+      else
+        history.replaceState(
+          { ...history.state, sxIndex: position.current },
+          "",
+          currentPath,
+        );
       return;
     }
+    if (Number.isSafeInteger(target)) position.current = target;
+    // A multi-entry traversal can land on the same calendar without
+    // unmounting it. Discard the draft and its local undo stack together.
+    if (calendarDirty) discardCalendar.current?.();
+    try {
+      const route = readRoute(location.search);
+      if (route.group === s.id) {
+        const id = resolveProject(s.data.projects, route.project);
+        if (id !== p.id) project(id);
+        showView(route.view);
+        return;
+      }
+    } catch {
+      // An invalid destination needs the same full reload as a new group.
+    }
+    // Only bypass beforeunload when leaving this document after confirmation.
     document
       .querySelectorAll("[data-draft]")
       .forEach((element) => element.removeAttribute("data-draft"));
-    try {
-      const route = readRoute(location.search);
-      if (route.group !== s.id) {
-        location.reload();
-        return;
-      }
-      const id = resolveProject(s.data.projects, route.project);
-      if (id !== p.id) project(id);
-      showView(route.view);
-    } catch {
-      location.reload();
-    }
+    location.reload();
   });
   useEffect(() => {
     const restore = () => onHistory();
@@ -721,18 +871,24 @@ export default function App() {
       pendingRefresh.current = true;
       return;
     }
-    refreshing.current = true;
+    const request = new AbortController();
+    refreshing.current = request;
+    pendingRefresh.current = false;
     const ticket = epoch.current;
     try {
-      const newer = await api("poll", {
-        group: x.id,
-        revision: x.revision,
-        viewer: x.me.id,
-        admin: x.admin,
-        setup: x.setup,
-      });
+      const newer = await pollPlan(
+        {
+          group: x.id,
+          revision: x.revision,
+          viewer: x.me.id,
+          admin: x.admin,
+          setup: x.setup,
+        },
+        request,
+      );
       if (
         session.locked.current ||
+        refreshing.current !== request ||
         ticket !== epoch.current ||
         busy.current ||
         x !== now.current
@@ -740,7 +896,8 @@ export default function App() {
         return;
       off(false);
       if (!("same" in newer)) {
-        receive(newer);
+        // A recovered local save already has a more specific notice.
+        if (receive(newer)) return;
         if (newer.revision !== x.revision && newer.me.id === x.me.id) {
           if (newer.work?.person !== x.work?.person)
             notify(
@@ -754,6 +911,7 @@ export default function App() {
         }
       }
     } catch (e) {
+      if (refreshing.current !== request) return;
       if (
         ticket === epoch.current &&
         x === now.current &&
@@ -768,8 +926,10 @@ export default function App() {
       }
       if (ticket === epoch.current && x === now.current) off(true);
     } finally {
-      refreshing.current = false;
-      flushRefresh();
+      if (refreshing.current === request) {
+        refreshing.current = null;
+        flushRefresh();
+      }
     }
   }
   function flushRefresh() {
@@ -853,6 +1013,9 @@ export default function App() {
   }
   const { manager } = s.me,
     edit = manager || s.me.projects.includes(p.id);
+  function superseded() {
+    return session.locked.current || now.current !== s;
+  }
   async function workAction(input: WorkAction) {
     if (busy.current) return false;
     const current = now.current;
@@ -866,7 +1029,7 @@ export default function App() {
     }
     busy.current = true;
     saveFlag(true);
-    epoch.current++;
+    advanceEpoch();
     setSaveError("");
     try {
       const { op, ...fields } = input;
@@ -875,6 +1038,7 @@ export default function App() {
         group: current.id,
         viewer: current.me.id,
       });
+      if (superseded()) return false;
       receive(updated);
       prev(null);
       if (input.op !== "logEffort") setModal({ kind: "" });
@@ -897,7 +1061,12 @@ export default function App() {
       );
       return true;
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "未能保存，请重试");
+      if (superseded()) return false;
+      setSaveError(
+        e instanceof Error && "status" in e && Number(e.status) < 500
+          ? e.message
+          : "暂时无法确认保存结果，请先核对最新记录，避免重复提交。",
+      );
       pendingRefresh.current = true;
       return false;
     } finally {
@@ -911,6 +1080,7 @@ export default function App() {
     mutate: (data: Data) => void,
     keep = false,
     operation?: "undo" | "redo" | "publish" | "snapshot" | "restore",
+    recovery?: DraftRecovery,
   ) => {
     if (busy.current) return false;
     if (now.current !== s) {
@@ -919,8 +1089,39 @@ export default function App() {
     }
     busy.current = true;
     saveFlag(true);
-    epoch.current++;
+    advanceEpoch();
+    let sent: { data: Data; action: string; writeId: string } | undefined;
+    let reversible = false;
+    const stepAfterSave = (latest: State): SavedStep | null => {
+      if (
+        !reversible ||
+        latest.id !== s.id ||
+        latest.me.id !== s.me.id ||
+        latest.revision !== s.revision + 1
+      )
+        return null;
+      return {
+        rev: latest.revision,
+        data: s.data,
+        direction: operation === "undo" ? "redo" : "undo",
+        canRepeat:
+          (!operation || operation === "redo") &&
+          protectedState(s.data) === protectedState(latest.data),
+      };
+    };
     try {
+      // While offline even the first verification can fail. A manual
+      // retry must check the original revision before replaying a mutation.
+      if (uncertain.current.length) {
+        const latest = await readForConfirmation(s);
+        if (superseded()) return false;
+        if (latest.me.id !== s.me.id || latest.revision !== s.revision) {
+          receive(latest);
+          return false;
+        }
+        // The earlier request can still win the race after this read.
+        // Keep its submitted draft until the revision actually changes.
+      }
       const data = structuredClone(s.data);
       setSaveError("");
       mutate(data);
@@ -1003,23 +1204,15 @@ export default function App() {
           }
         }
       }
-      const record = { group: s.id, revision: s.revision, reason: action };
-      const x =
-        operation === "publish"
-          ? await api("publish", { ...record, data })
-          : operation === "snapshot"
-            ? await api("snapshot", record)
-            : await api("save", {
-                viewer: s.me.id,
-                ...(operation === "restore" ? { restorePlan: true } : {}),
-                ...(restoreDeleted ? { restoreDeleted: true } : {}),
-                group: s.id,
-                data,
-                revision: s.revision,
-                action,
-              });
-      // The first project commitment is permanent. Do not offer an undo
-      // which would remove its snapshot reference.
+      const writer = { viewer: s.me.id, writeId: uid() };
+      const record = {
+        ...writer,
+        group: s.id,
+        revision: s.revision,
+        reason: action,
+      };
+      // Both immediate and delayed confirmations must respect the same
+      // protection and permanent first-baseline rules.
       const lockedBaseline = data.projects.some((p) => {
         const before = s.data.projects.find((q) => q.id === p.id)?.review;
         return (
@@ -1027,27 +1220,46 @@ export default function App() {
           (p.review?.baseline && !before?.baseline)
         );
       });
-      receive(x);
-      const undoing = operation === "undo";
-      const remember =
-        x.id === s.id &&
-        x.me.id === s.me.id &&
+      reversible =
         operation !== "snapshot" &&
         !irreversible &&
         !lockedBaseline &&
-        (!undoing || previous?.canRepeat);
-      prev(
-        remember
-          ? {
-              rev: x.revision,
-              data: s.data,
-              direction: undoing ? "redo" : "undo",
-              canRepeat:
-                (!operation || operation === "redo") &&
-                protectedState(s.data) === protectedState(x.data),
-            }
-          : null,
+        (operation !== "undo" || !!previous?.canRepeat);
+      sent = {
+        data,
+        writeId: writer.writeId,
+        action: restoreDeleted
+          ? "撤销项目删除并恢复原授权"
+          : operation === "restore"
+            ? "恢复组数据"
+            : action,
+      };
+      const request =
+        operation === "publish"
+          ? api("publish", { ...record, data })
+          : operation === "snapshot"
+            ? api("snapshot", record)
+            : api("save", {
+                ...writer,
+                ...(operation === "restore" ? { restorePlan: true } : {}),
+                ...(restoreDeleted ? { restoreDeleted: true } : {}),
+                group: s.id,
+                data,
+                revision: s.revision,
+                action,
+              });
+      const x = await confirmPlanWrite(
+        request,
+        s,
+        data,
+        sent.action,
+        sent.writeId,
       );
+      if (superseded()) return false;
+      for (const attempt of uncertain.current) attempt.recovery?.retry?.();
+      uncertain.current = [];
+      receive(x);
+      prev(stepAfterSave(x));
       if (!keep) {
         document
           .querySelector("dialog [data-draft]")
@@ -1069,6 +1281,47 @@ export default function App() {
       );
       return true;
     } catch (e) {
+      if (superseded()) return false;
+      if (e instanceof UnconfirmedSave) {
+        const submitted = sent;
+        const replay =
+          reversible && (operation === "undo" || operation === "redo")
+            ? operation
+            : undefined;
+        // A newer snapshot was already compared by confirmPlanWrite.
+        // An unchanged revision can still precede a late commit.
+        if (
+          (replay || (recovery && !operation)) &&
+          submitted &&
+          !keep &&
+          (!e.latest ||
+            (e.latest.revision === s.revision && e.latest.me.id === s.me.id))
+        ) {
+          recovery?.pending?.();
+          uncertain.current.push({
+            modal,
+            writeId: submitted.writeId,
+            matches: pendingSaveMatcher(
+              s,
+              submitted.data,
+              submitted.action,
+              submitted.writeId,
+            ),
+            recovery,
+            replay,
+            stepAfterSave,
+          });
+        }
+        if (e.latest) receive(e.latest);
+        else {
+          off(true);
+          pendingRefresh.current = true;
+        }
+        if (modal.kind && (!e.latest || e.latest.me.id === s.me.id))
+          setSaveError(e.message);
+        notify(e.message);
+        return false;
+      }
       const reason = e instanceof Error ? e.message : "保存失败";
       if (modal.kind)
         setSaveError(
@@ -1085,9 +1338,12 @@ export default function App() {
         prev(null);
         // Keep mounted editor state while fetching the version it must reconcile.
         try {
-          receive(await api("read", { group: s.id }));
+          const latest = await readForConfirmation(s);
+          if (!superseded()) receive(latest);
         } catch {
+          if (superseded()) return false;
           off(true);
+          pendingRefresh.current = true;
           notify("无法同步最新版本，未提交的内容仍在当前页面。");
         }
       }
@@ -1118,7 +1374,10 @@ export default function App() {
     );
   }
   const ctx: Ctx = {
+    day,
+    saving,
     saveError,
+    clearSaveError: () => setSaveError(""),
     s,
     p,
     m,
@@ -1204,7 +1463,11 @@ export default function App() {
           ) : view === "人力管理" ? (
             <People />
           ) : view === "工作日历" ? (
-            <Calendar key={s.me.id} onDirty={setCalendarDirty} />
+            <Calendar
+              key={JSON.stringify([s.id, s.me.id])}
+              onDirty={setCalendarDirty}
+              discardRef={discardCalendar}
+            />
           ) : (
             <>
               <ProjectHead />
@@ -1223,7 +1486,7 @@ export default function App() {
               ) : view === "项目人力" ? (
                 <ProjectPeople key={p.id} />
               ) : (
-                <Schedule key={p.id} />
+                <Schedule key={JSON.stringify([s.id, s.me.id, p.id])} />
               )}
             </>
           )}
@@ -1231,21 +1494,7 @@ export default function App() {
       </div>
       {review && <ImpactDialog review={review} />}
       {modal.kind && <Modals key={[modal.kind, modal.id, modal.sub].join()} />}
-      {msg && (
-        <div className="toast" role="status" onClick={() => tell("")}>
-          {msg}
-          {step && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                replay();
-              }}
-            >
-              {undoable ? "撤销" : "重做"}
-            </button>
-          )}
-        </div>
-      )}
+      <Toast ref={toast} />
     </Context.Provider>
   );
 }

@@ -40,6 +40,43 @@ try {
       await p.close();
     }
   }
+  await check("拖选到弹窗外不关闭，点击遮罩与 Esc 仍可关闭", async (p) => {
+    const open = () => p.locator('[data-rel-row="at0"] .childName').click();
+    await open();
+    const input = p.locator('dialog[open] input[maxlength="80"]').first();
+    const b = await input.boundingBox();
+    await p.mouse.move(b.x + 10, b.y + b.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(1, b.y + b.height / 2, { steps: 10 });
+    await p.mouse.up();
+    assert.ok(await input.isVisible());
+    await p.mouse.click(1, 1);
+    await input.waitFor({ state: "hidden" });
+    await open();
+    await p.keyboard.press("Escape");
+    await input.waitFor({ state: "hidden" });
+  });
+  await check("取消前进和后退不改写历史顺序", async (p, btn) => {
+    await btn("特性树").click();
+    await btn("项目人力").click();
+    await p.goBack();
+    await p.locator('[data-tree-id="at0"] .childName').click();
+    const input = p.locator('dialog[open] input[maxlength="80"]').first();
+    await input.fill("保留前进后退草稿");
+    for (const direction of ["goForward", "goBack"]) {
+      await p[direction]();
+      await btn("继续编辑").click();
+      await p.waitForURL(/view=tree/);
+      assert.equal(await input.inputValue(), "保留前进后退草稿");
+    }
+    await btn("取消").click();
+    await btn("放弃修改").click();
+    await input.waitFor({ state: "hidden" });
+    await p.goForward();
+    await p.waitForURL(/view=effort/);
+    await p.goBack();
+    await p.waitForURL(/view=tree/);
+  });
   await check("当前工作组不重置视图", async (p, btn) => {
     await btn("月").click();
     await p.locator(".top .team").click();
@@ -50,6 +87,83 @@ try {
   await db.write(
     "INSERT INTO teams (id,name,revision,data,members,history) SELECT 'other','第二组',revision,data,members,history FROM teams WHERE id='demo'",
   );
+  await check("切组不等待旧轮询，旧响应不释放新组的在途请求", async (p) => {
+    const releaseOld = Promise.withResolvers();
+    const releaseNew = Promise.withResolvers();
+    const oldDone = Promise.withResolvers();
+    let polls = 0;
+    const poll = (group) =>
+      p.waitForRequest(
+        (req) =>
+          req.url().endsWith("/api/plan") &&
+          req.postDataJSON()?.op === "poll" &&
+          req.postDataJSON().group === group,
+      );
+    const focus = () =>
+      p.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await p.route("**/api/plan", async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.op !== "poll") return route.continue();
+      if (body.group === "demo") {
+        await releaseOld.promise;
+        try {
+          await route.fulfill({
+            status: 403,
+            json: { error: "旧组权限已变更" },
+          });
+        } catch {
+          // The client may already have cancelled the old request.
+        } finally {
+          oldDone.resolve();
+        }
+        return;
+      }
+      if (++polls === 1) await releaseNew.promise;
+      return route.continue();
+    });
+    try {
+      await Promise.all([poll("demo"), focus()]);
+      const previousSchedule = await p
+        .locator(".sheet .matrix")
+        .elementHandle();
+      await p.locator(".top .team").click();
+      const started = poll("other");
+      await p.locator("dialog .listRow").filter({ hasText: "第二组" }).click();
+      await p.waitForURL(/group=other/);
+      await p.locator(".sheet .matrix").waitFor();
+      assert.ok(
+        !(await previousSchedule.evaluate((el) => el.isConnected)),
+        "相同项目编号跨组时应重新挂载排期视图",
+      );
+      await focus();
+      await started;
+      await focus();
+      releaseOld.resolve();
+      await oldDone.promise;
+      await focus();
+      await p.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+      assert.equal(polls, 1);
+      const queued = p.waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/plan") &&
+          r.request().postDataJSON()?.op === "poll" &&
+          r.request().postDataJSON().group === "other" &&
+          polls === 2,
+      );
+      releaseNew.resolve();
+      await queued;
+      assert.equal(polls, 2);
+      assert.match(p.url(), /group=other/);
+    } finally {
+      releaseOld.resolve();
+      releaseNew.resolve();
+    }
+  });
   await check("离开选组后，慢响应不能关闭新草稿", async (p) => {
     const pending = Promise.withResolvers();
     const started = Promise.withResolvers();
@@ -94,6 +208,47 @@ try {
       pending.resolve();
     }
   });
+  await check(
+    "跨两条历史返回日历，继续编辑保留撤销，放弃清空草稿与重做",
+    async (p, btn) => {
+      const stored = () =>
+        db.one("SELECT revision, data FROM teams WHERE id='demo'");
+      const before = await stored();
+      await btn("工作日历").click();
+      await p.waitForURL(/view=calendar/);
+      await btn("人力管理").click();
+      await p.waitForURL(/view=workload/);
+      await btn("工作日历").click();
+      await p.waitForURL(/view=calendar/);
+      const index = await p.evaluate(() => history.state.sxIndex);
+      await btn("下一年").click();
+      const day = p.locator('.month button[title^="2028-01-05"]');
+      const original = await day.getAttribute("title");
+      await day.click();
+      await p.evaluate(() => history.go(-2));
+      await btn("继续编辑").click();
+      await p.waitForFunction((i) => history.state.sxIndex === i, index);
+      await btn("撤销上一步").click();
+      assert.equal(await day.getAttribute("title"), original);
+      await btn("重做上一步").click();
+      assert.notEqual(await day.getAttribute("title"), original);
+      await p.goBack();
+      await btn("放弃修改").waitFor();
+      await p.goBack();
+      await p.waitForURL(/view=calendar/);
+      await btn("放弃修改").click();
+      await p.locator(".calendarActions").waitFor({ state: "detached" });
+      assert.equal(await day.getAttribute("title"), original);
+      assert.equal(await p.locator(".calendarPanel[data-draft]").count(), 0);
+      assert.ok(await btn("下一年").isEnabled());
+      await p.keyboard.press(await redoShortcut(p));
+      assert.equal(await btn("应用更改").count(), 0);
+      await day.click();
+      await btn("撤销上一步").click();
+      assert.ok(await btn("撤销上一步").isDisabled());
+      assert.deepEqual(await stored(), before);
+    },
+  );
   await check(
     "日历逐步撤回日期和整年替换，恢复原值后仍能撤回本地操作",
     async (p, btn) => {
@@ -286,6 +441,43 @@ try {
       WHERE id='demo'`);
   }
   for (let i = 0; i < 52; i++) await recordVersion();
+  await check(
+    "切换对比版本只清除该次读取错误，分页仍可单独重试",
+    async (p, btn) => {
+      let first = true,
+        earlier = true;
+      await p.route("**/api/plan", async (route) => {
+        const body = route.request().postDataJSON();
+        if (first && body?.op === "version") {
+          first = false;
+          return route.fulfill({ status: 503, json: { error: "对比中断" } });
+        }
+        if (earlier && body?.op === "versions" && body.beforeRevision) {
+          earlier = false;
+          return route.fulfill({ status: 503, json: { error: "分页中断" } });
+        }
+        return route.continue();
+      });
+      await btn("排期工具").click();
+      await btn("查看历史版本").click();
+      const failure = (text) => p.getByRole("alert").filter({ hasText: text });
+      await failure("对比中断").waitFor();
+      await btn("加载更早版本").click();
+      await failure("分页中断").waitFor();
+      assert.ok(await failure("对比中断").isVisible());
+      await p.getByLabel("原版本").selectOption({ index: 2 });
+      await p.locator(".versionDiff").waitFor();
+      assert.equal(await failure("对比中断").count(), 0);
+      assert.ok(await failure("分页中断").isVisible());
+      await btn("加载更早版本").click();
+      await p
+        .locator(".versions select")
+        .first()
+        .locator('option[value="1"]')
+        .waitFor({ state: "attached" });
+      assert.equal(await failure("分页中断").count(), 0);
+    },
+  );
   await check("逐页加载历史，其他人保存后保留对比选择", async (p, btn) => {
     await btn("排期工具").click();
     await btn("查看历史版本").click();
@@ -307,6 +499,62 @@ try {
     assert.equal(await left.locator("option").count(), revision + 1);
     assert.equal(await btn("加载更早版本").count(), 0);
   });
+  await check(
+    "核对新版本必须等列表和对比就绪，失败可重试，未新增快照也能继续",
+    async (p, btn) => {
+      await btn("排期工具").click();
+      await btn("查看历史版本").click();
+      await p.locator(".versionDiff").waitFor();
+      const reason = p.getByLabel("评审结论");
+      const save = btn("保存评审快照");
+      const readRevision = async () =>
+        (await db.one("SELECT revision FROM teams WHERE id='demo'")).revision;
+      const revision = await readRevision();
+      await reason.fill("保留评审草稿");
+      const gate = Promise.withResolvers();
+      let first = true;
+      await p.route("**/api/plan", async (route) => {
+        const body = route.request().postDataJSON();
+        if (body.op === "versions" && first) {
+          first = false;
+          return route.fulfill({ status: 503, json: { error: "中断列表" } });
+        }
+        if (body.op === "version" && body.revision === revision + 1)
+          await gate.promise;
+        return route.continue();
+      });
+      await recordVersion();
+      await p.getByRole("alert").filter({ hasText: "中断列表" }).waitFor();
+      await btn("已更新，核对 V" + (revision + 1)).click();
+      try {
+        assert.ok(await save.isDisabled());
+        await btn("重试").click();
+        await p
+          .locator(".versions select")
+          .last()
+          .locator('option[value="' + (revision + 1) + '"]')
+          .waitFor({ state: "attached" });
+        assert.ok(await save.isDisabled());
+        assert.equal(await reason.inputValue(), "保留评审草稿");
+      } finally {
+        gate.resolve();
+      }
+      await p.locator(".versionSave .primary:enabled").waitFor();
+      assert.equal(
+        await p.getByLabel("对比版本").inputValue(),
+        String(revision + 1),
+      );
+      await db.write("UPDATE teams SET revision=revision+1 WHERE id='demo'");
+      await btn("已更新，核对 V" + (revision + 2)).click();
+      await p.locator(".versionSave .primary:enabled").waitFor();
+      assert.equal(
+        await p.getByLabel("对比版本").inputValue(),
+        String(revision + 1),
+      );
+      assert.equal(await reason.inputValue(), "保留评审草稿");
+      assert.equal(await readRevision(), revision + 2);
+    },
+  );
   await check("组备份预览与数据分离，错误文件清除旧确认", async (p, btn) => {
     const current = await db.one(
       "SELECT data, revision FROM teams WHERE id='demo'",
@@ -327,6 +575,39 @@ try {
     await p.getByText("无效的时序数据文件").waitFor();
     const cleared = !(await btn("确认覆盖").isVisible());
     await choose(backup);
+    const hold = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let requests = 0;
+    const intercept = async (route) => {
+      const body = route.request().postDataJSON();
+      if (!body?.restorePlan) return route.continue();
+      requests++;
+      started.resolve();
+      await hold.promise;
+      await route.fulfill({ status: 400, json: { error: "模拟拒绝恢复" } });
+    };
+    await p.route("**/api/plan", intercept);
+    try {
+      await btn("确认覆盖").click();
+      await started.promise;
+      assert.ok(await input.isDisabled());
+      assert.ok(await btn("从 JSON 恢复组数据").isDisabled());
+      assert.ok(await btn("确认覆盖").isDisabled());
+      assert.ok(await btn("关闭").isDisabled());
+      await p.keyboard.press("Escape");
+      await p.getByText("正在恢复组数据…").waitFor();
+      assert.equal(requests, 1);
+    } finally {
+      hold.resolve();
+    }
+    await p
+      .locator("dialog .saveFailure")
+      .filter({ hasText: "模拟拒绝恢复" })
+      .waitFor();
+    await p.unroute("**/api/plan", intercept);
+    assert.ok(await input.isEnabled());
+    assert.ok(await btn("确认覆盖").isEnabled());
+    assert.equal(await p.getByText(/恢复失败，请核对文件/).count(), 0);
     const saved = p.waitForResponse(
       (r) => r.request().postDataJSON()?.op === "save",
     );
@@ -381,6 +662,148 @@ try {
         );
       });
       assert.equal(await day.getAttribute("title"), title);
+    },
+  );
+  await check(
+    "CSV 只受日历变化影响；跨年撤销、重做保留各自的日历基准",
+    async (p, btn) => {
+      await btn("工作日历").click();
+      const read = () =>
+        db.one("SELECT revision,data FROM teams WHERE id='demo'");
+      const day = (d) => p.locator('.month button[title^="' + d + '"]');
+      await p.evaluate(() => {
+        File.prototype.text = () =>
+          new Promise((resolve) => {
+            window.finishRead = () => {
+              delete window.finishRead;
+              resolve(
+                "date,type\n" +
+                  Array.from(
+                    { length: 365 },
+                    (_, i) =>
+                      new Date(Date.UTC(2027, 0, i + 1))
+                        .toISOString()
+                        .slice(0, 10) + ",work",
+                  ).join("\n"),
+              );
+            };
+          });
+      });
+      async function duringRead(changeCalendar) {
+        await p.locator('input[accept=".csv"]').setInputFiles({
+          name: "work.csv",
+          mimeType: "text/csv",
+          buffer: Buffer.from("date,type"),
+        });
+        await p.waitForFunction(() => !!window.finishRead);
+        const current = await read();
+        const next = JSON.parse(current.data);
+        next.projects[0].name = "同步时改名" + current.revision;
+        if (changeCalendar) next.calendar["2027-12-15"] = false;
+        const synced = p.waitForResponse(
+          async (res) =>
+            res.url().endsWith("/api/plan") &&
+            res.request().postDataJSON()?.op === "poll" &&
+            (await res.text()).includes(next.projects[0].name),
+        );
+        await db.write(
+          "UPDATE teams SET revision=revision+1, data=? WHERE id='demo'",
+          JSON.stringify(next),
+        );
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await synced;
+        await p.evaluate(
+          () =>
+            new Promise((r) =>
+              requestAnimationFrame(() => requestAnimationFrame(r)),
+            ),
+        );
+        await p.evaluate(() => window.finishRead());
+      }
+      await duringRead(false);
+      await p.locator(".calendarPanel[data-draft]").waitFor();
+      assert.match(await day("2027-01-09").getAttribute("title"), /工作日/);
+      await btn("撤销上一步").click();
+      assert.match(await day("2027-01-09").getAttribute("title"), /休息日/);
+      await day("2027-12-14").click();
+      await duringRead(true);
+      await p.getByText(/读取文件期间工作日历已更新/).waitFor();
+      const latest = await read();
+      await day("2027-12-14").click();
+      await btn("下一年").click();
+      await day("2028-01-04").click();
+      const undo = () => btn("撤销上一步").click();
+      const redo = () => btn("重做上一步").click();
+      await undo();
+      await undo();
+      await day("2027-12-14").waitFor();
+      await btn("应用更改").click();
+      await p.getByText(/工作日历已被修改/).waitFor();
+      assert.deepEqual(await read(), latest);
+      await redo();
+      await redo();
+      await day("2028-01-04").waitFor();
+      await btn("应用更改").click();
+      await p.locator(".calendarActions").waitFor({ state: "detached" });
+      const result = await read();
+      assert.equal(result.revision, latest.revision + 1);
+      const calendar = JSON.parse(result.data).calendar;
+      assert.equal(calendar["2027-12-15"], false);
+      assert.equal(calendar["2028-01-04"], false);
+    },
+  );
+  await check(
+    "日历提交和首次补读断开后，撤销仍可作为下一次更改提交",
+    async (p, btn) => {
+      const read = () =>
+        db.one("SELECT revision,data FROM teams WHERE id='demo'");
+      const before = await read();
+      await btn("工作日历").click();
+      await btn("下一年").click();
+      const day = p.locator('.month button[title^="2028-01-06"]');
+      const original = await day.getAttribute("title");
+      await day.click();
+      const release = Promise.withResolvers();
+      let writes = 0,
+        lost = false;
+      await p.route("**/api/plan", async (route) => {
+        const op = route.request().postDataJSON().op;
+        if (op === "save" && ++writes === 1) {
+          const response = await route.fetch();
+          if (response.status() !== 200) return route.fulfill({ response });
+          return route.abort();
+        }
+        if (op === "read" && writes === 1 && !lost) {
+          lost = true;
+          return route.abort();
+        }
+        if (op === "poll" && lost) await release.promise;
+        return route.continue();
+      });
+      try {
+        await btn("应用更改").click();
+        await p
+          .getByText(/暂时无法确认保存结果/)
+          .first()
+          .waitFor();
+        await btn("撤销上一步").click();
+        assert.equal(await day.getAttribute("title"), original);
+        assert.equal(await btn("下一年").isDisabled(), true);
+      } finally {
+        release.resolve();
+      }
+      await p.getByText(/已保存，请核对后续编辑/).waitFor();
+      assert.equal(await day.getAttribute("title"), original);
+      assert.equal(writes, 1);
+      await btn("应用更改").click();
+      await p.locator(".calendarActions").waitFor({ state: "detached" });
+      const after = await read();
+      assert.equal(writes, 2);
+      assert.equal(after.revision, before.revision + 2);
+      assert.deepEqual(
+        JSON.parse(after.data).calendar,
+        JSON.parse(before.data).calendar,
+      );
     },
   );
   await check("提交中按撤回不能改写待确认的波形草稿", async (p, btn) => {

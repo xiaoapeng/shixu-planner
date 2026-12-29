@@ -140,7 +140,20 @@ try {
     ).length,
     0,
   );
-  for (const file of files.slice(6)) await migrate(file);
+  await migrate(files[6]);
+  const triggerSQL =
+    "SELECT sql FROM sqlite_master WHERE name='remember_work_identities'";
+  const identitySQL =
+    "SELECT * FROM work_identities ORDER BY team,project,node";
+  const originalTrigger = await store.one(triggerSQL);
+  const originalIDs = await store.all(identitySQL);
+  await assert.rejects(migrate(files[7], true), /UNIQUE/i);
+  assert.deepEqual(await store.one(triggerSQL), originalTrigger);
+  assert.deepEqual(await store.all(identitySQL), originalIDs);
+  await migrate(files[7]);
+  assert.match((await store.one(triggerSQL)).sql, /AS MATERIALIZED/i);
+  assert.deepEqual(await store.all(identitySQL), originalIDs);
+  for (const file of files.slice(8)) await migrate(file);
   assert.deepEqual(
     await store.all(
       "SELECT team FROM work_identities WHERE project='alpha' AND node='at1' ORDER BY team",
@@ -320,7 +333,15 @@ try {
     mode: "event",
     days: 0,
   });
+  const writeId = crypto.randomUUID();
+  await call(
+    "snapshot",
+    { revision: next.revision, reason: "评审", viewer: "another", writeId },
+    409,
+  );
   const saved = await call("save", {
+    viewer: next.me.id,
+    writeId,
     revision: next.revision,
     resources: true,
     planning: true,
@@ -328,6 +349,8 @@ try {
     dependencyTree: true,
     data: next.data,
   });
+  assert.equal((await call("read")).confirmedWrite, writeId);
+  assert.ok(!JSON.stringify(saved.history).includes(writeId));
   assert.deepEqual(
     (await call("version", { revision: saved.revision })).data,
     next.data,
@@ -349,6 +372,7 @@ try {
     status: "review",
     note: "完成申请",
   });
+  assert.equal((await call("read")).confirmedWrite, undefined);
   assert.equal(reviewed.work.person, "p2");
   assert.equal(reviewed.work.progress[0].note, "完成申请");
   assert.deepEqual(reviewed.history, saved.history);
@@ -475,6 +499,34 @@ try {
       )
     ).json(),
     done,
+  );
+  // Exercise the real D1 trigger independently of plan normalization.
+  const probe = JSON.stringify({
+    projects: ["one", "two"].map((id) => ({
+      id,
+      features: [
+        { id: "f", tasks: [{ id: "task", lineage: ["source", "skip"] }] },
+      ],
+      rootTasks: [{ id: "parent", mergedFrom: "leaf" }],
+      overheads: [{ id: "meeting" }],
+      marks: [{ id: "ignore" }],
+    })),
+  });
+  await store.write(
+    "INSERT INTO plan_versions (team,revision,data,[by],[at],reason) VALUES ('legacy',9999,?,'测试',1,'触发器验证')",
+    probe,
+  );
+  assert.deepEqual(
+    (
+      await store.all(
+        "SELECT project,node FROM work_identities WHERE team='legacy' AND project IN ('one','two') ORDER BY project,node",
+      )
+    ).map((r) => r.project + "/" + r.node),
+    ["one", "two"].flatMap((p) =>
+      ["f", "leaf", "meeting", "parent", "source", "task"].map(
+        (n) => p + "/" + n,
+      ),
+    ),
   );
   console.log(
     "Local D1 upgrade, execution, automatic snapshots, baseline and history OK",

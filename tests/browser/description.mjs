@@ -286,6 +286,30 @@ try {
   await save(p);
   await p.getByTitle("查看或编辑汇总节点").first().click();
   await doc(p).getByText("汇总描述", { exact: true }).waitFor();
+  await btn(p, "取消").click();
+  await btn(p, "新建特性").click();
+  const dialog = p.getByRole("dialog");
+  await btn(dialog, "特性描述").click();
+  await doc(p).click();
+  await p.keyboard.insertText("说明草稿");
+  await btn(dialog, "汇总节点").click();
+  const title = dialog.locator('input[maxlength="80"]').first();
+  await title.fill("验收汇总");
+  await title.blur();
+  const undo = btn(dialog, "撤销草稿修改");
+  await undo.click();
+  assert.equal(await title.inputValue(), "");
+  await btn(dialog, "重做草稿修改").click();
+  assert.equal(await title.inputValue(), "验收汇总");
+  await btn(dialog, "执行项").click();
+  assert.equal(await undo.count(), 0);
+  await doc(p).getByText("说明草稿", { exact: true }).waitFor();
+  await doc(p).click();
+  await p.keyboard.press("End");
+  await p.keyboard.type("X");
+  await p.keyboard.press("ControlOrMeta+z");
+  assert.equal(await doc(p).textContent(), "说明草稿");
+  assert.equal(await title.inputValue(), "验收汇总");
   console.log(
     "length, simultaneous edits, adopting remote text and summary OK",
   );

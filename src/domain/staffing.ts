@@ -106,26 +106,40 @@ export function recommend(
       first +
       "。请核对起算日或前置依赖。";
   const dates: string[] = [];
-  if (!blocked) {
-    // Frozen profiles retain their original workday indices, including pauses.
-    const days = workingDays(
-      fixed.length ? original!.task.start : first,
-      calendar,
-    );
-    for (const day of days) {
-      if (day <= frozenThrough) continue;
-      dates.push(day);
-      // One extra working day distinguishes a weekend deadline from
-      // hitting the end of the supported calendar.
-      if (deadline && day > deadline.date) break;
+  // Share a lazy calendar across people. A new assignment may wait for
+  // capacity, whereas a frozen profile must keep its original day indices.
+  const days = workingDays(
+    fixed.length ? original!.task.start : first,
+    calendar,
+    fixed.length ? MAX_WORKDAYS : Infinity,
+  );
+  function dayAt(index: number) {
+    while (dates.length <= index) {
+      const next = days.next();
+      if (next.done || (deadline && next.value > deadline.date)) return;
+      if (next.value > frozenThrough) dates.push(next.value);
     }
-    if (
-      !dates.length ||
-      dates.at(-1)! < first ||
-      (target > dates.at(-1)! && dates.length + fixed.length === MAX_WORKDAYS)
-    )
+    return dates[index];
+  }
+  function* forecastDates() {
+    for (let i = 0; ; i++) {
+      const day = dayAt(i);
+      if (!day) return;
+      yield day;
+    }
+  }
+  if (!blocked) {
+    for (const day of forecastDates()) {
+      if (day >= target && day >= first) break;
+    }
+    if (!dates.length || dates.at(-1)! < first)
       blocked =
-        "超出 3600 个工作日或 2099 年的排期范围，请调整起算日或目标日。";
+        deadline && !fixed.length
+          ? phaseLimitLabel(deadline) +
+            "，从 " +
+            first +
+            " 到截止日没有工作日。请核对工作日历或调整阶段范围。"
+          : "超出 3600 个工作日或 2099 年的排期范围，请调整起算日或目标日。";
   }
   const start = dates.findIndex((day) => day >= first);
   const stop = dates.findLastIndex((day) => day <= target);
@@ -150,20 +164,30 @@ export function recommend(
       const length = Math.ceil(need / rate);
       let run = 0,
         sum = 0,
+        earliestBegin = start,
         earliestEnd = -1,
         latestEnd = -1;
       const deadlines = new Map<number, string>();
       const forecast = task.delivery
         ? repairSearch(
             task,
-            dates,
+            forecastDates(),
             MAX_WORKDAYS - fixed.length,
             (date) => availability(draft, model, date).free,
           )
         : null;
-      for (let i = start; i < dates.length; i++) {
-        const day = dates[i];
-        if (deadline && day > deadline.date) break;
+      const last = person.rate
+        ? "2099-12-31"
+        : person.windows.reduce(
+            (end, w) => (w.rate && w.to > end ? w.to : end),
+            "",
+          );
+      let firstFree = start;
+      let shortest = start,
+        suffix = 0;
+      for (let i = start; ; i++) {
+        const day = dayAt(i);
+        if (!day || (i > stop && day > last)) break;
         const a = availability(draft, model, day);
         const value = Math.min(rate, cents(a.free));
         free[i] = value;
@@ -176,8 +200,19 @@ export function recommend(
           }
         }
         // A continuous run needs full-rate days except its final remainder.
+        const windowStart = Math.max(start, i + 1 - MAX_WORKDAYS);
         sum = continuous ? run * rate + value : sum + value;
-        run = value === rate ? run + 1 : 0;
+        if (!continuous && windowStart > start) sum -= free[windowStart - 1];
+        if (forecast && !continuous && !fixed.length) {
+          // Keep the shortest suffix with enough development capacity.
+          // Each day enters and leaves once, even across long outages.
+          suffix += value;
+          while (shortest < windowStart || suffix - free[shortest] >= need)
+            suffix -= free[shortest++];
+        }
+        run = value === rate ? Math.min(run + 1, MAX_WORKDAYS - 1) : 0;
+        firstFree = Math.max(firstFree, windowStart);
+        while (firstFree <= i && !free[firstFree]) firstFree++;
         if (i <= stop) available = Math.max(available, sum);
         if (
           (task.delivery || day >= finish) &&
@@ -187,10 +222,22 @@ export function recommend(
         ) {
           // The candidate is a development end. Confirm the entire
           // downstream reservation before advertising a delivery date.
-          const due = forecast ? forecast(i) : day;
+          let begin = continuous ? i - length + 1 : firstFree;
+          const remaining =
+            MAX_WORKDAYS - fixed.length - (i + 1 - (fixed.length ? 0 : begin));
+          let due = forecast ? forecast(i, remaining) : day;
+          if (!due && forecast && shortest > begin) {
+            // A later start can leave room for testing and repair within
+            // the same span. Check the shortest possible development run.
+            begin = shortest;
+            due = forecast(i, MAX_WORKDAYS - (i + 1 - begin));
+          }
           if (due && due >= finish && (!deadline || due <= deadline.date)) {
             deadlines.set(i, due);
-            if (earliestEnd === -1) earliestEnd = i;
+            if (earliestEnd === -1) {
+              earliestEnd = i;
+              earliestBegin = begin;
+            }
             if (
               due <= target &&
               (!task.delivery || !releaseTarget || day <= releaseTarget)
@@ -203,7 +250,7 @@ export function recommend(
       function offer(backwards: boolean): Offer | null {
         let end = backwards ? latestEnd : earliestEnd;
         if (missing.length || end < 0) return null;
-        let begin = continuous ? end - length + 1 : start;
+        let begin = continuous ? end - length + 1 : earliestBegin;
         let left = need;
         const values: number[] = [];
         if ((backwards || (finish && dates[end] === finish)) && !continuous) {

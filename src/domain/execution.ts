@@ -1,4 +1,5 @@
 import { dependencyWarnings } from "./dependencies.ts";
+import { workLabels } from "./workLabels.ts";
 import {
   analyze,
   forecastDue,
@@ -36,7 +37,9 @@ export type WorkEvent = {
   days?: number;
 };
 export type LedgerEntry = WorkEvent & { stage: EffortStage; days: number };
-export const transitions = {
+// Stable values stored in historical work_events and indexed by work_heads.
+// UI wording may change independently in transitions.
+export const transitionActions = {
   release: "开发准出",
   repair: "开始修复",
   regress: "提交回归",
@@ -44,7 +47,11 @@ export const transitions = {
   deliver: "完整交付",
   reopen: "重新打开",
 } as const;
-export type Transition = keyof typeof transitions;
+export type Transition = keyof typeof transitionActions;
+export const transitions: Record<Transition, string> = { ...transitionActions };
+export const withdrawnDeliveryAction = "撤回交付";
+const stepActions = new Set<string>(Object.values(transitionActions));
+export const isTransitionAction = (action: string) => stepActions.has(action);
 export const effortStages = {
   development: "开发",
   repair: "修复",
@@ -91,7 +98,7 @@ export function previousStepDay(
       !e.archived &&
       e.project === project &&
       e.task === task &&
-      Object.values<string>(transitions).includes(e.action),
+      isTransitionAction(e.action),
   )?.day;
 }
 
@@ -165,13 +172,15 @@ export type WorkAction = { revision: number } & (
       day: string;
       days: number;
     }
-  | {
+  | ({
       op: "transition";
       task: string;
       step: Transition;
       day: string;
-      releaseUnused?: true;
-    }
+    } & (
+      | { releaseUnused: true; releasePreviewDay: string }
+      | { releaseUnused?: never; releasePreviewDay?: never }
+    ))
   | { op: "verifyEffort"; project: string }
   | { op: "bind"; person: string; account: string }
   | {
@@ -183,8 +192,8 @@ export type WorkAction = { revision: number } & (
     }
   | { op: "accept"; task: string; actual: string }
 );
-export function executionLabel(task: Task, progress?: Progress) {
-  if (task.actual) return task.delivery ? "已交付" : "已完成";
+export function executionValues(task: Task, progress?: Progress): string[] {
+  if (task.actual) return [task.delivery ? "已交付" : "已完成"];
   if (task.delivery) {
     const stage = task.delivery.actual
       ? task.delivery.repairing
@@ -193,19 +202,19 @@ export function executionLabel(task: Task, progress?: Progress) {
       : progress
         ? "开发中"
         : "未开始";
-    return (
-      stage +
-      (progress?.status === "blocked"
-        ? " · 受阻"
-        : progress?.status === "review"
-          ? " · 待确认"
-          : "")
-    );
+    if (progress?.status === "blocked")
+      return [stage + " · 受阻", stage, "受阻"];
+    if (progress?.status === "review")
+      return [stage + " · 待确认", stage, "待验收"];
+    return [stage];
   }
-  if (!progress) return "未开始";
-  return { active: "进行中", blocked: "受阻", review: "待验收" }[
-    progress.status
+  if (!progress) return ["未开始"];
+  return [
+    { active: "进行中", blocked: "受阻", review: "待验收" }[progress.status],
   ];
+}
+export function executionLabel(task: Task, progress?: Progress) {
+  return executionValues(task, progress)[0];
 }
 export function planLabel(item: Item, day: string) {
   if (item.task.mode === "unknown") return "待估算";
@@ -234,14 +243,22 @@ export function changesForPerson(before: State, after: State) {
   const a = personal(before),
     b = personal(after);
   const lines: string[] = [];
+  let currentLabels: ReturnType<typeof workLabels> | undefined;
+  let previousLabels: ReturnType<typeof workLabels> | undefined;
   for (const [id, item] of b) {
     const prev = a.get(id);
-    const title = item.project.name + " / " + item.task.name;
     const changes: string[] = [];
     const due = forecastDue(item.task, item.end);
     if (!prev) changes.push("新增" + (due ? " · " + due + " 到期" : ""));
     else {
       const previousDue = forecastDue(prev.task, prev.end);
+      if (prev.release !== item.release)
+        changes.push(
+          "预计准出 " +
+            (prev.release || "未排期") +
+            " → " +
+            (item.release || "未排期"),
+        );
       if (item.task.delivery?.actual !== prev.task.delivery?.actual)
         changes.push(
           item.task.delivery?.actual
@@ -276,13 +293,16 @@ export function changesForPerson(before: State, after: State) {
         changes.push("逐日投入已调整");
       if (prev.task.name !== item.task.name) changes.push("名称已变更");
     }
-    if (changes.length) lines.push(title + " · " + changes.join(" · "));
+    if (changes.length) {
+      currentLabels ??= workLabels(after.data);
+      lines.push(currentLabels.get(id)!.path + " · " + changes.join(" · "));
+    }
   }
-  for (const [id, item] of a)
-    if (!b.has(id))
-      lines.push(
-        item.project.name + " / " + item.task.name + " · 已移出我的任务",
-      );
+  for (const id of a.keys())
+    if (!b.has(id)) {
+      previousLabels ??= workLabels(before.data);
+      lines.push(previousLabels.get(id)!.path + " · 已移出我的任务");
+    }
   return lines;
 }
 

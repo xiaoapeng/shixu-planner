@@ -1,3 +1,4 @@
+import { splitTitle } from "./names.ts";
 import {
   schedule,
   type Calendar,
@@ -155,7 +156,10 @@ export function deriveBaseline(
           parent.children.length === 2 &&
           children.every(
             (t, i) =>
-              t.name === task.name.slice(0, 75) + " · " + (i + 1) &&
+              // Old splits may have cut a surrogate pair. Match stored names
+              // without rewriting historical snapshots.
+              (t.name === splitTitle(task.name, i + 1) ||
+                t.name === task.name.slice(0, 75) + " · " + (i + 1)) &&
               t.owner === task.owner &&
               t.rate === task.rate,
           ) &&

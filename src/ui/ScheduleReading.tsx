@@ -23,6 +23,7 @@ export function ScheduleReading({
   useLayoutEffect(() => {
     const matrix = root.current!.closest<HTMLElement>(".matrix")!;
     const viewport = matrix.parentElement!;
+    let keyboardTarget: Element | null = null;
     function select(target: EventTarget | null, pinned = false) {
       const el = target instanceof Element ? target : null;
       const row = el?.closest<HTMLElement>(".row.child[data-rel-row]");
@@ -42,14 +43,31 @@ export function ScheduleReading({
       );
     }
     function hover(e: PointerEvent) {
-      if (e.pointerType === "mouse" && !e.buttons) select(e.target);
+      if (e.pointerType !== "mouse" || e.buttons) return;
+      // Scrolling under a stationary mouse can synthesize pointerover.
+      if (e.type === "pointerover" && keyboardTarget) return;
+      if (e.type === "pointermove" && !keyboardTarget) return;
+      keyboardTarget = null;
+      select(e.target);
     }
     function focus(e: FocusEvent) {
-      if (e.target instanceof Element && e.target.matches(":focus-visible"))
+      if (e.target instanceof Element && e.target.matches(":focus-visible")) {
+        keyboardTarget = e.target;
         select(e.target);
+      }
     }
     function clear() {
+      keyboardTarget = null;
       set(undefined);
+    }
+    function scroll() {
+      // A Tab-induced scroll can arrive after focusin. A wheel, touch or
+      // scrollbar gesture relinquishes keyboard ownership before scrolling.
+      if (keyboardTarget && keyboardTarget === document.activeElement) return;
+      clear();
+    }
+    function releaseKeyboard() {
+      keyboardTarget = null;
     }
     function leave(e: PointerEvent) {
       if (e.pointerType === "mouse") clear();
@@ -57,6 +75,7 @@ export function ScheduleReading({
     const blank = ".row.child > .lane";
     let contact: Element | null = null;
     function down(e: PointerEvent) {
+      releaseKeyboard();
       // A touch event's target can already have been adjusted to a
       // nearby button. Only take over a physical hit on blank lane space.
       const touch = e.pointerType === "touch";
@@ -92,21 +111,25 @@ export function ScheduleReading({
       if (e.key === "Escape") clear();
     }
     matrix.addEventListener("pointerover", hover);
+    matrix.addEventListener("pointermove", hover);
     matrix.addEventListener("pointerleave", leave);
     matrix.addEventListener("focusin", focus);
     matrix.addEventListener("focusout", clear);
     matrix.addEventListener("click", click, true);
-    viewport.addEventListener("scroll", clear);
+    viewport.addEventListener("scroll", scroll);
+    viewport.addEventListener("wheel", releaseKeyboard, { passive: true });
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("keydown", escape);
     window.addEventListener("blur", clear);
     return () => {
       matrix.removeEventListener("pointerover", hover);
+      matrix.removeEventListener("pointermove", hover);
       matrix.removeEventListener("pointerleave", leave);
       matrix.removeEventListener("focusin", focus);
       matrix.removeEventListener("focusout", clear);
       matrix.removeEventListener("click", click, true);
-      viewport.removeEventListener("scroll", clear);
+      viewport.removeEventListener("scroll", scroll);
+      viewport.removeEventListener("wheel", releaseKeyboard);
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("keydown", escape);
       window.removeEventListener("blur", clear);

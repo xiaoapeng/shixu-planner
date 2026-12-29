@@ -7,17 +7,22 @@ import { endpoint } from "../src/server/service.ts";
 
 // Exercise the real route adapter with a local binding double. Execute each
 // migration statement separately, as hosted Drizzle does for D1.
-test("D1 适配器按语句迁移，创建、评审和并发写入均按组版本取回快照", async (t) => {
+function fixture(t) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   const dir = new URL("../drizzle/", import.meta.url);
-  for (const file of readdirSync(dir)
+  const sql = readdirSync(dir)
     .filter((f) => f.endsWith(".sql"))
-    .sort()) {
-    for (const statement of readFileSync(new URL(file, dir), "utf8").split(
-      "--> statement-breakpoint",
-    )) {
-      if (statement.trim()) sqlite.prepare(statement).run();
+    .sort();
+  let applied = 0;
+  function migrate(version = sql.length - 1) {
+    while (applied <= version) {
+      const file = sql[applied++];
+      for (const statement of readFileSync(new URL(file, dir), "utf8").split(
+        "--> statement-breakpoint",
+      )) {
+        if (statement.trim()) sqlite.prepare(statement).run();
+      }
     }
   }
   const store = d1Store({
@@ -42,6 +47,52 @@ test("D1 适配器按语句迁移，创建、评审和并发写入均按组版�
     const response = await endpoint(request, store, actor);
     return { ...(await response.json()), status: response.status };
   }
+  return { call, migrate };
+}
+
+test("托管台账升级未完成时保留历史读取，阻止摘要查询与计划写入，迁移结束后自动恢复", async (t) => {
+  const { call, migrate } = fixture(t);
+  migrate(4);
+  const base = await call("read");
+  const data = structuredClone(base.data);
+  data.projects[0].rootTasks = [
+    { id: "fresh", name: "新增", days: 1, start: "", rate: 1, owner: "" },
+  ];
+  const save = () =>
+    call("save", {
+      revision: base.revision,
+      data,
+      workSummary: true,
+      featureTree: true,
+      resources: true,
+      planning: true,
+      dependencyTree: true,
+    });
+  for (const version of [4, 5]) {
+    migrate(version);
+    for (const reply of [
+      await call("read", { workSummary: true }),
+      await save(),
+    ]) {
+      assert.equal(reply.status, 503);
+      assert.match(reply.error, /升级/);
+    }
+    const unchanged = await call("read");
+    assert.equal(unchanged.revision, base.revision);
+    assert.deepEqual(unchanged.data, base.data);
+  }
+  migrate();
+  assert.equal((await call("read", { workSummary: true })).status, 200);
+  assert.equal((await save()).status, 200);
+  assert.deepEqual(
+    (await call("version", { revision: base.revision })).data,
+    base.data,
+  );
+});
+
+test("D1 适配器按语句迁移，创建、评审和并发写入均按组版本取回快照", async (t) => {
+  const { call, migrate } = fixture(t);
+  migrate();
   const plan = await call("read");
   assert.equal(plan.revision, 1);
   const review = await call("snapshot", { revision: 1, reason: "评审" });
