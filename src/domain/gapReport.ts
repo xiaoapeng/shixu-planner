@@ -35,7 +35,17 @@ export type GapLine = {
   days: number;
   role: string;
   person: string;
-  detail: string;
+  detail:
+    | string
+    | {
+        person: string;
+        used: number;
+        done: number;
+        limit: number;
+        over: number;
+        projects: string[];
+      }
+    | { demand: number; free: number; shortage: number };
 };
 export type GapPhase = {
   id: string;
@@ -190,7 +200,7 @@ export function gapReport(
     kind: GapLine["kind"],
     day: string,
     amount: number,
-    detail: string,
+    detail: GapLine["detail"],
   ) {
     // Filter only after apportionment. A branch must not claim another
     // project's spare capacity or inherit its share of an overload.
@@ -222,18 +232,14 @@ export function gapReport(
     const done = cents(used) - movable;
     const over = Math.min(movable, cents(used) - cents(limit));
     const names = [...new Set(items.map((x) => x.item.project.name))];
-    const detail =
-      peopleNames.get(person.id) +
-      " 当日共排 " +
-      used +
-      " 人日" +
-      (done ? "（已完成占用 " + done / 100 + " 人日）" : "") +
-      "，可用 " +
-      limit +
-      " 人日，需协调 " +
-      over / 100 +
-      " 人日。涉及 " +
-      names.join("、");
+    const detail = {
+      person: peopleNames.get(person.id) ?? person.name,
+      used,
+      done: done / 100,
+      limit,
+      over: over / 100,
+      projects: names,
+    };
     apportion(open, over, ({ item }, n) => {
       if (n) emit(item, "conflict", day, n, detail);
     });
@@ -321,15 +327,11 @@ export function gapReport(
       );
       const demand = bookings.reduce((sum, r) => sum + r.amount, 0);
       const shortage = Math.max(0, demand - free);
-      const detail =
-        "当日全组同岗位未指派 " +
-        demand / 100 +
-        " 人日，余量 " +
-        free / 100 +
-        " 人日" +
-        (shortage
-          ? "，余量不足 " + shortage / 100 + " 人日"
-          : "，可优先核对同岗人选");
+      const detail = {
+        demand: demand / 100,
+        free: free / 100,
+        shortage: shortage / 100,
+      };
       apportion(bookings, shortage, ({ item, amount }, n) => {
         if (n) emit(item, "shortage", day, n, detail);
         if (amount > n) emit(item, "unassigned", day, amount - n, detail);

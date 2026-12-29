@@ -16,6 +16,35 @@
   opacity: 1;
   display: flex;
 }
+.treeEffort {
+  display: grid;
+  color: #233f6b;
+  font-weight: 550;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.treeEffort small {
+  color: #586982;
+  font-size: 12px;
+  font-weight: 400;
+}
+@media (width > 680px) {
+  .tree :is(.treeSummary, .treeDetail) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(
+        116px,
+        1fr
+      ) 0.7fr 1.2fr 1.2fr 1fr;
+    min-width: 0;
+  }
+  .tree .treeSummary > :last-child {
+    grid-column: 3 / -1;
+  }
+  .tree .treeDetail > button:first-child {
+    min-width: 0;
+  }
+}
 .treeGrip {
   width: 26px;
   height: 36px;
@@ -150,8 +179,12 @@
     padding-left: 12px;
   }
   .tree .treeSummary {
-    max-width: 24%;
+    max-width: none;
     padding-right: 7px;
+  }
+  .treeEffort {
+    font-size: 12px;
+    line-height: 16px;
   }
   .tree .treeGrip {
     width: 29px;

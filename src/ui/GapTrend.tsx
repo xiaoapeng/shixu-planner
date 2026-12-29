@@ -3,33 +3,85 @@ import { ChartNoAxesCombined } from "lucide-react";
 import { gapTrend, type GapPeriod } from "../domain/gapTrend";
 import type { GapProject } from "../domain/gapReport";
 import { GapCards } from "./GapCards";
-import { add, diff, md, type Calendar } from "../domain/plan";
-import { today } from "../runtime";
+import { add, diff, fmt, md } from "../domain/plan";
+import { monthValue, usePlan } from "./common";
 import { WavePlot } from "./MonthlyWave";
 import "./GapTrend.css";
 
 const units = { month: "月度", quarter: "季度" };
 type Unit = keyof typeof units;
-function average(n: number | null) {
-  if (n === null) return "—";
-  return n > 0 && n < 0.001 ? "<0.001" : String(Number(n.toFixed(3)));
+const months = (days: number) => monthValue(days) + " 人月";
+function signed(days: number) {
+  if (!days) return "0";
+  // A deficit of 0.01 person-day must keep its sign and never read as zero.
+  const magnitude = monthValue(Math.abs(days));
+  return (
+    (days > 0 ? "+" : "−") +
+    (magnitude.startsWith("<")
+      ? (Math.abs(days) / 21.75).toFixed(4)
+      : magnitude)
+  );
 }
 function peak(p: GapPeriod) {
-  return p.peakDay + " · " + p.peak + " 人";
+  return p.peakDay + " · " + months(p.peak);
+}
+function balanceText(p: GapPeriod) {
+  return (
+    "供需差额 " +
+    signed(p.balance) +
+    " 人月" +
+    (p.balance < 0 ? "（不足）" : p.balance > 0 ? "（富余）" : "（平衡）")
+  );
+}
+function guidance(p: GapPeriod, now: string) {
+  if (p.to < now && p.balance < 0) return "历史供需不足，请结合实际投入复盘。";
+  if (p.to < now && p.gap) return "历史排期存在缺口，请核对实际进度。";
+  if (p.balance < 0 && !p.gap)
+    return "总量不足，当前无排期缺口，请核对已完成工作的占用。";
+  if (p.balance < 0) return "总量不足，建议评估增援或调整交期。";
+  if (p.capacity < p.groupDemand)
+    return "当前范围可覆盖，全组仍有不足，请先确认共享人力。";
+  if (p.gap > 0) return "总量可覆盖，优先按技能和日期协调排期。";
+  return "已排期任务无缺口。";
+}
+function sharedCapacity(p: GapPeriod, branch: boolean) {
+  const other = branch ? "分支外" : "其他项目";
+  const net = fmt(p.capacity - p.groupDemand);
+  const excess = fmt(
+    p.groupDemand - p.demand - p.occupied - p.outsideUnassigned,
+  );
+  return (
+    "全组可用 " +
+    months(p.capacity) +
+    "，" +
+    other +
+    "占用 " +
+    months(p.occupied) +
+    "。" +
+    (p.outsideUnassigned
+      ? other + "另有 " + months(p.outsideUnassigned) + " 未指派，尚未占用。"
+      : "") +
+    (excess > 0
+      ? other + "另有 " + months(excess) + " 超出个人可用量，已计入全组需求。"
+      : "") +
+    "全组供需差额 " +
+    signed(net) +
+    " 人月。余量由全组共享，不可跨项目相加。"
+  );
 }
 
 export function useGapTrend(
   projects: GapProject[],
-  calendar: Calendar,
   scope?: string,
+  leaves?: ReadonlySet<string>,
 ) {
+  const { s, m, day: now } = usePlan();
   const [unit, switchUnit] = useState<Unit>("month");
   const [focus, focusOn] = useState<{ scope?: string; day: string }>();
   const periods = useMemo(
-    () => gapTrend(projects, calendar, unit),
-    [projects, calendar, unit],
+    () => gapTrend(projects, s.data.calendar, unit, m, leaves),
+    [projects, s.data.calendar, unit, m, leaves],
   );
-  const now = today();
   const next = useMemo(() => {
     for (const period of periods) {
       if (period.to < now) continue;
@@ -41,6 +93,10 @@ export function useGapTrend(
     (best, p) => (p.peak > best.peak ? p : best),
     periods[0],
   );
+  const worst = periods.reduce<GapPeriod | undefined>(
+    (best, p) => (p.balance < (best?.balance ?? 0) ? p : best),
+    undefined,
+  );
   const anchor = focus?.scope === scope ? focus?.day : undefined;
   const containing = (day?: string) =>
     day && periods.find((p) => p.from <= day && p.to >= day);
@@ -48,38 +104,53 @@ export function useGapTrend(
   const selected =
     anchored ||
     containing(next?.day) ||
+    worst ||
     (highest?.peak ? highest : containing(now)) ||
     periods[0];
   const choose = (day: string) => focusOn({ scope, day });
   const nextText = next
-    ? "最近缺口 " + next.day + " · " + next.gap + " 人"
+    ? "最近缺口 " + next.day + " · " + months(next.gap)
     : highest?.peak
       ? "缺口仅涉及过往排期，请核对实际进度"
       : "";
+  const shared = scope && selected ? sharedCapacity(selected, !!leaves) : "";
+  const worstText = worst
+    ? "人力最紧张 " +
+      worst.key +
+      (worst.to < now ? "（历史）" : "") +
+      " · 不足 " +
+      months(-worst.balance)
+    : "";
+  const advice = selected ? guidance(selected, now) : "";
   const summary = selected
     ? [
+        "缺口趋势 · " + selected.key + " · " + advice,
+        "排期缺口 " +
+          months(selected.gap) +
+          "（未指派 " +
+          months(selected.unassigned) +
+          "，超载 " +
+          months(selected.conflict) +
+          "）。",
+        balanceText(selected) +
+          "，可用 " +
+          months(selected.available) +
+          "，需求 " +
+          months(selected.demand) +
+          "。",
+        shared,
+        worstText,
         nextText,
-        "缺口趋势 · " +
-          selected.key +
-          (selected.gap
-            ? " 缺口 " +
-              selected.gap +
-              " 人日（未指派 " +
-              selected.unassigned +
-              " 人日，超载 " +
-              selected.conflict +
-              " 人日），工作日平均 " +
-              average(selected.average) +
-              " 人，单日峰值 " +
-              peak(selected) +
-              "，共 " +
-              selected.days.length +
-              " 天有缺口。"
-            : " 已排期任务无缺口。"),
+        selected.peak
+          ? "单日峰值 " +
+            peak(selected) +
+            "，共 " +
+            selected.days.length +
+            " 天有缺口。"
+          : "",
         highest?.peak && highest !== selected
           ? "全周期单日峰值 " + peak(highest) + "。"
           : "",
-        "人数为全职等效量，未指派需求可先核对组内余量。",
       ]
         .filter(Boolean)
         .join("\n")
@@ -93,6 +164,10 @@ export function useGapTrend(
     next,
     nextText,
     highest,
+    worst,
+    worstText,
+    advice,
+    shared,
     choose,
     summary,
   };
@@ -102,7 +177,8 @@ type Trend = ReturnType<typeof useGapTrend>;
 function PeriodWave({ trend }: { trend: Trend }) {
   const { periods, selected, choose } = trend;
   const track = useRef<HTMLDivElement>(null);
-  const max = periods.reduce((n, p) => Math.max(n, p.average ?? 0), 0);
+  const max = periods.reduce((n, p) => Math.max(n, p.gap), 0);
+  const extent = periods.reduce((n, p) => Math.max(n, Math.abs(p.balance)), 0);
   useEffect(() => {
     const el = track.current;
     const active = el?.querySelector<HTMLButtonElement>(
@@ -114,20 +190,19 @@ function PeriodWave({ trend }: { trend: Trend }) {
     if (left < 0 || left + active.offsetWidth > el.clientWidth)
       el.scrollLeft += left + (active.offsetWidth - el.clientWidth) / 2;
   }, [selected, trend.cursor]);
-  if (periods.length < 2) return null;
   return (
-    <div className="trendOverview">
-      <small>
-        平均缺口（人） ·{" "}
-        {trend.highest.peak
-          ? "选择时段查看逐日波形"
-          : "全周期内已排期任务无缺口"}
-      </small>
+    <div className="trendOverview" data-negative={!!trend.worst}>
+      <div className="trendScale" aria-hidden="true">
+        <b>排期缺口</b>
+        <span>0</span>
+        <b>供需差额</b>
+        <span>0</span>
+      </div>
       <div
         ref={track}
         className="waveScroll"
         role="group"
-        aria-label="各期平均缺口"
+        aria-label="各期排期缺口和供需差额（人月）"
       >
         {periods.map((p, i) => (
           <button
@@ -136,13 +211,14 @@ function PeriodWave({ trend }: { trend: Trend }) {
             aria-pressed={p === selected}
             aria-label={
               p.key +
-              " · 平均 " +
-              average(p.average) +
-              " 人 · 缺口 " +
-              p.gap +
-              " 人日 · 单日峰值 " +
-              p.peak +
-              " 人"
+              " · 排期缺口 " +
+              months(p.gap) +
+              " · " +
+              balanceText(p) +
+              " · 可用 " +
+              months(p.available) +
+              " · 需求 " +
+              months(p.demand)
             }
             onClick={() => choose(p.peakDay || p.from)}
             onKeyDown={(e) => {
@@ -167,11 +243,7 @@ function PeriodWave({ trend }: { trend: Trend }) {
               }
             }}
           >
-            <WavePlot
-              max={max}
-              amount={average(p.average)}
-              value={p.average ?? 0}
-            >
+            <WavePlot max={max} amount={monthValue(p.gap)} value={p.gap}>
               {p.conflict > 0 && (
                 <span
                   className="over"
@@ -185,8 +257,20 @@ function PeriodWave({ trend }: { trend: Trend }) {
                 />
               )}
             </WavePlot>
-            {p.key}
-            <small>峰值 {p.peak} 人</small>
+            <span className="trendPeriod">{p.key}</span>
+            <span className="trendNet" data-direction={Math.sign(p.balance)}>
+              <span
+                style={{
+                  height: extent
+                    ? ((trend.worst ? 50 : 100) * Math.abs(p.balance)) /
+                        extent +
+                      "%"
+                    : 0,
+                }}
+              >
+                <b>{signed(p.balance)}</b>
+              </span>
+            </span>
           </button>
         ))}
       </div>
@@ -204,18 +288,18 @@ function DailyWave({ trend }: { trend: Trend }) {
     day +
     (point
       ? " · 缺口 " +
-        point.gap +
-        " 人（超载 " +
-        point.conflict +
+        months(point.gap) +
+        "（超载 " +
+        months(point.conflict) +
         " · 未指派 " +
-        point.unassigned +
+        months(point.unassigned) +
         "）"
       : " · 已排期任务无缺口");
   const length = diff(p.to, p.from) + 1;
   return (
     <div className="trendDaily">
       <div className="trendAxis">
-        <small>{p.peak} 人</small>
+        <small>{months(p.peak)}</small>
         <small>0</small>
       </div>
       <div className="trendPlot">
@@ -295,7 +379,11 @@ function Sources({ period, day }: { period: GapPeriod; day: string }) {
           </div>
           <div className="trendDays">
             {visible.length ? (
-              <GapCards lines={visible} key={onlyDay ? day : period.key} />
+              <GapCards
+                months
+                lines={visible}
+                key={onlyDay ? day : period.key}
+              />
             ) : (
               <p>所选日期无缺口。</p>
             )}
@@ -318,6 +406,7 @@ export function GapTrend({
     switchUnit,
     selected: p,
     highest,
+    worst,
     next,
     nextText,
     choose,
@@ -328,7 +417,7 @@ export function GapTrend({
       <div className="waveTools">
         <h3>
           <ChartNoAxesCombined size={18} />
-          缺口趋势
+          缺口趋势 <small>（人月）</small>
         </h3>
         <div className="segments" role="group" aria-label="趋势周期">
           {(Object.keys(units) as Unit[]).map((k) => (
@@ -344,63 +433,86 @@ export function GapTrend({
           ))}
         </div>
       </div>
-      {highest.peak > 0 && (
-        <div className="trendHighlights">
+      <div className="trendHighlights">
+        <span>
+          <i className="over" />
+          已分配超载
+        </span>
+        <span>
+          <i className="trendPending" />
+          已排期未指派
+        </span>
+        <span>
+          <i className="trendSurplus" />+ 富余
+        </span>
+        <span>
+          <i className="trendDeficit" />− 不足
+        </span>
+      </div>
+      <PeriodWave trend={trend} />
+      <div className="trendCaption" aria-live="polite">
+        <strong>
+          {p.key} · {trend.advice}
+        </strong>
+        <div className="trendFigures">
+          <div>
+            <b>排期缺口 {months(p.gap)}</b>
+            <span>
+              超载 {months(p.conflict)} · 未指派 {months(p.unassigned)}
+            </span>
+          </div>
+          <div>
+            <b data-direction={Math.sign(p.balance)}>{balanceText(p)}</b>
+            <span>
+              可用 {months(p.available)} · 需求 {months(p.demand)}
+            </span>
+          </div>
+        </div>
+        {trend.shared && <small>{trend.shared}</small>}
+      </div>
+      {(highest.peak > 0 || worst) && (
+        <div className="trendLinks">
+          {worst && (
+            <button
+              type="button"
+              className="trendWorst"
+              onClick={() => choose(worst.peakDay || worst.from)}
+            >
+              {trend.worstText}
+            </button>
+          )}
           {next ? (
             <button type="button" onClick={() => choose(next.day)}>
               {nextText}
             </button>
           ) : (
-            <small>{nextText}</small>
+            nextText && <small>{nextText}</small>
           )}
-          <button type="button" onClick={() => choose(highest.peakDay)}>
-            全周期单日峰值 {peak(highest)}
-          </button>
-          <small>
-            <i className="over" />
-            已分配超载 <i className="trendPending" />
-            已排期未指派
-          </small>
+          {highest.peak > 0 && (
+            <button type="button" onClick={() => choose(highest.peakDay)}>
+              全周期单日峰值 {peak(highest)}
+            </button>
+          )}
         </div>
       )}
-      <PeriodWave trend={trend} />
-      <div className="trendCaption" aria-live="polite">
-        <div>
-          <strong>
-            {p.key} · {p.gap ? "缺口 " + p.gap + " 人日" : "已排期任务无缺口"}
-          </strong>
-          <span>
-            平均{" "}
-            <b>
-              {average(p.average)}
-              {p.average === null ? "" : " 人"}
-            </b>{" "}
-            · {p.workdays} 个工作日
-          </span>
-          {p.peak > 0 && (
-            <span>
-              单日峰值 <b>{peak(p)}</b>
-            </span>
-          )}
-          {p.peak > 0 && (
-            <small>
-              超载 {p.conflict} 人日 · 未指派 {p.unassigned} 人日
-            </small>
-          )}
-        </div>
-        {p.peak > 0 && <DailyWave trend={trend} />}
-      </div>
       {p.peak > 0 && (
-        <Sources
-          key={JSON.stringify([projects.length, projects[0].project.id, p.key])}
-          period={p}
-          day={trend.cursor || p.peakDay}
-        />
+        <>
+          <DailyWave trend={trend} />
+          <Sources
+            key={JSON.stringify([
+              projects.length,
+              projects[0].project.id,
+              p.key,
+            ])}
+            period={p}
+            day={trend.cursor || p.peakDay}
+          />
+        </>
       )}
       <small>
-        {p.peak > 0 ? "在逐日波形图上点击或滑动可查看对应日期。" : ""}
-        平均缺口按当{unit === "month" ? "月" : "季度"}
-        的全部工作日折算。人数为全职等效量，未指派需求可先核对组内余量。
+        本期 {p.workdays} 个工作日 · 供需差额 = 可用人力 − 已排期需求。按 21.75
+        人日折算 1 人月，未排期需求另计。
+        {p.peak > 0 && "滑动逐日波形可核对具体日期。"}
       </small>
     </section>
   );

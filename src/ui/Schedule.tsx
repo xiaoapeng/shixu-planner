@@ -66,6 +66,7 @@ import {
   usePlan,
   Avatar,
   Dialog,
+  monthValue,
   Unit,
   type Filter,
   type Scale,
@@ -75,12 +76,14 @@ import {
   diff,
   deliveryDates,
   forecastDue,
+  fmt,
   releaseDates,
   work,
   week,
   md,
   overloads,
   pack,
+  projectEffort,
   schedule,
   bounds,
   phaseStart,
@@ -219,6 +222,19 @@ function shortVariance(
   return (delta > 0 ? "+" : "") + delta + unit;
 }
 const addIcon = <Plus />;
+
+function treeAmount(days: number) {
+  return monthValue(days) + " 人月 · " + fmt(days) + " 人日";
+}
+
+const TreeEffort = React.memo(function TreeEffort({ days }: { days: number }) {
+  return (
+    <strong className="treeEffort" title="1 人月 = 21.75 人日">
+      {monthValue(days)} 人月
+      <small>{fmt(days)} 人日</small>
+    </strong>
+  );
+});
 // Pass the scalar delivery fields directly. A refresh rebuilds the delivery
 // object for every row even when only one task has changed.
 const PlanLabel = React.memo(function PlanLabel({
@@ -1731,6 +1747,13 @@ export function Schedule() {
     const sharedGates = sharesLane && inlineGates;
     const unassigned = all.filter((i) => !i.task.owner && !i.task.mode).length;
     const unknown = all.filter((i) => i.task.mode === "unknown").length;
+    const owners = tree
+      ? [
+          ...new Set(
+            all.map((i) => m.memberNames.get(i.task.owner)).filter(Boolean),
+          ),
+        ].join("、")
+      : "";
     const ds = all
       .filter((i) => i.start)
       .flatMap((i) => [i.start, i.end])
@@ -1812,27 +1835,20 @@ export function Schedule() {
         </div>
         {tree ? (
           <div className="treeSummary">
-            <span>
-              {[
-                ...new Set(
-                  all
-                    .map((i) => m.memberNames.get(i.task.owner))
-                    .filter(Boolean),
-                ),
-              ].join("、")}
-              　{all.length} 个执行项 ·{" "}
+            <span className="ell" title={owners}>
+              {owners}
             </span>
+            <TreeEffort days={projectEffort(all).total.days} />
             <span>
+              {all.length} 个执行项 ·{" "}
               {unassigned > 0 && unassigned + " 待分配 · "}
               {unknown > 0 && unknown + " 待估算 · "}
               {finish
                 ? (group.actual ? "实际完成 " : "预计完成 ") + finish
                 : all.length
                   ? "排期不完整"
-                  : "暂无执行项"}{" "}
-              ·
-            </span>{" "}
-            {amount(all.reduce((n, i) => n + i.task.days, 0))}
+                  : "暂无执行项"}
+            </span>
           </div>
         ) : (
           <div className="lane" onPointerDown={axis.background}>
@@ -1954,7 +1970,7 @@ export function Schedule() {
                 " · " +
                 taskOwner(t, m.memberNames.get(t.owner)) +
                 " · " +
-                taskMeasure(t, amount)
+                taskMeasure(t, tree ? treeAmount : amount)
               }
               onClick={(e) => openRow(e, "task", t.id, f.id)}
               onPointerDown={(e) => {
@@ -2028,7 +2044,11 @@ export function Schedule() {
                 {taskOwner(t, m.memberNames.get(t.owner))}
               </span>
             </button>
-            <span>{t.mode === "wait" ? "等待" : taskMeasure(t, amount)}</span>
+            {t.mode ? (
+              <span>{t.mode === "wait" ? "等待" : taskMeasure(t)}</span>
+            ) : (
+              <TreeEffort days={t.days} />
+            )}
             <span>
               {t.mode === "wait"
                 ? t.waitDays + (t.waitUnit === "work" ? " 工作日" : " 自然日")
@@ -2143,6 +2163,7 @@ export function Schedule() {
     } else renderedRows.push(summaryRow(row));
   }
   const closePicker = () => setPicking(undefined);
+  const totalDays = projectEffort(list).total.days;
   return (
     <section className="panel sheet">
       {tree && controls.hint}
@@ -2909,7 +2930,7 @@ export function Schedule() {
         <span className="divider" />
         <span>
           总计{" "}
-          <strong>{amount(list.reduce((n, i) => n + i.task.days, 0))}</strong>
+          <strong>{tree ? treeAmount(totalDays) : amount(totalDays)}</strong>
         </span>
         <div className="push" />
         {!tree && (
@@ -2942,7 +2963,7 @@ export function Schedule() {
             <span className="divider" />
           </>
         )}
-        <Unit />
+        {!tree && <Unit />}
       </footer>
       {picking && (
         <Dialog title={"点选排期 · " + picking.task.name} close={closePicker}>

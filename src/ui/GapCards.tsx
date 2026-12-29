@@ -2,16 +2,46 @@ import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { gapCards } from "../domain/gapCards";
 import type { GapLine } from "../domain/gapReport";
-import { usePlan } from "./common";
+import { amount, usePlan } from "./common";
 import "./GapCards.css";
 
 type Card = ReturnType<typeof gapCards>[number];
+function detailText(detail: GapLine["detail"], months: boolean) {
+  if (typeof detail === "string") return detail;
+  const value = (days: number) => amount(days, months);
+  if ("person" in detail) {
+    const { person, used, done, limit, over, projects } = detail;
+    return (
+      person +
+      " 当日共排 " +
+      value(used) +
+      (done ? "（已完成占用 " + value(done) + "）" : "") +
+      "，可用 " +
+      value(limit) +
+      "，需协调 " +
+      value(over) +
+      "。涉及 " +
+      projects.join("、")
+    );
+  }
+  const { demand, free, shortage } = detail;
+  return (
+    "当日全组同岗位未指派 " +
+    value(demand) +
+    "，余量 " +
+    value(free) +
+    (shortage ? "，余量不足 " + value(shortage) : "，可优先核对同岗人选")
+  );
+}
+
 function Daily({
   dates,
   shortageOnly,
+  months,
 }: {
   dates: Card["dates"];
   shortageOnly: boolean;
+  months: boolean;
 }) {
   const [expanded, show] = useState(false);
   const [limit, setLimit] = useState(12);
@@ -30,9 +60,9 @@ function Daily({
                   : total.conflict
                     ? "本项需协调"
                     : "未指派"}{" "}
-                {total.gap} 人日
+                {amount(total.gap, months)}
               </span>
-              <small>{detail}</small>
+              <small>{detailText(detail, months)}</small>
             </div>
           ))}
           {limit < dates.length && (
@@ -55,11 +85,13 @@ function GapCard({
   projectName,
   duplicate,
   shortageOnly,
+  months,
 }: {
   card: Card;
   projectName: string;
   duplicate: boolean;
   shortageOnly: boolean;
+  months: boolean;
 }) {
   const { open, p, jump } = usePlan();
   const { person, role, total, dates, item, commitment } = card;
@@ -119,13 +151,15 @@ function GapCard({
         {total.gap > 0 && (
           <b>
             {shortageOnly ? "同岗余量不足" : pending ? "未指派" : "需协调"}{" "}
-            {total.gap} 人日
+            {amount(total.gap, months)}
           </b>
         )}
         {!shortageOnly && total.shortage > 0 && (
-          <small>其中同岗余量不足 {total.shortage} 人日</small>
+          <small>其中同岗余量不足 {amount(total.shortage, months)}</small>
         )}
-        {!!total.undated && <small>未排期 {total.undated} 人日</small>}
+        {!!total.undated && (
+          <small>未排期 {amount(total.undated, months)}</small>
+        )}
         {!!total.unknown && <small>工作量待估算</small>}
         {commitment && (
           <small>
@@ -133,7 +167,7 @@ function GapCard({
           </small>
         )}
       </div>
-      <Daily dates={dates} shortageOnly={shortageOnly} />
+      <Daily dates={dates} shortageOnly={shortageOnly} months={months} />
     </article>
   );
 }
@@ -142,10 +176,12 @@ export function GapCards({
   lines,
   initial = 6,
   shortageOnly = false,
+  months = false,
 }: {
   lines: GapLine[];
   initial?: number;
   shortageOnly?: boolean;
+  months?: boolean;
 }) {
   const { s } = usePlan();
   const [limit, more] = useState(initial);
@@ -176,6 +212,7 @@ export function GapCards({
           card={card}
           duplicate={names.get(label(card))! > 1}
           shortageOnly={shortageOnly}
+          months={months}
           projectName={
             projects.get(card.item.project.id) ?? card.item.project.name
           }

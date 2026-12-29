@@ -241,14 +241,13 @@ export function GapReport({
   branchPath?: string;
 }) {
   const { s, m } = usePlan();
+  const leafIds = useMemo(
+    () => branch && new Set(branch.leaves.map((t) => t.id)),
+    [branch],
+  );
   const report = useMemo(
-    () =>
-      gapReport(
-        { data: s.data, baselines: s.baselines },
-        m,
-        branch ? new Set(branch.leaves.map((t) => t.id)) : undefined,
-      ),
-    [s.data, s.baselines, m, branch],
+    () => gapReport({ data: s.data, baselines: s.baselines }, m, leafIds),
+    [s.data, s.baselines, m, leafIds],
   );
   const [choice, select] = useState("");
   const [filter, change] = useState<Filter>("all");
@@ -299,8 +298,8 @@ export function GapReport({
   );
   const trend = useGapTrend(
     scopedProjects,
-    s.data.calendar,
-    current?.project.id,
+    current ? JSON.stringify([current.project.id, branch?.id]) : undefined,
+    leafIds,
   );
   const rows = useMemo(
     () =>

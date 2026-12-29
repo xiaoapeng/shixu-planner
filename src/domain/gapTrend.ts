@@ -4,7 +4,8 @@ import {
   type GapLine,
   type GapProject,
 } from "./gapReport.ts";
-import { add, fmt, workdayDelta, type Calendar } from "./plan.ts";
+import { reserved } from "./delivery.ts";
+import { add, work, type Calendar, type Item, type Model } from "./plan.ts";
 import { monthSpan } from "./timeline.ts";
 
 type Amounts = {
@@ -15,26 +16,110 @@ type Amounts = {
   gap: number;
 };
 export type GapDay = Amounts & { day: string; lines: GapLine[] };
+// All effort figures stay in person-days. Convert only after aggregation.
 export type GapPeriod = Amounts & {
   key: string;
   from: string;
   to: string;
   workdays: number;
-  average: number | null;
+  capacity: number;
+  occupied: number;
+  available: number;
+  demand: number;
+  balance: number;
+  groupDemand: number;
+  outsideUnassigned: number;
   peak: number;
   peakDay: string;
   days: GapDay[];
 };
 
-// Sum the original daily shares, even if spare capacity exists. A person
-// with free time is not yet an assignee for any of the open work.
+const cents = (n: number) => Math.round(n * 100);
+
+// The model has already removed released bookings. Cap outside usage for
+// each member and date, so an overload cannot consume another person's time.
+function bookings(model: Model, included: (item: Item) => boolean) {
+  const daily = new Map<
+    string,
+    {
+      demand: number;
+      occupied: number;
+      groupDemand: number;
+      outsideUnassigned: number;
+    }
+  >();
+  function at(day: string) {
+    let row = daily.get(day);
+    if (!row) {
+      row = { demand: 0, occupied: 0, groupDemand: 0, outsideUnassigned: 0 };
+      daily.set(day, row);
+    }
+    return row;
+  }
+  for (const cell of model.cells.values()) {
+    const row = at(cell.day);
+    let outside = 0;
+    for (const { item, load } of cell.items) {
+      if (included(item)) row.demand += cents(load);
+      else outside += cents(load);
+    }
+    row.occupied += Math.min(cents(cell.limit), outside);
+    row.groupDemand += cents(cell.used);
+  }
+  // An unassigned slot has demand but no personal booking. Count its load
+  // directly, not the role-shortage shares from the gap report.
+  for (const item of model.items.values()) {
+    if (item.task.owner || item.task.actual) continue;
+    const inside = included(item);
+    for (const { day, load } of item.slots) {
+      if (!load || !reserved(item.task, item.release, day)) continue;
+      const row = at(day);
+      row.groupDemand += cents(load);
+      if (inside) row.demand += cents(load);
+      else row.outsideUnassigned += cents(load);
+    }
+  }
+  return daily;
+}
+
+// Availability windows are inclusive and non-overlapping per member.
+// Track rate changes once instead of scanning all members on every date.
+function capacityChanges(model: Model, first: string) {
+  const changes = new Map<string, number>();
+  function change(day: string, delta: number) {
+    changes.set(day, (changes.get(day) ?? 0) + delta);
+  }
+  for (const person of model.people.values()) {
+    change(first, cents(person.rate));
+    for (const window of person.windows) {
+      if (window.to < first) continue;
+      const delta = cents(window.rate) - cents(person.rate);
+      change(window.from < first ? first : window.from, delta);
+      change(add(window.to, 1), -delta);
+    }
+  }
+  return changes;
+}
+
 export function gapTrend(
   projects: GapProject[],
   calendar: Calendar,
   unit: "month" | "quarter",
+  model: Model,
+  scope?: ReadonlySet<string>,
 ): GapPeriod[] {
   if (!projects.length) return [];
+  const ids = new Set(projects.map(({ project }) => project.id));
+  const included = (item: Item) =>
+    ids.has(item.project.id) &&
+    (!scope || (!item.overhead && scope.has(item.task.id)));
+  const loads = bookings(model, included);
   let { from, to } = projects[0].project;
+  for (const [day, row] of loads) {
+    if (!row.demand) continue;
+    if (day < from) from = day;
+    if (day > to) to = day;
+  }
   const daily = new Map<string, GapLine[]>();
   for (const { project, phases } of projects) {
     if (project.from < from) from = project.from;
@@ -42,8 +127,7 @@ export function gapTrend(
     for (const phase of phases) {
       for (const line of phase.lines) {
         const { kind, day, days } = line;
-        if (!isGap(kind)) continue;
-        if (days <= 0 || !day) continue;
+        if (!isGap(kind) || days <= 0 || !day || !included(line.item)) continue;
         if (day < from) from = day;
         if (day > to) to = day;
         const lines = daily.get(day) ?? [];
@@ -52,56 +136,82 @@ export function gapTrend(
       }
     }
   }
-
-  const days = [...daily]
-    .map(([day, lines]) => {
-      const { conflict, shortage, unassigned, gap } = gapTotals(lines);
-      return { day, lines, conflict, shortage, unassigned, gap };
-    })
-    .sort((a, b) => a.day.localeCompare(b.day));
   const periods: GapPeriod[] = [];
   const size = unit === "month" ? 1 : 3;
   const offset = (Number(from.slice(5, 7)) - 1) % size;
   let first = monthSpan(from, -offset).first;
-  let index = 0;
+  const changes = capacityChanges(model, first);
+  let rate = 0;
   while (first <= to) {
     const last = monthSpan(first, size - 1);
     const end = add(last.first, last.count - 1);
-    const workdays = workdayDelta(add(first, -1), end, calendar);
     const key =
       unit === "month"
         ? first.slice(0, 7)
         : first.slice(0, 5) + "Q" + Math.ceil(Number(first.slice(5, 7)) / 3);
+    let workdays = 0,
+      capacity = 0,
+      occupied = 0,
+      demand = 0,
+      groupDemand = 0,
+      outsideUnassigned = 0;
     let conflict = 0,
       unassigned = 0,
       shortage = 0;
     let peak = 0,
       peakDay = "";
-    const start = index;
-    while (index < days.length && days[index].day <= end) {
-      const d = days[index++];
-      conflict = fmt(conflict + d.conflict);
-      unassigned = fmt(unassigned + d.unassigned);
-      shortage = fmt(shortage + d.shortage);
+    const days: GapDay[] = [];
+    for (let day = first; day <= end; day = add(day, 1)) {
+      rate += changes.get(day) ?? 0;
+      if (!work(day, calendar)) continue;
+      workdays++;
+      capacity += rate;
+      const load = loads.get(day);
+      if (load) {
+        demand += load.demand;
+        occupied += load.occupied;
+        groupDemand += load.groupDemand;
+        outsideUnassigned += load.outsideUnassigned;
+      }
+      const lines = daily.get(day);
+      if (!lines) continue;
+      const d = gapTotals(lines);
+      days.push({
+        day,
+        lines,
+        gap: d.gap,
+        unassigned: d.unassigned,
+        conflict: d.conflict,
+        shortage: d.shortage,
+      });
+      conflict += cents(d.conflict);
+      unassigned += cents(d.unassigned);
+      shortage += cents(d.shortage);
       if (d.gap > peak) {
         peak = d.gap;
-        peakDay = d.day;
+        peakDay = day;
       }
     }
-    const gap = fmt(conflict + unassigned);
+    const available = capacity - occupied;
     periods.push({
       key,
       from: first,
       to: end,
       workdays,
-      gap,
-      conflict,
-      unassigned,
-      shortage,
-      average: workdays ? gap / workdays : null,
+      capacity: capacity / 100,
+      occupied: occupied / 100,
+      available: available / 100,
+      demand: demand / 100,
+      balance: (available - demand) / 100,
+      groupDemand: groupDemand / 100,
+      outsideUnassigned: outsideUnassigned / 100,
+      gap: (conflict + unassigned) / 100,
+      conflict: conflict / 100,
+      unassigned: unassigned / 100,
+      shortage: shortage / 100,
       peak,
       peakDay,
-      days: days.slice(start, index),
+      days,
     });
     first = add(end, 1);
   }

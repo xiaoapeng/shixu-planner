@@ -80,9 +80,8 @@ test("全组逐人逐日处理含公共投入、已完成占用，冲突按未�
   const conflicts = lines(report, "conflict");
   assert.equal(conflicts.length, 2);
   assert.equal(conflicts[0].person, "成员x");
-  assert.match(conflicts[0].detail, /A项目/);
-  assert.match(conflicts[0].detail, /B项目/);
-  assert.match(conflicts[0].detail, /已完成/);
+  assert.deepEqual(conflicts[0].detail.projects.sort(), ["A项目", "B项目"]);
+  assert.ok(conflicts[0].detail.done > 0);
   assert.equal(
     build([project("A", [p.rootTasks[0]])], [person("x", 0.25)]).total.gap,
     0,
