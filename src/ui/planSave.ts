@@ -1,6 +1,22 @@
-import type { Data, State } from "../domain/plan.ts";
+import { containers, type Data, type State } from "../domain/plan.ts";
 import { textPrefix } from "../domain/names.ts";
 import { readPlanForSave } from "./api.ts";
+
+// Apply exactly the dates approved in the impact dialog. A lost receipt
+// must be checked against that selection, not a new scheduling calculation.
+export function applyReviewedCascade(
+  data: Data,
+  selection: ReadonlyMap<string, string>,
+  action: string,
+) {
+  for (const project of data.projects)
+    for (const f of containers(project))
+      for (const task of f.tasks) {
+        const start = selection.get(task.id);
+        if (start) task.start = start;
+      }
+  return "联动顺延 " + selection.size + " 项 · " + action;
+}
 
 // The server orders object fields by schema and trims labels. Array order,
 // node IDs, Markdown whitespace and all allocation values must match exactly.

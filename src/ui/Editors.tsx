@@ -38,7 +38,7 @@ import { DependencyFields, useRelatedEditor } from "./Dependencies";
 import { Staffing, SkillFields } from "./Staffing";
 import { phaseRate } from "../domain/overhead";
 import { taskMeasure } from "./taskLabels";
-import { canSeeExecution, duplicateNames } from "./Binding";
+import { canSeeExecution } from "./Binding";
 import { executionLabel } from "../domain/execution";
 import { Allocation } from "./Allocation";
 import { DeliveryChoice, DeliveryOptions } from "./DualDelivery";
@@ -119,7 +119,6 @@ function OwnerField({
   change: (owner: string) => void;
 }) {
   const { s, m } = usePlan();
-  const duplicates = duplicateNames(s.data.people);
   return (
     <label>
       负责人
@@ -132,8 +131,7 @@ function OwnerField({
         )}
         {s.data.people.map((a) => (
           <option key={a.id} value={a.id}>
-            {a.name} · {a.rate}
-            {duplicates.has(a.name) && " · " + a.id}
+            {m.memberNames.get(a.id)} · {a.rate}
           </option>
         ))}
       </Select>

@@ -12,7 +12,12 @@ import { wheelAction } from "./shortcuts";
 import { trackDrag } from "./drag";
 import { startTouch, type TouchEdit } from "./touch";
 
-type Zoom = (direction: number, ratio: number, magnification?: number) => void;
+type Zoom = (
+  direction: number,
+  ratio: number,
+  magnification?: number,
+  pivotX?: number,
+) => void;
 type Pan = (days: number) => void;
 export function useAxisGestures(
   root: React.RefObject<HTMLDivElement | null>,
@@ -28,7 +33,11 @@ export function useAxisGestures(
     current.current = { columns: count, pan, zoom };
   });
   React.useLayoutEffect(() => () => cancel.current?.(), []);
-  function touch(e: React.PointerEvent<HTMLElement>, edit?: TouchEdit) {
+  function touch(
+    e: React.PointerEvent<HTMLElement>,
+    edit?: TouchEdit,
+    takeOverDrag?: () => void,
+  ) {
     if (disabled || !root.current || !e.isPrimary) return;
     e.stopPropagation();
     cancel.current?.();
@@ -37,6 +46,7 @@ export function useAxisGestures(
       e.nativeEvent,
       () => current.current,
       edit,
+      takeOverDrag,
     );
   }
   useEffect(() => {
@@ -50,16 +60,15 @@ export function useAxisGestures(
         e.defaultPrevented
       )
         return;
+      const ruler = ".timeRuler,.wavePlot,[data-axis-ruler]";
       const hovered = e.target.closest<HTMLElement>(
-        ".timeRuler,.wavePlot,.loadPlot,.lane",
+        ruler + ",.loadPlot,.lane,[data-axis-track]",
       );
       const track =
         hovered ??
-        (e.ctrlKey || e.metaKey
-          ? el!.querySelector<HTMLElement>(".timeRuler,.wavePlot")
-          : null);
+        (e.ctrlKey || e.metaKey ? el!.querySelector<HTMLElement>(ruler) : null);
       if (!track) return;
-      const action = wheelAction(e, track.matches(".timeRuler,.wavePlot"));
+      const action = wheelAction(e, track.matches(ruler));
       if (action === "scroll") return;
       if (e.cancelable) e.preventDefault();
       const rect = track.getBoundingClientRect();
@@ -85,9 +94,13 @@ export function useAxisGestures(
         Math.abs(state.wheel) < (e.ctrlKey && Math.abs(e.deltaY) < 4 ? 8 : 35)
       )
         return;
+      // Overlay elements share the ruler's dates, not necessarily its width.
+      const overDates = hovered || e.target.closest("[data-axis-overlay]");
       zoom(
         -Math.sign(state.wheel),
-        hovered ? (e.clientX - rect.left) / rect.width : 0.5,
+        overDates ? (e.clientX - rect.left) / rect.width : 0.5,
+        undefined,
+        overDates ? e.clientX : undefined,
       );
       state.wheel = 0;
     }
@@ -111,9 +124,16 @@ export function useAxisGestures(
       }
     };
     motion.current.dragging = true;
-    trackDrag(e, move, move, () => {
-      motion.current.dragging = false;
-    });
+    trackDrag(
+      e,
+      move,
+      move,
+      () => {
+        motion.current.dragging = false;
+      },
+      e.currentTarget.hasAttribute("data-axis-ruler") &&
+        e.currentTarget !== e.target,
+    );
   }
   return { grab, touch };
 }

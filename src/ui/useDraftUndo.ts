@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useUndo } from "./common";
 
-type Options = {
+type Options<T> = {
+  initialPast?: T[];
   enabled: boolean;
+  canRestore?: (snapshot: T) => boolean;
   scope: string | number;
   root?: RefObject<HTMLElement | null>;
 };
-type History<T> = { scope: Options["scope"]; past: T[]; future: T[] };
+type History<T> = { scope: Options<T>["scope"]; past: T[]; future: T[] };
 const append = <T>(entries: T[], value: T) => [...entries.slice(-29), value];
 
 // Values are immutable draft snapshots. Nothing here persists a plan, invokes a
@@ -14,15 +16,20 @@ const append = <T>(entries: T[], value: T) => [...entries.slice(-29), value];
 export function useDraftUndo<T>(
   value: T,
   restore: (value: T) => void,
-  { enabled, scope, root }: Options,
+  { enabled, canRestore, scope, root, initialPast }: Options<T>,
 ) {
-  const [history, set] = useState<History<T>>({ scope, past: [], future: [] });
+  const initial = (): History<T> => ({
+    scope,
+    past: initialPast?.slice(-30) ?? [],
+    future: [],
+  });
+  const [history, set] = useState<History<T>>(initial);
   const group = useRef<{
     field: Element;
     slider?: { value: T; history: History<T> };
   } | null>(null);
   const pointer = useRef<HTMLInputElement | null>(null);
-  if (history.scope !== scope) set({ scope, past: [], future: [] });
+  if (history.scope !== scope) set(initial());
   useEffect(() => {
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
@@ -107,8 +114,12 @@ export function useDraftUndo<T>(
     set({ scope, past: [], future: [] });
   }
   const { past, future } = history;
-  const canUndo = enabled && past.length > 0;
-  const canRedo = enabled && future.length > 0;
+  const available = (stack: T[]) =>
+    enabled &&
+    stack.length > 0 &&
+    (!canRestore || canRestore(stack[stack.length - 1]));
+  const canUndo = available(past);
+  const canRedo = available(future);
   function undo() {
     if (pointer.current || !canUndo) return;
     group.current = null;
@@ -129,6 +140,7 @@ export function useDraftUndo<T>(
     canRedo,
     undo,
     redo,
+    past: past as readonly T[],
     previous: past.at(-1),
   };
 }

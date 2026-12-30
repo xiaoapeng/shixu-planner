@@ -44,7 +44,12 @@ export function shiftSpan({ first, count }: Span, delta: number): Span {
   };
 }
 
-// Anchor the discrete cell under the pointer, including the right edge.
+// Undo roundoff when converting a scrolled pixel offset to a ratio and back.
+// An exact boundary belongs to the next column, except at the right edge.
+export function zoomColumn(count: number, ratio: number) {
+  return clamp(Math.floor(count * ratio + 1e-10), 0, count - 1);
+}
+
 export function zoomCells(
   count: number,
   direction: number,
@@ -58,8 +63,10 @@ export function zoomCells(
     direction > 0 ? minCount : 3,
     limit,
   );
-  const at = (n: number) => clamp(Math.floor(n * ratio), 0, n - 1);
-  return { count: next, delta: at(count) - at(next) };
+  return {
+    count: next,
+    delta: zoomColumn(count, ratio) - zoomColumn(next, ratio),
+  };
 }
 export function zoomSpan(
   span: Span,

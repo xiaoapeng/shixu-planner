@@ -500,6 +500,60 @@ try {
     ).json(),
     done,
   );
+  // A legacy group can opt in to a studio layout without a SQL migration.
+  const studioData = structuredClone(done.data);
+  const studio = {
+    order: ["qaTrack", "qaWork"],
+    batches: [["qaWork"]],
+    fixed: [{ id: "qaTrack", from: "2027-01-04", to: "2027-01-04", rate: 0.1 }],
+  };
+  const assignee = studioData.people[0].id;
+  studioData.projects.push({
+    id: "qaStudio",
+    name: "试排",
+    from: "2027-01-01",
+    to: "2027-01-31",
+    phases: [],
+    marks: [],
+    features: [],
+    studio,
+    rootTasks: [
+      {
+        id: "qaWork",
+        name: "接口定义",
+        owner: assignee,
+        days: 1,
+        rate: 1,
+        start: "",
+      },
+      {
+        id: "qaTrack",
+        name: "认证跟踪",
+        owner: assignee,
+        days: 0.1,
+        rate: 0.1,
+        start: "2027-01-04",
+      },
+    ],
+  });
+  const savedLayout = await call("save", {
+    ...flags,
+    studio: true,
+    revision: done.revision,
+    data: studioData,
+  });
+  await call(
+    "save",
+    { ...flags, revision: savedLayout.revision, data: done.data },
+    409,
+  );
+  const latest = await call("read");
+  assert.equal(latest.revision, savedLayout.revision);
+  assert.deepEqual(latest.data.projects.at(-1).studio, studio);
+  assert.deepEqual(
+    (await call("version", { revision: done.revision })).data,
+    done.data,
+  );
   // Exercise the real D1 trigger independently of plan normalization.
   const probe = JSON.stringify({
     projects: ["one", "two"].map((id) => ({

@@ -100,6 +100,26 @@ test("批量分配只用所选人员，逐项扣除跨项目、公共投入和�
   publish(data, [first, second]);
 });
 
+test("批量试排不读取无关成员姓名，显示成员时每份分析只建立一次名称表", () => {
+  let reads = 0;
+  const t = task("t");
+  const other = person("other");
+  Object.defineProperty(other, "name", {
+    get() {
+      reads++;
+      return "dev";
+    },
+  });
+  const data = setup([person("dev"), other], t);
+  for (let i = 0; i < 8; i++)
+    assert.equal(batchCapacity(data, ["dev"])(t, day(4), "", "").owner, "dev");
+  const m = analyze(data);
+  assert.equal(reads, 0);
+  assert.equal(m.memberNames.get("dev"), "dev · 编号 dev");
+  assert.equal(m.memberNames.get("other"), "dev · 编号 other");
+  assert.equal(reads, 1);
+});
+
 test("优先最早完整交付，交期相同按所需角色、技能与候选顺序决胜", () => {
   const t = task("t", { role: "研发", skills: [{ name: "Go", level: 3 }] });
   const p = (id, level, role = "研发", rate = 1) =>

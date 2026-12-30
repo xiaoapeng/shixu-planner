@@ -8,6 +8,20 @@ import type {
 } from "./plan.ts";
 import { phaseRanges } from "./overhead.ts";
 import { indexTree, type TreeNode } from "./tree.ts";
+import { pathLabeler } from "./names.ts";
+// A round trip through unlink/link may reorder both the property and
+// the predecessors. Neither affects the constraints or the saved work.
+function relation(edge: Predecessor) {
+  return [edge.id, edge.type ?? "FS", edge.lag, edge.gate];
+}
+export function dependencySignature(edges?: Predecessor[]) {
+  return edges?.length
+    ? edges
+        .map((e) => JSON.stringify(relation(e)))
+        .sort()
+        .join("\n")
+    : undefined;
+}
 export const relationLabels = {
   FS: "完成后开始",
   SS: "开始后开始",
@@ -224,7 +238,13 @@ export function dependencyGraph(
       .reverse()
       .map((x) => x.slice(1))
       .filter((x, i, a) => !i || a[i - 1] !== x);
-    const names = cycle.slice(0, 7).map((id) => nodes.get(id)!.name);
+    // Count distinct nodes in the graph, not occurrences in the closed
+    // loop: its first and last labels refer to the same node.
+    const label = pathLabeler([...nodes.values()]);
+    const names = cycle.slice(0, 7).map((id) => {
+      const row = label(nodes.get(id)!);
+      return row.repeated ? row.path : row.name;
+    });
     throw Error(
       "循环依赖：" +
         names.join(" → ") +

@@ -34,7 +34,11 @@ export function confirmDiscard(message = "关闭后，本次未保存的内容�
     function finish(ok = false) {
       box.close();
       box.remove();
-      resolve(ok && (!host || host.isConnected));
+      const confirmed = ok && (!host || host.isConnected);
+      // Only the dialog whose draft was explicitly discarded may clear its
+      // own tab cache. Ordinary unmounts and cancelled navigation keep it.
+      if (confirmed) host?.dispatchEvent(new Event("discarddraft"));
+      resolve(confirmed);
     }
     stay.onclick = () => finish();
     discard.onclick = () => finish(true);

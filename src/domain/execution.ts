@@ -1,5 +1,5 @@
 import { dependencyWarnings } from "./dependencies.ts";
-import { workLabels } from "./workLabels.ts";
+import { comparedWorkLabels, workLabels } from "./workLabels.ts";
 import {
   analyze,
   forecastDue,
@@ -242,6 +242,7 @@ export function changesForPerson(before: State, after: State) {
     );
   const a = personal(before),
     b = personal(after);
+  const removed = [...a.keys()].filter((id) => !b.has(id));
   const lines: string[] = [];
   let currentLabels: ReturnType<typeof workLabels> | undefined;
   let previousLabels: ReturnType<typeof workLabels> | undefined;
@@ -294,15 +295,19 @@ export function changesForPerson(before: State, after: State) {
       if (prev.task.name !== item.task.name) changes.push("名称已变更");
     }
     if (changes.length) {
+      if (!currentLabels && removed.length)
+        [previousLabels, currentLabels] = comparedWorkLabels(
+          before.data,
+          after.data,
+        );
       currentLabels ??= workLabels(after.data);
       lines.push(currentLabels.get(id)!.path + " · " + changes.join(" · "));
     }
   }
-  for (const id of a.keys())
-    if (!b.has(id)) {
-      previousLabels ??= workLabels(before.data);
-      lines.push(previousLabels.get(id)!.path + " · 已移出我的任务");
-    }
+  for (const id of removed) {
+    previousLabels ??= workLabels(before.data);
+    lines.push(previousLabels.get(id)!.path + " · 已移出我的任务");
+  }
   return lines;
 }
 

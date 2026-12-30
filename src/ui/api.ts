@@ -92,6 +92,7 @@ type Requests = {
   read: Group;
   join: Group;
   save: PlanWrite & {
+    studioDay?: string;
     action: string;
     data: Data;
     restoreDeleted?: true;
@@ -212,7 +213,7 @@ export async function api<K extends keyof Requests>(
     dependencyTree: true,
     resources: true,
     ...(op === "save" || op === "publish"
-      ? { featureTree: true, planning: true }
+      ? { featureTree: true, planning: true, studio: true }
       : {}),
   });
   if (Object.hasOwn(watchedWrites, op)) {

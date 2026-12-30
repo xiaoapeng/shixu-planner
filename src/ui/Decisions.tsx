@@ -17,9 +17,17 @@ import {
 } from "../domain/plan";
 import { actionableConflict } from "../domain/conflictGroups";
 import { varianceLabel } from "../domain/timeline";
-import { compareVersionTrees, profileChanges } from "../domain/versionTree";
-import { workLabels } from "../domain/workLabels";
-import { releasedCapacityLabels } from "./taskLabels";
+import {
+  changedBatchPeers,
+  compareVersionTrees,
+  profileChanges,
+  studioChanges,
+  type BatchChange,
+} from "../domain/versionTree";
+import { comparedWorkLabels, type workLabels } from "../domain/workLabels";
+import { memberLabels } from "../domain/names";
+import { batchTaskLabel, releasedCapacityLabels } from "./taskLabels";
+import { dependencySignature } from "../domain/relations";
 import { dependencyRisks } from "../domain/dependencies";
 import { api, Dialog, Select, usePlan } from "./common";
 import type { Revision } from "./api";
@@ -76,6 +84,11 @@ export function Decisions() {
             工作组 V{s.revision}
             {p.freezeUntil && " · 已冻结至 " + p.freezeUntil}
           </small>
+          {s.studio && (
+            <button className="btn" onClick={() => open("studio", p.id)}>
+              沉浸排期 <ArrowRight />
+            </button>
+          )}
         </div>
         {s.resources && (
           <section className="autoPlanEntry">
@@ -219,6 +232,63 @@ function curveDetails(
   );
 }
 
+function batchSummary(batch: BatchChange) {
+  const [before, after] = batch.map((entry) =>
+    entry ? `第 ${entry.rank} 批 · ${entry.size} 项` : "未分批",
+  );
+  return `批次成员调整（${before === after ? before : before + " → " + after}）`;
+}
+
+function BatchPeers({
+  id,
+  batch: [from, to],
+  oldLabels,
+  newLabels,
+}: {
+  id: string;
+  batch: BatchChange;
+  oldLabels: ReturnType<typeof workLabels>;
+  newLabels: ReturnType<typeof workLabels>;
+}) {
+  const [expanded, expand] = useState(false);
+  const limit = expanded ? Infinity : 3;
+  const removed = changedBatchPeers(id, from, to, limit + 1);
+  const added = changedBatchPeers(id, to, from, limit + 1);
+  const more = removed.length > 3 || added.length > 3;
+  function names(ids: string[], labels: typeof oldLabels) {
+    const text = ids.slice(0, limit).map((key) => {
+      const label = labels.get(key);
+      return label?.repeated ? label.path : (label?.name ?? key);
+    });
+    return (
+      text.map(batchTaskLabel).join("、") + (ids.length > limit ? "…" : "")
+    );
+  }
+  return (
+    <>
+      {removed.length > 0 && (
+        <div>
+          {to ? "移出批次" : "原同批任务"}　{names(removed, oldLabels)}
+        </div>
+      )}
+      {added.length > 0 && (
+        <div>
+          {from ? "加入批次" : "现同批任务"}　{names(added, newLabels)}
+        </div>
+      )}
+      {more && (
+        <button
+          className="plain blue"
+          aria-expanded={expanded}
+          onClick={() => expand(!expanded)}
+        >
+          {expanded ? "收起成员变化" : "展开全部成员变化"}
+        </button>
+      )}
+    </>
+  );
+}
+
 const Diff = React.memo(function Diff({
   before,
   after,
@@ -229,8 +299,14 @@ const Diff = React.memo(function Diff({
   first: Record<string, string>;
 }) {
   const [all, show] = useState(false);
-  const [a, b] = useMemo(
-    () => [analyze(before), analyze(after)],
+  const [a, b, oldMembers, newMembers] = useMemo(
+    () =>
+      [
+        analyze(before),
+        analyze(after),
+        memberLabels(before.people, after.people),
+        memberLabels(after.people, before.people),
+      ] as const,
     [before, after],
   );
   const ids = [...new Set([...a.items.keys(), ...b.items.keys()])];
@@ -238,17 +314,23 @@ const Diff = React.memo(function Diff({
     () => compareVersionTrees(before.projects, after.projects),
     [before, after],
   );
+  const studio = useMemo(() => studioChanges(before, after), [before, after]);
   const [oldLabels, newLabels] = useMemo(
-    () => [workLabels(before), workLabels(after)],
+    () => comparedWorkLabels(before, after),
     [before, after],
   );
-  function describe(m: Model, id: string, showRate: boolean) {
+  function describe(
+    m: Model,
+    names: Model["memberNames"],
+    id: string,
+    showRate: boolean,
+  ) {
     const i = m.items.get(id);
     if (!i) return "—";
     const t = i.task;
     const ref = i.project.review?.baseline ?? i.project.review?.original;
     return [
-      m.memberNames.get(t.owner) || "未指派",
+      names.get(t.owner) || "未指派",
       ...(t.role ? [t.role] : []),
       i.overhead
         ? "公共投入 " + t.days + " 人日"
@@ -294,6 +376,7 @@ const Diff = React.memo(function Diff({
     const l = a.items.get(id),
       r = b.items.get(id);
     const order = tree.reordered.get(id);
+    const { priority, batch, fixed } = studio.get(id) ?? {};
     const oldKind = l?.task.kind || "L3",
       newKind = r?.task.kind || "L3";
     const curve = profileChanges(l?.task.profile, r?.task.profile);
@@ -311,6 +394,18 @@ const Diff = React.memo(function Diff({
             l.task.name !== r.task.name && "改名",
             oldKind !== newKind && `类型 ${oldKind} → ${newKind}`,
             order && `同级顺序（保留项）第 ${order[0]} → 第 ${order[1]}`,
+            priority &&
+              `排期优先级（保留项）第 ${priority[0]} → 第 ${priority[1]}`,
+            batch && batchSummary(batch),
+            fixed &&
+              "固定投入 " +
+                fixed
+                  .map((f) =>
+                    f
+                      ? f.from + " 至 " + f.to + " · " + f.rate + " 人日/工作日"
+                      : "无",
+                  )
+                  .join(" → "),
             l.project.id !== r.project.id && "项目",
             l.feature.id !== r.feature.id && "归属",
             l.task.owner !== r.task.owner && "负责人",
@@ -335,7 +430,8 @@ const Diff = React.memo(function Diff({
             repairs.length > 0 && "修复曲线",
             l.task.description !== r.task.description && "描述",
             diff(l.task.skills, r.task.skills) && "技能",
-            diff(l.task.predecessors, r.task.predecessors) && "前置",
+            dependencySignature(l.task.predecessors) !==
+              dependencySignature(r.task.predecessors) && "前置",
             diff(l.task.phaseDeadline, r.task.phaseDeadline) && "阶段截止",
             l.task.milestoneId !== r.task.milestoneId && "里程碑",
             l.task.locked !== r.task.locked && "锁定",
@@ -355,6 +451,7 @@ const Diff = React.memo(function Diff({
           ? oldLabel.path
           : undefined,
       showRate: l?.task.rate !== r?.task.rate,
+      batch,
       changes,
       curve: l && r ? curve : [],
       repairs,
@@ -395,12 +492,21 @@ const Diff = React.memo(function Diff({
           curve,
           repairs,
           showRate,
+          batch,
         }) => (
           <article key={id}>
             <b>{path}</b> <small>{changes.join("、") || "无变化"}</small>
             {oldPath && <div>原路径　{oldPath}</div>}
-            <div>原　{describe(a, id, showRate)}</div>
-            <div>新　{describe(b, id, showRate)}</div>
+            {batch && (
+              <BatchPeers
+                id={id}
+                batch={batch}
+                oldLabels={oldLabels}
+                newLabels={newLabels}
+              />
+            )}
+            <div>原　{describe(a, oldMembers, id, showRate)}</div>
+            <div>新　{describe(b, newMembers, id, showRate)}</div>
             {curveDetails(
               "开发逐日投入",
               curve,

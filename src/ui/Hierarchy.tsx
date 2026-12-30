@@ -631,14 +631,17 @@ export function HierarchyDialog() {
               />
             </label>
             <p className="hint">
-              仅调整已排期且未完成的执行项。逐日投入和基线保持不变。
+              仅调整已排期的执行项，跳过固定投入、已锁定、已完成和已开发准出的项。逐日投入和基线保持不变。
             </p>
             {shift.error ? (
               <p className="error">{shift.error}</p>
             ) : (
               <>
                 <strong>
-                  调整 {shift.rows.length} 项开工日 · 全组超载{" "}
+                  调整 {shift.rows.length} 项开工日
+                  {leaves.length > shift.rows.length &&
+                    ` · 跳过 ${leaves.length - shift.rows.length} 项`}
+                  {" · 全组超载 "}
                   {m.conflicts.length} → {shift.conflicts} 人次
                 </strong>
                 {shift.rows.map((r) => (

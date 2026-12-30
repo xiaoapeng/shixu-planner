@@ -93,6 +93,7 @@ test("人力月度按全组实际投入、调休和特殊可用时段计算，�
     })),
   };
   const model = analyze(data);
+  assert.equal(model.memberNames.get("u"), "u");
   const r = workload(data, model, monthSpan("2028-02-18"))[0];
   const span = monthSpan("2028-02-18");
   const hidden = workload(

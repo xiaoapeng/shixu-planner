@@ -12,8 +12,6 @@ export function canSeeExecution(s: State, task: Task, edit: boolean) {
   return !!s.work && (edit || (!!task.owner && task.owner === s.work.person));
 }
 
-export { duplicateNames } from "../domain/names";
-
 const identity = (user: User) => user.name + " · " + user.id;
 
 export function BindingAction({ person }: { person: string }) {

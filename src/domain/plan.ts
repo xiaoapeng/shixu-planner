@@ -8,7 +8,7 @@ import {
 } from "./delivery.ts";
 export type { Delivery } from "./delivery.ts";
 import { memberLabels } from "./names.ts";
-import { overheadItem, phaseRanges, type Overhead } from "./overhead.ts";
+import { overheadItems, phaseRanges, type Overhead } from "./overhead.ts";
 
 import {
   add,
@@ -90,7 +90,15 @@ export type Feature = {
   tasks: Task[];
 };
 export type Mark = { id: string; name: string; date: string; color: number };
+// Priority and batch membership belong to execution items, not tree nodes.
+// Task dates and effort remain the single source of resource reservations.
+export type StudioLayout = {
+  order: string[];
+  batches: string[][];
+  fixed: { id: string; from: string; to: string; rate: number }[];
+};
 export type Project = {
+  studio?: StudioLayout;
   dualDefault?: boolean;
   review?: { original?: number; baseline?: number; actual?: string };
   overheads?: Overhead[];
@@ -136,6 +144,7 @@ export function hasTreeData(data: Data): boolean {
 export type User = { id: string; name: string };
 export type Member = User & { manager: boolean; projects: string[] };
 export type State = {
+  studio?: boolean;
   baselines?: import("./baselines.ts").BaselineMap;
   dualDelivery?: boolean;
   work?: import("./execution.ts").WorkState;
@@ -359,7 +368,9 @@ export type Cell = {
 };
 export const key = (id: string, d: string) => id + "/" + d;
 export function analyze(data: Data) {
-  const people = new Map(data.people.map((p) => [p.id, p]));
+  const members = data.people;
+  const people = new Map(members.map((p) => [p.id, p]));
+  let labels: ReturnType<typeof memberLabels> | undefined;
   const items = new Map<string, Item>(),
     cells = new Map<string, Cell>(),
     errors = new Map<string, Cell[]>();
@@ -390,8 +401,8 @@ export function analyze(data: Data) {
     for (const feature of containers(project))
       for (const task of feature.tasks)
         record({ project, feature, task, ...schedule(task, data.calendar) });
-    for (const input of project.overheads ?? [])
-      record(overheadItem(input, project, data.calendar));
+    if (project.overheads?.length)
+      for (const item of overheadItems(project, data.calendar)) record(item);
   }
   const conflicts = [...cells.values()]
     .filter((c) => c.used > c.limit)
@@ -407,7 +418,11 @@ export function analyze(data: Data) {
   return {
     items,
     people,
-    memberNames: memberLabels(data.people),
+    // Capacity simulations only use the numeric ledger. Resolve labels
+    // once, and only for models that actually render member names.
+    get memberNames() {
+      return (labels ??= memberLabels(members));
+    },
     cells,
     errors,
     conflicts,

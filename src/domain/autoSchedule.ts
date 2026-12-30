@@ -36,6 +36,13 @@ export type DateProposal = {
 
 type Options = { today: string; from: string };
 
+// The earliest calendar date precedes working-day and availability checks.
+// A manually requested date stays in the draft even if it is too early.
+export function planningWindow(project: Project, { today, from }: Options) {
+  const thaw = project.freezeUntil ? add(project.freezeUntil, 1) : "";
+  return { base: [today, from, project.from, thaw].sort().at(-1)!, thaw };
+}
+
 function stop(task: Task, blocked: string): DateProposal {
   return {
     id: task.id,
@@ -207,8 +214,7 @@ function plan(
     (project.freezeUntil && !validDate(project.freezeUntil))
   )
     return fail("请检查起算日与项目日期");
-  const thaw = project.freezeUntil ? add(project.freezeUntil, 1) : "";
-  const base = [today, from, project.from, thaw].sort().at(-1)!;
+  const { base, thaw } = planningWindow(project, { today, from });
   if (!validDate(base)) return fail("冻结期后已超出可排日期范围");
   const targets = new Set(tasks);
   const proposals: DateProposal[] = [];

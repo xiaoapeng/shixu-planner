@@ -1,4 +1,5 @@
 import { protectionError } from "../domain/protection.ts";
+import { reconcileStudio } from "../domain/studioReconcile.ts";
 import { overheadItem } from "../domain/overhead.ts";
 import { z } from "zod";
 import { indexTree } from "../domain/tree.ts";
@@ -28,6 +29,22 @@ const decimal = z
   .number()
   .refine((x) => Math.abs(Math.round(x * 100) - x * 100) < 1e-6);
 const rate = z.number().min(0).max(1).and(decimal);
+const studio = z
+  .object({
+    order: z.array(id),
+    batches: z.array(z.array(id).min(1)),
+    fixed: z.array(
+      z
+        .object({
+          id,
+          from: date,
+          to: date,
+          rate: z.number().min(0.01).and(rate),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 const description = z.string().max(DESCRIPTION_LIMIT).optional();
 const kind = z.string().trim().min(1).max(20).optional();
 const order = z.number().int().safe().nonnegative().optional();
@@ -210,6 +227,7 @@ const schema = z
                 .strict(),
             ),
             rootTasks: z.array(task).optional(),
+            studio: studio.optional(),
             dualDefault: z.boolean().optional(),
             review: review.optional(),
             freezeUntil: date.optional(),
@@ -236,14 +254,18 @@ export function checkStoredPlan(data: Data) {
     409,
   );
 }
-export function validate(body: unknown) {
-  return validatePlan(body).data;
+export function validate(body: unknown, previous?: Data) {
+  return validatePlan(body, previous).data;
 }
 
-export function validatePlan(body: unknown) {
+export function validatePlan(body: unknown, previous?: Data) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     const path = parsed.error.issues[0]?.path ?? [];
+    check(
+      !path.includes("studio"),
+      "沉浸排期数据格式无效，请核对优先级、批次和固定投入",
+    );
     check(
       !path.includes("skills"),
       "技能最多 20 项，名称 1–30 字且不重复，熟练度为 1–5 的整数",
@@ -275,6 +297,11 @@ export function validatePlan(body: unknown) {
     "数据有误，请检查名称、日期、投入与工作量。普通工作量至少为 0.01 人日，最多保留两位小数。零投入请选择事件、等待或待估算。工期上限为 3600 个工作日。",
   );
   const data = parsed.data;
+  try {
+    reconcileStudio(previous, data);
+  } catch (error) {
+    check(false, error instanceof Error ? error.message : "沉浸排期数据无效");
+  }
   check(
     new TextEncoder().encode(JSON.stringify(data)).length < 900000,
     "组数据超过 900 KB，请拆分工作组",

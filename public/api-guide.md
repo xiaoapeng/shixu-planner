@@ -56,13 +56,15 @@
 
 先确认 read 返回 `dependencyTree: true`。识别层级、跨项目和类型依赖的客户端在 preview、batch、save、publish 顶层也携带 `dependencyTree: true`。缺少声明时，新建高级关系返回 400，覆盖已有高级关系的请求返回 409。旧记录无需改写。
 
+使用沉浸排期前确认 read 顶层返回 `studio: true`，在 preview、batch、save 和 publish 的请求顶层也传 `studio: true`。未声明时，新建布局返回 400。已有布局时，提交完整计划或直接覆盖、删除原布局返回 409。旧客户端仍可用 ops 修改普通任务字段。
+
 先检查 read 顶层的 `planning: true`，再使用冻结、锁定、依赖、技能与协调发布。支持这些字段的客户端请在 preview、batch、save 和 publish 的请求顶层带 `planning: true`。组内已经使用新字段时，未声明支持的预演、批量提交和全量保存返回 409，防止覆盖旧客户端无法识别的信息。
 
 - 新组从初始计划开始留存。旧库从升级时的正式版本开始留存，此前的承诺无法推测。save、batch、publish 和 snapshot 每次成功写入都会递增组版本并记录快照。单纯授权和加入只增加组版本，所以快照编号可以不连续。at 是毫秒时间戳，by 为服务端记录的操作者，reason 来自评审或发布原因、普通调整的 action。不要在原因或业务数据中填写凭据。
 - 组内只读成员也可用 versions 和 version，历史中仅提供计划与操作摘要。firstBaselines 按节点编号记录各版中第一次明确填写的日期，汇总节点不从下级倒推。当前承诺见 read.baselines，查询某次调整前后的计划分别用 version。新建节点请始终用新编号。
 - snapshot 要求组管理权或至少一个当前项目的编辑权。publish 要求每个改动项目的编辑权。两者的 reason 去掉首尾空白后须为 1–100 字。只读 Token 不能提交，允许在其账号实际拥有的编辑范围内预演。
-- 手动调整用 ops 预演并按同一版本 batch。协调试排请复制 read.data，仅调整已排期执行项的 profile。先发 preview，参数为 group、原 revision、完整 data、`dualDelivery: true`、`resources: true`、`dependencyTree: true`、`phaseDependencies: true`、`phaseDeadlines: true`、`planning: true` 和 `featureTree: true`，不带 ops。对比 report 与 preview 的交期、基线和剩余冲突。经用户选定后，将 op 改为 publish 并补充 reason，沿用原版本和同一份 data。遇到 409 须重新读取、预演和确认。
-- 完整方案的预演与发布都会保护北京时间今天以前的投入、冻结期内的投入、锁定及已完成项，拒绝无实际变化、新增或加重前置冲突、人日超载或修改其他字段的方案。预演不增加版本，不留快照。既有超载仍须人工核对。跨成员顺延须逐项确认并在同一批 profile 中体现，服务端不自动扩大修改范围。
+- 手动调整用 ops 预演并按同一版本 batch。协调试排请复制 read.data，仅调整已排期执行项的 profile。先发 preview，参数为 group、原 revision、完整 data、`dualDelivery: true`、`resources: true`、`dependencyTree: true`、`phaseDependencies: true`、`phaseDeadlines: true`、`studio: true`、`planning: true` 和 `featureTree: true`，不带 ops。对比 report 与 preview 的交期、基线和剩余冲突。经用户选定后，将 op 改为 publish 并补充 reason，沿用原版本和同一份 data。遇到 409 须重新读取、预演和确认。
+- 完整方案的预演与发布都会保护北京时间今天以前的投入、冻结期内的投入、固定投入、锁定及已完成项，拒绝无实际变化、新增或加重前置冲突、人日超载或修改其他字段的方案。预演不增加版本，不留快照。既有超载仍须人工核对。跨成员顺延须逐项确认并在同一批 profile 中体现，服务端不自动扩大修改范围。
 
 ## 数据与变更
 
@@ -72,6 +74,8 @@ read.data 包含 people、calendar 和 projects。所有关联使用组内唯一
 - 成员和叶子任务均可选 skills 数组，成员表示掌握的技能，任务表示要求。每项为 `{"name":"后端","level":4}`，名称去掉首尾空白后 1–30 字，同一列表内不区分大小写去重，level 为 1–5 的整数，最多 20 项。设置时请整体替换数组。
 - calendar 为日期到布尔值的映射，true 表示上班，false 休息。没有记录的日期默认双休。替换年度日历需保留其他年份。
 - projects[] 含 id、name、from、to、phases、marks、features，可选 rootTasks。阶段 phases 与里程碑 marks 均为 {id,name,date,color} 数组。阶段日期代表起点。
+- 项目可选 `studio`，例如 `{"order":["a","b","c"],"batches":[["a","b"]],"fixed":[{"id":"c","from":"2027-01-04","to":"2027-01-10","rate":0.1}]}`。用 set 整体写入 `["projects","项目编号","studio"]`。order 按优先级从高到低列出本项目所有执行项 ID，每项仅出现一次，前置项须在后继项之前。此顺序独立于特性树同级顺序。batches 和 fixed 依照 order 排列，成员互不重复。每批至少一项，须为连续、同一负责人的普通任务，且同批均已排期或均未排期。
+- fixed 记录独立于批次的固定投入。需指派负责人，省略 mode、delivery、profile，任务 start 等于 from，rate 等于固定日投入（0.01–1 人日，最多两位小数），days 等于闭区间内工作日数乘以 rate。示例默认双休时 c 为 0.5 人日。仍由任务计入负荷。日历变化时按原区间重算工作量，区间内无工作日、违反锁定或冻结时整次回滚。协调试排和联动顺延不能挪动固定投入。普通编辑删除或改派任务时，服务端同步清理引用并按连续性拆批。单独改动固定任务导致排期与记录不符时，取消该固定标记。提交后重新 read 核对布局。
 - 项目的 freezeUntil 为可选冻结截止日期，含当天。执行项的 locked 为可选布尔值。锁定后禁止改动负责人、开始日、工作量、投入、排期日历结果或删除任务。冻结期内不得增减执行项的逐日投入或更换该投入的负责人。手动调整、全量导入和日历改动也按原有保护检查。要更改受保护的工作，先单独保存解锁或调整冻结期，再按新版本操作。
 - 执行项与汇总均可设置 milestoneId 指向本项目 marks。predecessors 为前置项数组，例如 `[{"id":"at0","type":"FS","lag":1}]`。id 指向组内任意项目的执行项、汇总或阶段，禁止重复、自指、祖孙互指和循环。汇总约束传给所有下级执行项。作为前置时使用全部后代最早开始日（普通任务取首次正投入）和最晚交付日，排期不完整时不推断。FS（默认）在前项完成后的下一工作日开始，SS、FF、SF 分别将开工限制在前项开工当日及以后、完成限制在前项完成或开工当日及以后。lag 为 0–365 个额外工作日的整数。删除被引用项时须同步调整引用。
 - features[] 平铺保存所有汇总节点，每项包括 id、name、color、tasks。可选 parentId 指向同一项目的汇总节点，省略或空串表示挂在项目下。禁止循环、孤立引用和跨项目引用。项目下最多 32 层，含任务。汇总节点可设 owner（本组人力池成员 ID 或空串），负责人不产生额外投入。

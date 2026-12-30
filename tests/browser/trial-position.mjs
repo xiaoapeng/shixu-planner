@@ -19,7 +19,13 @@ try {
   await once(server, "listening");
   const url = "http://127.0.0.1:" + server.address().port;
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
-  for (const width of [320, 1280]) {
+  for (const [width, arrival] of [
+    [320, "ready"],
+    [1280, "ready"],
+    [320, "review"],
+    [320, "after"],
+    [1280, "review"],
+  ]) {
     const mobile = width === 320;
     const page = await browser.newPage({
       viewport: { width, height: 640 },
@@ -104,8 +110,38 @@ try {
     );
     await page.keyboard.press("Control+z");
     assert.equal(await due.inputValue(), defaultDue);
+    const comparison = dialog
+      .locator('.coordCompare[aria-busy="false"] .coordOption')
+      .first();
+    const layout = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+    // Delay only the last calculation. Let the real worker compute its answer.
+    if (arrival !== "ready") {
+      await comparison.waitFor();
+      await page.evaluate(() => {
+        window.Worker = class extends Worker {
+          postMessage(...args) {
+            window.releaseComparison = () =>
+              new Promise((resolve) => {
+                this.addEventListener("message", () => resolve(true), {
+                  once: true,
+                });
+                super.postMessage(...args);
+              });
+          }
+        };
+      });
+    }
     await page.keyboard.press("Control+z");
     assert.equal(await priority.inputValue(), "");
+    if (arrival === "ready") await comparison.waitFor();
+    else await page.waitForFunction(() => !!window.releaseComparison);
+    await layout();
     assert.equal(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
       true,
@@ -116,6 +152,9 @@ try {
     assert.equal(await start.isEnabled(), true);
     await dialog.evaluate((el) => (el.scrollTop = 250));
     const before = await scroll();
+    const taskTop = async () =>
+      (await dialog.locator(".trialRow").first().boundingBox()).y;
+    const originalY = await taskTop();
     assert.ok(before > 0);
     await hit(start);
     const reason = page.getByLabel("发布原因");
@@ -144,17 +183,37 @@ try {
       true,
     );
     await reason.fill("优先保证登录");
+    if (arrival === "review") {
+      await page.evaluate(() => window.releaseComparison());
+      await layout();
+    }
     await page.keyboard.press("Escape");
     await start.waitFor();
-    assert.ok(
-      Math.abs((await scroll()) - before) < 2,
-      "返回调整时滚动位置丢失",
-    );
+    if (!mobile || arrival !== "review")
+      assert.ok(
+        Math.abs((await scroll()) - before) < 2,
+        "返回调整时滚动位置丢失",
+      );
+    if (arrival === "after")
+      await page.evaluate(() => window.releaseComparison());
+    await comparison.waitFor();
+    await layout();
+    // On mobile the comparison is above the viewport. Its expansion must
+    // change the scroll offset by exactly enough to keep the task in place.
+    if (mobile) {
+      const y = await taskTop();
+      assert.ok(
+        Math.abs(y - originalY) < 2,
+        `${arrival} 首行任务从 ${originalY} 移到 ${y}`,
+      );
+    }
     assert.ok(await checked("车控接口定义").isChecked());
+    const beforeAgain = await scroll();
     await hit(start);
     assert.equal(await reason.inputValue(), "优先保证登录");
     await hit(btn("返回调整"));
-    assert.ok(Math.abs((await scroll()) - before) < 2);
+    await start.waitFor();
+    assert.ok(Math.abs((await scroll()) - beforeAgain) < 2);
     const prompt = page.getByRole("alertdialog");
     await page.keyboard.press("Escape");
     await prompt.waitFor();
@@ -174,7 +233,9 @@ try {
     assert.deepEqual(writes, []);
     assert.deepEqual(errors, []);
     await page.close();
-    console.log(width + "px 试排变更摘要、返回原位、关闭保护、未发布 OK");
+    console.log(
+      width + "px " + arrival + " 试排变更摘要、返回原位、关闭保护、未发布 OK",
+    );
   }
 } finally {
   Date.now = realNow;

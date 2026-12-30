@@ -12,6 +12,12 @@ export function leave(changed = false) {
   document
     .querySelectorAll("[data-draft]")
     .forEach((el) => el.removeAttribute("data-draft"));
+  try {
+    for (const key of Object.keys(sessionStorage))
+      if (key.startsWith("sx-studio-")) sessionStorage.removeItem(key);
+  } catch {
+    // A blocked storage API must not interrupt sign-out.
+  }
   document.documentElement.style.visibility = "hidden";
   location.replace(changed ? "/login?changed=1" : "/login");
 }

@@ -134,6 +134,43 @@ test("岗位缺口逐日核对，别的项目占用、部分请假、补班和�
   );
 });
 
+test("月度波形区分状态同名成员与待分配需求，跨项目占用仍按编号汇总", () => {
+  for (const name of [
+    "待分配",
+    "未分配",
+    "未指派",
+    "无负责人",
+    "原成员",
+    "已移除成员",
+    "待分配 · 前端",
+  ]) {
+    const r = report([task("a", "p", from, 0.4), task("b", "", from, 0.4)], {
+      people: [{ ...person, name }],
+      other: [task("ext", "p", from, 0.6)],
+    });
+    const rows = monthlySeries(r.months, "member");
+    assert.deepEqual(
+      rows.find((s) => s.id === "p"),
+      {
+        id: "p",
+        label: name + " · 编号 p",
+        days: 0.4,
+      },
+    );
+    assert.deepEqual(
+      rows.find((s) => !s.id),
+      {
+        id: "",
+        label: "待分配",
+        days: 0.4,
+      },
+    );
+    assert.equal(r.months[0].unassigned, 0.4);
+    assert.equal(r.m.conflicts.length, 0);
+    assert.equal(r.m.people.get("p").name, name);
+  }
+});
+
 test("公共与特性叠加，月份按实际投入分摊，分组保留同名成员", () => {
   const r = report([task("a", "p", from, 0.02), task("b", "p2", from, 0.03)], {
     people: [person, { ...person, id: "p2" }],

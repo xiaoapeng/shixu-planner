@@ -32,6 +32,7 @@ function optionalField(path: string[], key: string) {
     return [
       "rootTasks",
       "overheads",
+      "studio",
       "freezeUntil",
       "dualDefault",
       "review",

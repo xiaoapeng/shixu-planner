@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dependencyLabels } from "../src/ui/taskLabels.ts";
+import {
+  batchTaskLabel,
+  dependencyLabels,
+  taskOwner,
+} from "../src/ui/taskLabels.ts";
+import { memberLabels } from "../src/domain/names.ts";
 import { dependencyGraph } from "../src/domain/relations.ts";
 import { sample } from "../src/domain/sample.ts";
 import {
@@ -182,6 +187,83 @@ test("前置项按完整路径区分，重名同路径和同日同名里程碑�
   assert.match(labels.mark("alpham0"), /提测.*2027-01-08.*alpham0/);
   assert.match(labels.mark("alpham1"), /提测.*2027-01-08.*alpham1/);
   assert.equal(labels.mark("alpham2"), "提测 · 2027-01-28");
+});
+
+test("前置项路径和同日里程碑的可见名称相同时补充编号", () => {
+  const sources = new Map([
+    ["a", { name: "交 付", path: "平 台 / 交 付" }],
+    ["b", { name: "交\n付", path: "平  台 / 交\n付" }],
+    ["c", { name: "交  付（a）", path: "平 台 / 交  付（a）" }],
+  ]);
+  const labels = dependencyLabels(sources, [
+    { id: "m1", name: "验 收", date: "2027-01-08" },
+    { id: "m2", name: "验\t收", date: "2027-01-08" },
+  ]);
+  for (const id of sources.keys()) {
+    assert.ok(labels.path(id).endsWith("（" + id + "）"));
+    assert.ok(labels.path(id, true).endsWith("（" + id + "）"));
+  }
+  for (const id of ["m1", "m2"])
+    assert.ok(labels.mark(id).endsWith("（" + id + "）"));
+});
+
+test("带编号的岗位不能与待分配同名成员混淆", () => {
+  const names = memberLabels([{ id: "p2", name: "待分配 · 研发" }]);
+  const assigned = taskOwner({ ...task, owner: "p2" }, names.get("p2"));
+  const pending = (role) => taskOwner({ ...task, owner: "", role });
+  assert.equal(assigned, "待分配 · 研发 · 编号 p2");
+  assert.notEqual(pending("研发 · 编号 p2"), assigned);
+  assert.notEqual(pending("研发 · 编号 p2"), pending("「研发 · 编号 p2」"));
+  assert.equal(pending("研发"), "待分配 · 研发");
+});
+
+test("批次摘要区分任务名称、列表分隔符与空批次", () => {
+  const list = (...names) => names.map(batchTaskLabel).join("、");
+  assert.equal(list("开发", "测试"), "开发、测试");
+  assert.notEqual(list("开发、联调", "测试"), list("开发", "联调、测试"));
+  assert.notEqual(list("开发 / 联调"), list("开发") + " / " + list("联调"));
+  assert.notEqual(list("无"), "无");
+  assert.notEqual(list("「无」"), list("无"));
+  assert.notEqual(list("测试…"), list("测试") + "…");
+});
+
+test("同一前置项被多条依赖引用时复用路径，重新建图仍读取最新名称", () => {
+  let reads = 0;
+  const item = {
+    id: "a",
+    name: "开  发",
+    get path() {
+      reads++;
+      return "组 / " + this.name;
+    },
+  };
+  const sources = new Map([["a", item]]);
+  const labels = dependencyLabels(sources, []);
+  for (let i = 0; i < 200; i++) {
+    assert.equal(labels.path("a"), "组 / 开 发");
+    assert.equal(labels.path("a", true), "开 发");
+  }
+  assert.equal(reads, 1);
+  item.name = "新名称";
+  assert.equal(dependencyLabels(sources, []).path("a"), "组 / 新名称");
+});
+
+test("前置项原名与同路径任务补充编号后的名称重合，短名和全路径都可区分", () => {
+  const sources = new Map(
+    ["交付", "交付（a）", "交付", "交付（a）（b）", "交付（新版）"].map(
+      (name, i) => {
+        const id = "abcde"[i];
+        return [id, { id, name, path: "平台 / " + name }];
+      },
+    ),
+  );
+  const labels = dependencyLabels(sources, []);
+  for (const short of [true, false]) {
+    const names = [...sources.keys()].map((id) => labels.path(id, short));
+    assert.equal(new Set(names).size, 5);
+    assert.match(names[1], /交付（a）（b）$/);
+    assert.match(names[4], /交付（新版）$/);
+  }
 });
 
 test("L2 的 Markdown 草稿合并最新配色和 L3 列表，不能恢复他人刚删除或移动的子项", () => {

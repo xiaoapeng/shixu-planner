@@ -1,4 +1,4 @@
-import { suppressClick } from "./drag";
+import { suppressClick } from "./drag.ts";
 
 export type TouchEdit = {
   vertical?: boolean;
@@ -11,7 +11,12 @@ export type TouchEdit = {
 type View = {
   columns: number;
   pan: (steps: number) => void;
-  zoom: (dir: number, anchor: number, magnification: number) => void;
+  zoom: (
+    dir: number,
+    anchor: number,
+    magnification: number,
+    pivotX: number,
+  ) => void;
 };
 
 const holdMs = 480;
@@ -26,13 +31,16 @@ export function startTouch(
   down: PointerEvent,
   view: () => View,
   edit?: TouchEdit,
+  takeOverDrag?: () => void,
 ) {
   const { pointerId, clientX: x, clientY: y } = down;
   const target = down.target as Element;
-  const axis = root.querySelector(".timeRuler,.wavePlot,[data-touch-axis]");
-  if (!axis) return () => {};
-  const { left, width } = axis.getBoundingClientRect();
-  if (!width) return () => {};
+  const ruler = () =>
+    root
+      .querySelector(".timeRuler,.wavePlot,[data-touch-axis]")
+      ?.getBoundingClientRect();
+  const panWidth = ruler()?.width ?? 0;
+  if (!panWidth) return () => {};
   const controller = new AbortController();
   const options = { signal: controller.signal, capture: true };
   let mode: "pending" | "pan" | "held" | "edit" | "pinch" | "cancelled" =
@@ -43,6 +51,7 @@ export function startTouch(
   let pinchView = initial;
   let distance = 0,
     anchor = 0,
+    pivotX = 0,
     offset = 0;
   let editing = false;
   let contact: number | undefined;
@@ -88,15 +97,20 @@ export function startTouch(
   function join(e: PointerEvent) {
     if (e.pointerType !== "touch" || e.pointerId === pointerId) return;
     stopEdit();
+    // A control with its own single-finger drag (e.g. a studio bar)
+    // must drop its preview and capture before the second finger zooms.
+    takeOverDrag?.();
     if (second || !root.contains(e.target as Node)) return cancel();
+    // Dragging to an edge may have scrolled the ruler since the first
+    // contact. Measure it once at takeover and keep this pivot for the pinch.
+    const rect = ruler();
+    if (!rect?.width) return cancel();
     mode = "pinch";
     second = e;
     pinchView = view();
     distance = Math.max(12, gap());
-    anchor = Math.min(
-      1,
-      Math.max(0, ((first.clientX + e.clientX) / 2 - left) / width),
-    );
+    pivotX = (first.clientX + e.clientX) / 2;
+    anchor = Math.min(1, Math.max(0, (pivotX - rect.left) / rect.width));
     root.setPointerCapture(pointerId);
     root.setPointerCapture(e.pointerId);
   }
@@ -106,9 +120,10 @@ export function startTouch(
     else return;
     if (mode === "pinch") {
       const scale = Math.max(12, gap()) / distance;
-      pinchView.zoom(scale >= 1 ? 1 : -1, anchor, scale);
+      pinchView.zoom(scale >= 1 ? 1 : -1, anchor, scale, pivotX);
       return;
     }
+    if (takeOverDrag) return;
     const dx = e.clientX - x,
       dy = e.clientY - y;
     if (mode === "pending") {
@@ -119,7 +134,7 @@ export function startTouch(
       root.setPointerCapture(pointerId);
     }
     if (mode === "pan") {
-      const delta = Math.round((-dx * initial.columns) / width);
+      const delta = Math.round((-dx * initial.columns) / panWidth);
       if (delta !== offset) initial.pan(delta);
       offset = delta;
     } else if (editing) moveEdit(e);

@@ -23,7 +23,7 @@ import {
   repairSearch,
   reserved,
 } from "./delivery.ts";
-import { normalized } from "./staffing.ts";
+import { matchesRole, normalized } from "./staffing.ts";
 
 type Match = {
   owner: string;
@@ -49,7 +49,18 @@ function requiredPeak(task: Task) {
 // overheads and released reservations) are interpreted by the normal report.
 export function batchCapacity(data: Data, memberIds: readonly string[]) {
   const { calendar } = data;
-  const model = analyze(data);
+  const candidates = new Set(memberIds);
+  // Only these people's cells are queried. Keep every dependency and
+  // candidate booking, but avoid expanding other people's yearly overheads
+  // into daily slots on every trial. Never modify the returned plan.
+  const projects = data.projects.map((project) => {
+    if (!project.overheads?.length) return project;
+    const overheads = project.overheads.filter((o) => candidates.has(o.owner));
+    return overheads.length === project.overheads.length
+      ? project
+      : { ...project, overheads };
+  });
+  const model = analyze({ ...data, projects });
   const { people, cells } = model;
   function candidate(person: Person) {
     const skills = new Map(
@@ -99,7 +110,7 @@ export function batchCapacity(data: Data, memberIds: readonly string[]) {
     }
     return { person, skills, normal, bonus, claims, free, first, last };
   }
-  const ids = [...new Set(memberIds)];
+  const ids = [...candidates];
   const members = ids.flatMap((id) => {
     const person = people.get(id);
     return person ? [candidate(person)] : [];
@@ -128,8 +139,7 @@ export function batchCapacity(data: Data, memberIds: readonly string[]) {
         if (level < skill.level) return [];
         proficiency += level;
       }
-      const role =
-        !task.role || normalized(member.person.role) === normalized(task.role);
+      const role = matchesRole(task.role, member.person.role);
       return [{ member, role, proficiency }];
     });
     if (!candidates.length)

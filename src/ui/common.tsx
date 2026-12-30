@@ -19,10 +19,13 @@ export type View =
   | "人力管理"
   | "工作日历";
 import type { Filter } from "../domain/scheduleFilters";
+import type { StudioSubmission } from "./studio/storage";
 export type { Filter };
 export type Scale = "日" | "月" | "全局";
 export type DraftRecovery = {
-  pending?: () => void;
+  studio?: StudioSubmission & { key: string };
+  hasPendingWrite?: boolean;
+  pending?: (writeId: string, cascade?: [string, string][]) => void;
   retry?: () => void;
   reconcile: (confirmed: boolean) => boolean;
 };
@@ -47,6 +50,12 @@ export type Ctx = {
     operation?: "publish" | "snapshot" | "restore",
     recovery?: DraftRecovery,
   ) => Promise<boolean>;
+  parkStudio: () => void;
+  verifyStudioVersion: () => Promise<"same" | "updated" | "unavailable">;
+  resumeStudio: (
+    key: string,
+    confirmed: (submission: StudioSubmission) => void,
+  ) => ReadonlySet<string>;
   workAction: (
     input: import("../domain/execution").WorkAction,
   ) => Promise<boolean>;

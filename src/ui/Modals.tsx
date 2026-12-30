@@ -30,6 +30,7 @@ import {
 import { Coordination } from "./Coordination";
 import { AddChild, HierarchyDialog } from "./Hierarchy";
 import { Decisions, Versions } from "./Decisions";
+import { PlanningStudio } from "./studio/PlanningStudio";
 import { RiskDialog } from "./Dependencies";
 import { Baselines } from "./Baselines";
 import { FeaturePeekProvider } from "./FeaturePeek";
@@ -190,7 +191,9 @@ function Tokens({
             <Download />
             下载时序排期助手（Skill ZIP）
           </a>
-          <small>包含助手指令、Python 客户端和接口说明。个人 Token 需单独配置。</small>
+          <small>
+            包含助手指令、Python 客户端和接口说明。个人 Token 需单独配置。
+          </small>
           <a href="/api-guide.md" download className="plain blue">
             <Download />
             下载 AI 接口说明（Markdown）
@@ -453,6 +456,7 @@ export function Modals() {
   if (kind === "baselines") return <Baselines />;
   if (kind === "versions") return <Versions />;
   if (kind === "decisions") return <Decisions />;
+  if (kind === "studio" && s.studio) return <PlanningStudio projectId={id!} />;
   if (kind === "risk")
     return (
       <FeaturePeekProvider>

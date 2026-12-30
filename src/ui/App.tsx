@@ -11,6 +11,7 @@ import { MyTasks } from "./MyTasks";
 import { ImpactDialog, type Review } from "./Impact";
 import { protectionError } from "../domain/protection";
 import { dependencyChanges } from "../domain/dependencies";
+import { reconcileStudio } from "../domain/studioReconcile";
 import React, { useEffect, useState, useRef, useMemo } from "react";
 import {
   ChevronDown,
@@ -71,6 +72,7 @@ import { readRoute, resolveProject, routePath, type Route } from "./navigation";
 import { subscribePlan } from "./sync";
 import { pollPlan } from "./api";
 import {
+  applyReviewedCascade,
   confirmPlanWrite,
   pendingSaveMatcher,
   readForConfirmation,
@@ -325,6 +327,17 @@ function ProjectHead() {
               <span>基线管理</span>
             </button>
           )}
+          {s.studio && p.id && view === "时间轴" && (
+            <button
+              className="btn projectAction decisionTrigger studioEntry"
+              aria-label="沉浸排期"
+              title="沉浸排期"
+              onClick={() => open("studio", p.id)}
+            >
+              <ChartGantt />
+              <span>沉浸排期</span>
+            </button>
+          )}
           {s.planning && p.id && (
             <button
               className="btn projectAction decisionTrigger"
@@ -542,17 +555,47 @@ export default function App() {
     writeId: string;
     matches: (latest: State) => boolean;
     recovery?: DraftRecovery;
+    parked?: DraftRecovery["studio"];
     replay?: "undo" | "redo";
     stepAfterSave: (latest: State) => SavedStep | null;
   };
   const uncertain = useRef<PendingWrite[]>([]);
   React.useLayoutEffect(() => {
     activeModal.current = modal;
-    // Page drafts and undo/redo survive opening an unrelated dialog.
+    // Only explicitly retained studio drafts may reconnect across dialogs.
     uncertain.current = uncertain.current.filter(
-      (attempt) => !attempt.modal.kind,
+      (attempt) =>
+        !attempt.modal.kind || attempt.parked || attempt.modal === modal,
     );
   }, [modal]);
+  function parkStudio() {
+    for (const attempt of uncertain.current) {
+      if (attempt.modal !== modal || !attempt.recovery?.studio) continue;
+      attempt.parked = attempt.recovery.studio;
+      attempt.recovery = undefined; // discard callbacks bound to the old dialog
+    }
+  }
+  const resumeStudio = React.useCallback<Ctx["resumeStudio"]>(
+    (key, confirmed) => {
+      const resumed = new Set<string>();
+      for (const attempt of uncertain.current) {
+        const snapshot = attempt.parked;
+        if (!snapshot || snapshot.key !== key) continue;
+        resumed.add(attempt.writeId);
+        attempt.parked = undefined;
+        attempt.modal = modal;
+        attempt.recovery = {
+          studio: snapshot,
+          reconcile(matches) {
+            if (matches) confirmed(snapshot);
+            return false;
+          },
+        };
+      }
+      return resumed;
+    },
+    [modal],
+  );
   const m = useMemo(
     () => analyze(s?.data || { projects: [], people: [], calendar: {} }),
     [s?.data],
@@ -786,7 +829,11 @@ export default function App() {
       busy.current ||
       session.locked.current ||
       (document.querySelector("[data-draft]") &&
-        !(await confirmDiscard("离开当前页面后，未保存的修改将丢失。")));
+        !(await confirmDiscard(
+          document.querySelector("[data-draft][data-save-pending]")
+            ? "上次保存尚未确认。离开会放弃本地草稿，但不会撤回已发出的保存请求。"
+            : "离开当前页面后，未保存的修改将丢失。",
+        )));
     navigating.current = false;
     const target = history.state?.sxIndex;
     if (stay) {
@@ -1016,6 +1063,32 @@ export default function App() {
   function superseded() {
     return session.locked.current || now.current !== s;
   }
+  const verifyStudioVersion: Ctx["verifyStudioVersion"] = async () => {
+    if (busy.current || superseded() || activeModal.current !== modal)
+      return "unavailable";
+    busy.current = true;
+    saveFlag(true);
+    advanceEpoch();
+    try {
+      const latest = await readForConfirmation(s);
+      if (superseded() || activeModal.current !== modal) return "updated";
+      // A newer plan must go through the same receipt matching as a poll.
+      // Its changed draft/undo boundary is available on the next render.
+      receive(latest);
+      return latest.revision === s.revision &&
+        latest.me.id === s.me.id &&
+        (latest.me.manager || latest.me.projects.includes(p.id))
+        ? "same"
+        : "updated";
+    } catch {
+      if (!superseded()) off(true);
+      return "unavailable";
+    } finally {
+      busy.current = false;
+      saveFlag(false);
+      flushRefresh();
+    }
+  };
   async function workAction(input: WorkAction) {
     if (busy.current) return false;
     const current = now.current;
@@ -1090,6 +1163,7 @@ export default function App() {
     busy.current = true;
     saveFlag(true);
     advanceEpoch();
+    let cascade: [string, string][] | undefined;
     let sent: { data: Data; action: string; writeId: string } | undefined;
     let reversible = false;
     const stepAfterSave = (latest: State): SavedStep | null => {
@@ -1110,9 +1184,10 @@ export default function App() {
       };
     };
     try {
+      const submittedDay = modal.kind === "studio" ? day : today();
       // While offline even the first verification can fail. A manual
       // retry must check the original revision before replaying a mutation.
-      if (uncertain.current.length) {
+      if (uncertain.current.length || recovery?.hasPendingWrite) {
         const latest = await readForConfirmation(s);
         if (superseded()) return false;
         if (latest.me.id !== s.me.id || latest.revision !== s.revision) {
@@ -1125,12 +1200,14 @@ export default function App() {
       const data = structuredClone(s.data);
       setSaveError("");
       mutate(data);
+      if (!operation && s.studio) reconcileStudio(s.data, data);
       const checkImpact =
         !operation || operation === "restore" || operation === "redo";
+      let reviewed = false;
       if (checkImpact) {
         const { issues, overruns } = dependencyChanges(s.data, data);
         if (issues.length || overruns.length) {
-          const day = today();
+          reviewed = true;
           const selection = await new Promise<Map<string, string> | null>(
             (resolve) =>
               showReview({
@@ -1138,7 +1215,7 @@ export default function App() {
                 data,
                 issues,
                 overruns,
-                day,
+                day: submittedDay,
                 decide: resolve,
               }),
           );
@@ -1148,14 +1225,9 @@ export default function App() {
             return false;
           }
           if (selection.size) {
-            if (day !== today()) throw Error("日期已更新，请重新计算");
-            for (const project of data.projects)
-              for (const f of containers(project))
-                for (const task of f.tasks) {
-                  const start = selection.get(task.id);
-                  if (start) task.start = start;
-                }
-            action = "联动顺延 " + selection.size + " 项 · " + action;
+            cascade = Array.from(selection);
+            action = applyReviewedCascade(data, selection, action);
+            if (s.studio) reconcileStudio(s.data, data);
           }
         }
       }
@@ -1234,6 +1306,10 @@ export default function App() {
             ? "恢复组数据"
             : action,
       };
+      // An empty cascade selection still commits the original proposed dates.
+      // Check after every confirmation, including the protection warning.
+      if ((reviewed || modal.kind === "studio") && submittedDay !== today())
+        throw Error("日期已更新，请重新计算");
       const request =
         operation === "publish"
           ? api("publish", { ...record, data })
@@ -1241,6 +1317,7 @@ export default function App() {
             ? api("snapshot", record)
             : api("save", {
                 ...writer,
+                ...(modal.kind === "studio" ? { studioDay: submittedDay } : {}),
                 ...(operation === "restore" ? { restorePlan: true } : {}),
                 ...(restoreDeleted ? { restoreDeleted: true } : {}),
                 group: s.id,
@@ -1297,7 +1374,7 @@ export default function App() {
           (!e.latest ||
             (e.latest.revision === s.revision && e.latest.me.id === s.me.id))
         ) {
-          recovery?.pending?.();
+          recovery?.pending?.(submitted.writeId, cascade);
           uncertain.current.push({
             modal,
             writeId: submitted.writeId,
@@ -1388,6 +1465,9 @@ export default function App() {
     modal,
     open,
     change,
+    parkStudio,
+    resumeStudio,
+    verifyStudioVersion,
     workAction,
     notify,
     jump,

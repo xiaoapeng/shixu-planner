@@ -1,4 +1,3 @@
-import { duplicateNames, displayName } from "../domain/names";
 import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { gapRoles, roleAvailability } from "../domain/gapCards";
@@ -15,7 +14,6 @@ type Role = ReturnType<typeof gapRoles>[number];
 function RoleInfo({ row, projects }: { row: Role; projects: GapProject[] }) {
   const { m, s } = usePlan();
   const { people, total } = row;
-  const repeated = duplicateNames(m.people.values());
   const balance = useMemo(() => {
     if (!row.id || !people.length) return null;
     let { from, to } = projects[0].project;
@@ -53,7 +51,7 @@ function RoleInfo({ row, projects }: { row: Role; projects: GapProject[] }) {
                 同岗成员 {people.length} 人 · 全组区间余量 {balance.free} 人日
               </summary>
               <small>
-                {people.map((p) => displayName(p, repeated)).join("、")}
+                {people.map((p) => m.memberNames.get(p.id)).join("、")}
               </small>
               <small>
                 {balance.from} 至 {balance.to}

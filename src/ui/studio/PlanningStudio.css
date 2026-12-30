@@ -1,0 +1,632 @@
+dialog.planningStudio {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  overflow: hidden;
+  margin: auto;
+}
+.studioMain,
+.studioShell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-size: 14px;
+}
+.studioFlex,
+.studioTop,
+.studioActions,
+.studioPair,
+.studioFeature {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.studioShell :is(.btn, .primary, input:not([type="checkbox"]), select) {
+  font-size: 13px;
+  height: 34px;
+}
+.studioShell .btn,
+.studioShell .primary {
+  padding-inline: 12px;
+  gap: 6px;
+}
+.studioShell :is(.btn, .primary) svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.studioShell :is(.btn, .primary)[aria-label] {
+  padding-inline: 9px;
+}
+.studioTop,
+.studioTools,
+.studioBottom,
+.studioStatus {
+  padding-inline: 20px;
+  flex: none;
+}
+.studioTop {
+  height: 62px;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+}
+.studioTitle {
+  min-width: 0;
+  white-space: nowrap;
+}
+.studioTitle svg {
+  color: var(--blue);
+}
+.studioTitle strong {
+  font-size: 17px;
+}
+.studioTitle > span {
+  margin-left: 7px;
+  padding-left: 16px;
+  border-left: 1px solid var(--edge);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studioTitle small {
+  color: #405778;
+  font-size: 12px;
+  background: var(--bg);
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+.studioTitle .studioPageOnly {
+  color: var(--alert-text);
+  background: #fff3f0;
+  font-weight: 600;
+}
+.studioTools {
+  height: 55px;
+  overflow-x: auto;
+  white-space: nowrap;
+  gap: 16px;
+}
+.studioTools label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.studioTools input[type="checkbox"],
+.studioFeature input {
+  accent-color: var(--blue);
+  margin: 0;
+}
+.studioMonth {
+  gap: 4px;
+}
+.studioMonth input {
+  font-weight: 600;
+  width: 137px;
+}
+.studioStats {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.studioTools .studioLinkToggle {
+  color: var(--blue);
+  background: #edf4ff;
+  border-color: #d6e3ff;
+}
+.studioBottom {
+  justify-content: space-between;
+  min-height: 68px;
+}
+.studioSummary {
+  min-width: 0;
+}
+.studioSummary > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.studioSummary small {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.studioOps {
+  flex-shrink: 0;
+}
+.studioStatus {
+  height: 34px;
+  color: var(--muted);
+  background: var(--bg);
+  font-size: 12px;
+}
+.studioStatus span,
+.panelTitle strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studioStatus.isError,
+.studioFlash,
+.studioWarn {
+  background: #fff2ee;
+  color: var(--alert-text);
+}
+.studioStatus button {
+  flex: none;
+  font-weight: 600;
+  gap: 4px;
+}
+.studioStatus.hasMessage {
+  height: auto;
+  padding-block: 4px;
+}
+.studioStatus.hasMessage span {
+  max-height: min(6em, 12dvh);
+  overflow: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.studioStatus button:hover {
+  text-decoration: underline;
+}
+.studioFlash,
+.studioWarn {
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.studioFlash button {
+  display: inline-flex;
+  margin-left: 12px;
+}
+.studioWarn {
+  border-radius: 7px;
+}
+.studioEmpty {
+  flex: 1;
+  background: var(--bg);
+  display: grid;
+  place-content: center;
+  color: var(--muted);
+}
+.studioScrim {
+  position: absolute;
+  inset: 0;
+  background: #14213c38;
+  z-index: 10;
+}
+.studioPanel {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 11;
+  background: #fff;
+  box-shadow:
+    0 16px 54px #1c335034,
+    0 2px 6px #1c335014;
+  width: min(420px, calc(100% - 20px));
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  max-height: calc(100% - 32px);
+  overflow: hidden;
+}
+.studioPanel:is(.features, .changes, .edges, .risks, .order, .fixed) {
+  width: min(535px, calc(100% - 20px));
+}
+.studioPanel.pick {
+  left: min(395px, calc(100% - 438px));
+  transform: translateY(-50%);
+  width: 396px;
+}
+.panelTitle {
+  padding: 12px 14px 12px 20px;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  font-size: 16px;
+}
+.studioPanelBody {
+  padding: 16px 20px 18px;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.studioPanelBody p {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.studioPanelBody .studioWarn {
+  margin-bottom: 10px;
+  color: var(--alert-text);
+}
+.studioPanelBody > .studioFlex {
+  margin: 12px 0;
+}
+.studioForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.studioForm label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.studioForm label > * {
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+}
+.studioForm > :not(label) {
+  grid-column: 1/-1;
+}
+.studioActions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  position: sticky;
+  bottom: -18px;
+  background: white;
+  border-top: 1px solid var(--line);
+}
+.studioActions span {
+  margin-right: auto;
+  font-size: 13px;
+}
+.studioListBtn,
+.studioPair,
+.studioDiff,
+.studioFeature {
+  width: 100%;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.studioPair > div,
+.studioDiff {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studioPair > button {
+  flex-shrink: 0;
+}
+.studioPair {
+  justify-content: space-between;
+}
+.studioPair small,
+.studioDiff small,
+.studioListBtn small {
+  display: block;
+  margin-top: 3px;
+}
+.studioListBtn {
+  text-align: left;
+  white-space: normal;
+  display: block;
+}
+.studioListBtn:not(:disabled):hover,
+.studioFeature:hover {
+  color: var(--blue);
+  background: #f5f9ff;
+}
+.studioFeature {
+  cursor: pointer;
+}
+.studioFeature small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.studioDiff {
+  font-size: 13px;
+}
+.studioDiff div {
+  color: #1e56b2;
+}
+@media (max-width: 950px) {
+  .studioTop,
+  .studioTools,
+  .studioBottom,
+  .studioStatus {
+    padding-inline: 10px;
+  }
+  .studioTools {
+    gap: 10px;
+  }
+  .studioTop {
+    height: 54px;
+  }
+  .studioPanel.pick {
+    left: auto;
+    right: 8px;
+  }
+  .studioTop .studioFlex {
+    gap: 5px;
+  }
+  .studioTitle > span {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .projectHeading .studioEntry {
+    display: none;
+  }
+  .studioTitle svg,
+  .studioTitle small > span,
+  .studioStats {
+    display: none;
+  }
+  .studioTitle strong {
+    font-size: 15px;
+  }
+  .studioShell .btn,
+  .studioShell .primary {
+    padding-inline: 8px;
+  }
+  .studioTools {
+    height: 48px;
+  }
+  .studioBottom {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-block: 6px;
+    min-height: 0;
+  }
+  .studioSummary {
+    width: 100%;
+  }
+  .studioOps {
+    width: 100%;
+    overflow-x: auto;
+    gap: 6px;
+  }
+  .studioPanel.pick {
+    max-width: calc(100% - 78px);
+  }
+  .studioPanelBody {
+    padding: 12px;
+  }
+  .studioActions {
+    bottom: -12px;
+  }
+  .studioForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.studioOps input[type="date"] {
+  flex: none;
+  width: 148px;
+}
+@media (max-width: 430px) {
+  .studioTop .studioTitle {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    line-height: 1.15;
+  }
+  .studioTitle small {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 1px 3px;
+  }
+  .studioTop > .studioFlex:last-child {
+    flex: none;
+  }
+
+  .studioOps:has(input[type="date"]) {
+    display: grid;
+    grid-template-columns: 1fr minmax(150px, 1fr);
+  }
+  .studioOps input[type="date"] {
+    width: 100%;
+  }
+  .studioOps > :nth-child(3):last-child {
+    grid-column: 1/-1;
+  }
+}
+
+@media (max-width: 359px) {
+  .studioTop {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  .studioTop > .studioFlex:last-child {
+    gap: 3px;
+  }
+}
+
+/* On a short landscape screen keep the board, capacity and actions together. */
+@media (max-height: 465px) {
+  .studioMain {
+    overflow-y: auto;
+  }
+  .studioTop,
+  .studioTools {
+    height: 40px;
+  }
+  .studioBottom {
+    min-height: 44px;
+    padding-block: 2px;
+  }
+  .studioStatus {
+    height: 24px;
+  }
+  .studioFlash {
+    padding-block: 3px;
+  }
+  .studioSummary small {
+    margin-top: 0;
+  }
+}
+@media (max-height: 465px) and (min-width: 520px) {
+  .studioBottom {
+    flex-wrap: nowrap;
+  }
+  .studioSummary {
+    width: auto;
+  }
+  .studioOps {
+    width: auto;
+  }
+}
+
+.studioNavigation,
+.studioZoom,
+.studioOptions,
+.studioMonth {
+  flex: none;
+}
+.studioOptions {
+  flex: 1 0 auto;
+  gap: 14px;
+}
+.studioZoom .segments button {
+  padding: 0 10px;
+  min-width: 34px;
+  height: 30px;
+  font-size: 13px;
+}
+.studioZoom .zoomButtons .icon.tiny {
+  width: 32px;
+  height: 32px;
+}
+@media (max-width: 1290px) {
+  .studioStats {
+    display: none;
+  }
+  .studioOptions {
+    justify-content: flex-end;
+    gap: 10px;
+  }
+}
+@media (max-width: 1050px) {
+  .studioOptions {
+    gap: 7px;
+  }
+  .studioOptions :is(.btn, .primary) {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 970px) and (min-height: 530px) {
+  .studioTools:has(.studioZoom) {
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 6px 9px;
+  }
+  .studioNavigation,
+  .studioOptions {
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .studioOptions > * {
+    flex: none;
+  }
+}
+@media (max-width: 530px) {
+  .studioNavigation,
+  .studioZoom,
+  .studioMonth {
+    gap: 3px;
+  }
+  .studioMonth .icon {
+    width: 27px;
+    height: 35px;
+  }
+  .studioShell .studioMonth input {
+    width: 118px;
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+  .studioZoom .segments button {
+    min-width: 29px;
+    padding: 0 6px;
+  }
+  .studioZoom .zoomButtons .icon.tiny {
+    width: 29px;
+  }
+  .studioOptions label {
+    font-size: 12px;
+  }
+  .studioOptions :is(.btn, .primary) {
+    font-size: 12px;
+    gap: 3px;
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 389px) {
+  .studioZoom .segments button {
+    min-width: 24px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  .studioZoom .zoomButtons .icon.tiny {
+    width: 25px;
+  }
+}
+@media (max-width: 460px) {
+  .studioNavigation {
+    gap: 1px;
+  }
+  .studioMonth {
+    gap: 0;
+  }
+  .studioOptions svg.lucide,
+  .studioExtra {
+    display: none;
+  }
+  .studioOptions {
+    gap: 4px;
+  }
+  .studioOptions label {
+    gap: 3px;
+  }
+  .studioTools:has(.studioZoom) {
+    padding-inline: 5px;
+  }
+  .studioMonth .icon {
+    width: 24px;
+  }
+  .studioShell .studioMonth input {
+    width: 111px;
+  }
+}
+@media (max-width: 350px) {
+  .studioOptions {
+    gap: 2px;
+  }
+  .studioOptions label {
+    font-size: 11px;
+    gap: 2px;
+  }
+  .studioMonth .icon {
+    width: 20px;
+  }
+  .studioShell .studioMonth input {
+    width: 103px;
+    font-size: 11px;
+  }
+  .studioOptions :is(.btn, .primary) {
+    padding-inline: 4px;
+  }
+  .studioZoom .segments button {
+    min-width: 23px;
+    padding: 0 3px;
+  }
+  .studioTools:has(.studioZoom) {
+    padding-inline: 3px;
+  }
+}

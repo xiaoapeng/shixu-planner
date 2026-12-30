@@ -1,4 +1,4 @@
-import { duplicateNames as duplicates } from "../domain/names";
+import { distinctLabels } from "../domain/names";
 import { useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -14,12 +14,13 @@ import {
 } from "../domain/conflictGroups";
 import { key, projectConflicts, type Cell } from "../domain/plan";
 import { Avatar, Dialog, Select, usePlan } from "./common";
+import { conflictItemLabels } from "./taskLabels";
 import "./ConflictCards.css";
 
 function Items({ items, daily }: { items: ConflictItem[]; daily: boolean }) {
   const { jump, open, s } = usePlan();
   const [limit, more] = useState(6);
-  const names = duplicates(s.data.projects);
+  const names = distinctLabels(s.data.projects);
   const byProject = new Map<string, ConflictItem[]>();
   for (const row of items) {
     const id = row.item.project.id;
@@ -35,12 +36,16 @@ function Items({ items, daily }: { items: ConflictItem[]; daily: boolean }) {
         const shown = group.slice(0, remaining);
         remaining -= shown.length;
         const { project, feature } = group[0].item;
-        const repeated = duplicates(group.map(({ item }) => item.task));
+        const labels = conflictItemLabels(
+          group.map(({ item }) => ({
+            id: item.task.id,
+            name: (item.overhead ? "公共投入 · " : "") + item.task.name,
+          })),
+        );
         return (
           <div className="conflictProject" key={project.id}>
             <span className={"chip c" + feature.color}>
-              {project.name}
-              {names.has(project.name) && " · " + project.id}
+              {names.get(project.id)}
             </span>
             {shown.map(({ item, load, first, count }) => (
               <button
@@ -54,9 +59,7 @@ function Items({ items, daily }: { items: ConflictItem[]; daily: boolean }) {
                 }
               >
                 <span>
-                  {item.overhead && "公共投入 · "}
-                  {item.task.name}
-                  {repeated.has(item.task.name) && " · " + item.task.id}
+                  {labels.get(item.task.id)}
                   {item.task.actual && <small> · 已完成</small>}
                 </span>
                 <small>
@@ -91,14 +94,8 @@ function dayItems(cell: Cell): ConflictItem[] {
   }));
 }
 
-function MemberCard({
-  group,
-  duplicate,
-}: {
-  group: ConflictGroup;
-  duplicate: boolean;
-}) {
-  const { open } = usePlan();
+function MemberCard({ group }: { group: ConflictGroup }) {
+  const { open, m } = usePlan();
   const { person, days, items } = group;
   const [expanded, setExpanded] = useState(false);
   const [day, choose] = useState("");
@@ -116,10 +113,7 @@ function MemberCard({
     <section className="conflict conflictCard">
       <div className="flex wrap conflictHead">
         <Avatar p={person} />
-        <strong>
-          {person.name}
-          {duplicate && " · " + person.id}
-        </strong>
+        <strong>{m.memberNames.get(person.id)}</strong>
         <strong className="conflictExcess push">
           需协调 {group.excess} 人日
         </strong>
@@ -261,7 +255,6 @@ export function ConflictCards() {
     [m, p.id, kind, id, sub],
   );
   const count = groups.reduce((n, g) => n + g.days.length, 0);
-  const names = duplicates([...m.people.values()]);
   return (
     <Dialog
       title={kind === "cell" ? "当日投入明细" : "人力冲突 · " + count + " 人次"}
@@ -285,11 +278,7 @@ export function ConflictCards() {
               点击特性可定位首次冲突日。
             </p>
             {groups.slice(0, limit).map((group) => (
-              <MemberCard
-                key={group.person.id}
-                group={group}
-                duplicate={names.has(group.person.name)}
-              />
+              <MemberCard key={group.person.id} group={group} />
             ))}
             {groups.length > limit && (
               <button

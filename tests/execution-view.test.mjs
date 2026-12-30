@@ -108,6 +108,11 @@ test("个人任务、调度通知和移出记录按完整路径区分，同路�
   assert.match(lines[0], /验收 · 编号 front/);
   after.data.projects[0].rootTasks = [];
   assert.match(changesForPerson(before, after)[1], /验收 · 编号 back · 已移出/);
+  p.rootTasks = [task("front")];
+  after.data.projects[0].rootTasks = [task("back")];
+  const replacement = changesForPerson(before, after);
+  assert.match(replacement[0], /验收 · 编号 back · 新增/);
+  assert.match(replacement[1], /验收 · 编号 front · 已移出/);
 });
 
 test("预计准出单独变化时，即使人日、逐日负荷和交期不变，合并通知也列出新旧日期", () => {

@@ -1,0 +1,88 @@
+.studioAssign {
+  min-width: 0;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+.studioAssignSummary,
+.studioAssignPager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.studioAssignSummary {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.studioAssign .btn {
+  height: 32px;
+  padding-inline: 9px;
+  font-size: 0.8rem;
+}
+.studioAssign p {
+  color: var(--muted);
+  font-size: 0.79rem;
+}
+.studioAssign .search {
+  margin: 10px 0 4px;
+}
+.studioAssign .search input {
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+}
+.studioAssign .search:focus-within {
+  border-color: var(--blue);
+}
+.studioAssignList {
+  max-height: min(40dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.studioAssignRow {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 3px 9px;
+  padding: 9px 6px;
+  border-radius: 8px;
+  text-align: left;
+}
+.studioAssignRow:not(:disabled):hover,
+.studioAssignRow:focus-visible {
+  background: #eff5ff;
+}
+.studioAssignRow:focus-visible {
+  outline-offset: -3px;
+}
+.studioAssignRow:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.studioAssignRow strong,
+.studioAssignRow small {
+  display: block;
+}
+.studioAssignIdentity > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studioAssignFit {
+  text-align: right;
+  font-size: 0.8rem;
+}
+.studioAssignRow:enabled .studioAssignFit strong {
+  color: var(--blue);
+}
+.studioAssignReason {
+  grid-column: 2 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--alert-text);
+}
+.studioAssignPager {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.studioAssignPager small {
+  margin-right: auto;
+}

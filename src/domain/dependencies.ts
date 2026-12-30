@@ -136,7 +136,12 @@ export type DependencyRisk = {
   next: string;
   slack: number | null;
   status: "关键" | "临近风险" | "有余量" | "待估算" | "待排期" | "已完成";
-  violations: { rule: Rule; days: number | null; calendarDays?: number }[];
+  violations: {
+    rule: Rule;
+    days: number | null;
+    calendarDays?: number;
+    requiredDate?: string;
+  }[];
   violation: number | null;
   projected: string;
   start: string;
@@ -549,7 +554,11 @@ function calculate(
       for (const rule of rules) {
         const gate = gates([rule], dates, cal, forecast);
         if (gate.unknown || !due) {
-          issues.push({ rule, days: null });
+          issues.push({
+            rule,
+            days: null,
+            ...(!gate.unknown && { requiredDate: gate.start || gate.finish }),
+          });
           continue;
         }
         const days = Math.max(late(first, gate.start), late(due, gate.finish));
@@ -561,7 +570,12 @@ function calculate(
               ? diff(gate.start, first)
               : diff(gate.finish, due)
             : undefined;
-        issues.push({ rule, days, calendarDays });
+        issues.push({
+          rule,
+          days,
+          calendarDays,
+          requiredDate: gate.start || gate.finish,
+        });
       }
       return issues;
     };
@@ -630,6 +644,8 @@ function calculate(
       else if (options && (!options.edit || (edit && !edit.has(p.id))))
         blocked = "项目只读 · " + p.name;
       else if (options && task.locked) blocked = "已锁定";
+      else if (options && p.studio?.fixed.some((f) => f.id === task.id))
+        blocked = "固定投入，请在沉浸排期中单独调整";
       else if (
         options &&
         (first < options.today || first <= (p.freezeUntil || ""))

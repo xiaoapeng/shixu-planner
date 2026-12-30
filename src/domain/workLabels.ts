@@ -1,10 +1,10 @@
-import { duplicateNames } from "./names.ts";
+import { pathLabeler } from "./names.ts";
 import type { Data } from "./plan.ts";
 import { indexTree } from "./tree.ts";
 
 // Resolve against the whole visible group, before filtering by day, owner,
 // status or search. A task keeps the same label in its card and its ledger.
-export function workLabels(data: Data) {
+function workEntries(data: Data) {
   const entries: { id: string; name: string; parent: string; path: string }[] =
     [];
   function add(id: string, name: string, parent: string) {
@@ -20,20 +20,28 @@ export function workLabels(data: Data) {
     for (const o of project.overheads ?? [])
       add(o.id, o.name, project.name + " / 公共投入");
   }
-  const repeated = duplicateNames(entries);
-  const samePath = duplicateNames(entries.map((e) => ({ name: e.path })));
+  return entries;
+}
+
+function labelsFor(
+  entries: ReturnType<typeof workEntries>,
+  label = pathLabeler(entries),
+) {
   return new Map(
-    entries.map(({ id, name, parent, path }) => {
-      const suffix = samePath.has(path) ? " · 编号 " + id : "";
-      return [
-        id,
-        {
-          name: name + suffix,
-          parent,
-          path: path + suffix,
-          repeated: repeated.has(name),
-        },
-      ];
-    }),
+    entries.map((entry) => [
+      entry.id,
+      { parent: entry.parent, ...label(entry) },
+    ]),
   );
+}
+
+export function workLabels(data: Data) {
+  return labelsFor(workEntries(data));
+}
+
+export function comparedWorkLabels(before: Data, after: Data) {
+  const a = workEntries(before);
+  const b = workEntries(after);
+  const label = pathLabeler([...a, ...b]);
+  return [labelsFor(a, label), labelsFor(b, label)] as const;
 }

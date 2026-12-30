@@ -10,7 +10,6 @@ import {
   type Dimension,
 } from "../domain/scheduleFilters";
 import { Dialog, usePlan } from "./common";
-import { duplicateNames } from "./Binding";
 import "./ScheduleFilters.css";
 
 type Props = {
@@ -29,8 +28,7 @@ const labels: Record<Dimension, string> = {
   progress: "执行反馈",
 };
 function useOptions(rows: ScheduleRow[], tasksOnly: boolean) {
-  const { s, view, filter, edit } = usePlan();
-  const duplicates = duplicateNames(s.data.people);
+  const { s, m, view, filter, edit } = usePlan();
   const owners = new Set(rows.map((r) => r.owner));
   const options: Record<Dimension, string[]> = {
     completion: ["未完成", "已完成"],
@@ -72,15 +70,9 @@ function useOptions(rows: ScheduleRow[], tasksOnly: boolean) {
           ]
         : [],
   };
-  const names = new Map(
-    s.data.people.map((p) => [
-      p.id,
-      duplicates.has(p.name) ? p.name + " · " + p.id : p.name,
-    ]),
-  );
   function label(key: Dimension, v: string) {
     if (key !== "owner") return v;
-    return v ? (names.get(v) ?? "已移除成员") : "未指派";
+    return v ? (m.memberNames.get(v) ?? "已移除成员") : "未指派";
   }
   return { options, label };
 }

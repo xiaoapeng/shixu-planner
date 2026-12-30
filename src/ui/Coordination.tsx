@@ -99,6 +99,9 @@ function useSuggestions(
     : null;
 }
 const letter = (i: number) => String.fromCharCode(i + 65);
+function aboveViewport(panel: HTMLElement, dialog: HTMLDialogElement) {
+  return panel.getBoundingClientRect().top < dialog.getBoundingClientRect().top;
+}
 function difference(row: Suggestion, current: ReturnType<typeof trial>) {
   if (current.error) return "可避开当前阻碍";
   const delta = row.delay - current.delay;
@@ -341,9 +344,7 @@ export function Coordination({ owner }: { owner: string }) {
     if (!panel || !dialog || review || !canCompare) return;
     let height = panel.offsetHeight;
     const observer = new ResizeObserver(() => {
-      if (
-        panel.getBoundingClientRect().top < dialog.getBoundingClientRect().top
-      )
+      if (aboveViewport(panel, dialog))
         dialog.scrollTop += panel.offsetHeight - height;
       height = panel.offsetHeight;
     });
@@ -358,7 +359,10 @@ export function Coordination({ owner }: { owner: string }) {
   const summary = useRef<HTMLDivElement>(null);
   const reasonField = useRef<HTMLInputElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
-  const compareScroll = useRef<number | null>(null);
+  const compareScroll = useRef<{
+    top: number;
+    panelHeight?: number;
+  } | null>(null);
   useLayoutEffect(() => {
     const button = reviewButton.current;
     const dialog = button?.closest("dialog");
@@ -368,7 +372,15 @@ export function Coordination({ owner }: { owner: string }) {
       dialog.scrollTop = 0;
       summary.current?.focus({ preventScroll: true });
     } else {
-      dialog.scrollTop = compareScroll.current;
+      // The comparison unmounts for review. Account for results that arrived
+      // while the resize observer was disconnected.
+      const { top, panelHeight } = compareScroll.current;
+      const panel = comparisons.current;
+      dialog.scrollTop =
+        top +
+        (panel && panelHeight !== undefined
+          ? panel.offsetHeight - panelHeight
+          : 0);
       compareScroll.current = null;
       button.focus({ preventScroll: true });
     }
@@ -492,7 +504,15 @@ export function Coordination({ owner }: { owner: string }) {
   const needsReason = review && !reason.trim();
   function proceed(button: HTMLButtonElement) {
     if (!review) {
-      compareScroll.current = button.closest("dialog")!.scrollTop;
+      const dialog = button.closest("dialog")!;
+      const panel = comparisons.current;
+      compareScroll.current = {
+        top: dialog.scrollTop,
+        panelHeight:
+          panel && aboveViewport(panel, dialog)
+            ? panel.offsetHeight
+            : undefined,
+      };
       confirm(true);
     } else if (needsReason) {
       reasonField.current?.focus();

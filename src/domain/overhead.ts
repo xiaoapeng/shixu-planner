@@ -31,23 +31,23 @@ export function phaseRanges(project: Project) {
   }));
 }
 
-export function overheadRange(input: Overhead, project: Project) {
+export function overheadRange(
+  input: Overhead,
+  project: Project,
+  ranges?: ReturnType<typeof phaseRanges>,
+) {
   if (input.scope === "custom")
     return { from: input.from ?? "", to: input.to ?? "" };
   if (input.scope === "phase") {
-    const phase = phaseRanges(project).find((p) => p.id === input.phaseId);
+    const phase = (ranges ?? phaseRanges(project)).find(
+      (p) => p.id === input.phaseId,
+    );
     return { from: phase?.from ?? "", to: phase?.to ?? "" };
   }
   return { from: project.from, to: project.to };
 }
 
-// This reservation is derived, never stored as a task or selectable for re-planning.
-export function overheadItem(
-  input: Overhead,
-  project: Project,
-  calendar: Calendar,
-): Item {
-  const { from, to } = overheadRange(input, project);
+function workDates(from: string, to: string, calendar: Calendar) {
   const dates: string[] = [];
   if (validDate(from) && validDate(to) && diff(to, from) <= 3653) {
     for (let d = from; d <= to; d = add(d, 1)) {
@@ -55,10 +55,50 @@ export function overheadItem(
       if (d === to) break;
     }
   }
-  const phases =
-    input.mode === "phases"
-      ? [...project.phases].sort((a, b) => a.date.localeCompare(b.date))
-      : [];
+  return dates;
+}
+
+// Share the calendar only within this calculation. Each entry keeps its
+// own curve, including zero days before and between active phases.
+export function overheadItems(
+  project: Project,
+  calendar: Calendar,
+  inputs = project.overheads ?? [],
+) {
+  let ranges: ReturnType<typeof phaseRanges> | undefined;
+  let projectDates: string[] | undefined;
+  return inputs.map((input) => {
+    if (input.mode === "phases" || input.scope === "phase")
+      ranges ??= phaseRanges(project);
+    const { from, to } = overheadRange(input, project, ranges);
+    const dates =
+      input.scope === "project"
+        ? (projectDates ??= workDates(from, to, calendar))
+        : workDates(from, to, calendar);
+    return reservation(
+      input,
+      project,
+      dates,
+      input.mode === "phases" ? ranges! : [],
+    );
+  });
+}
+
+export function overheadItem(
+  input: Overhead,
+  project: Project,
+  calendar: Calendar,
+): Item {
+  return overheadItems(project, calendar, [input])[0];
+}
+
+// This reservation is derived, never stored as a task or selectable for re-planning.
+function reservation(
+  input: Overhead,
+  project: Project,
+  dates: string[],
+  phases: ReturnType<typeof phaseRanges>,
+): Item {
   let phase = -1;
   let total = 0;
   const fixed = Math.round((input.days ?? 0) * 100);

@@ -1,0 +1,58 @@
+import { studio } from "./studio-wb-fixture.mjs";
+import assert from "node:assert/strict";
+const cases = [];
+for (const reload of [false, true])
+  await studio(
+    (p) => {
+      const [a, b] = p.rootTasks;
+      a.owner = "p2";
+      a.start = "2027-01-04";
+      b.owner = "p0";
+      b.start = "2027-01-05";
+      b.predecessors = [{ id: "a", lag: 0 }];
+    },
+    async ({ row, btn, dialog, page, openStudio, read, order }) => {
+      let pending;
+      await page.route("**/api/plan", (route) => {
+        const req = route.request();
+        if (req.postDataJSON().op === "save" && !pending) {
+          pending = { url: req.url(), data: req.postDataJSON() };
+          return route.abort("failed");
+        }
+        return route.continue();
+      });
+      await row("a").locator(".studioBar").press("ArrowRight");
+      await btn("预览更改").click();
+      await btn("确认保存").click();
+      await btn("保存并顺延 1 项", page).click();
+      await dialog.locator("[data-save-pending=true]").waitFor();
+      await page.keyboard.press("Escape");
+      await btn("撤销").click();
+      await row("c").locator(".studioRank").press("ArrowDown");
+      await btn("退出沉浸排期").click();
+      await btn("保留并退出").click();
+      if (reload) await page.reload();
+      await openStudio();
+      await row("a").waitFor();
+      assert.deepEqual(await order(), ["a", "b", "d", "c"]);
+      const response = await page.request.post(pending.url, {
+        headers: { origin: new URL(pending.url).origin, "x-shixu": "1" },
+        data: pending.data,
+      });
+      assert.equal(response.status(), 200);
+      const saved = (await read()).data.projects[0];
+      assert.deepEqual(
+        saved.rootTasks.slice(0, 2).map((t) => t.start),
+        ["2027-01-05", "2027-01-06"],
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await btn("核对新版本").click();
+      const first = await dialog.locator(".studioPanelBody").innerText();
+      await btn("重算并核对").click();
+      const text = (await dialog.innerText()).slice(-295);
+      console.log({ reload, first, text });
+      cases.push({ reload, first, text });
+    },
+  );
+for (const item of cases)
+  assert.match(item.text, /已写入计划|之前撤销的操作已保存/);

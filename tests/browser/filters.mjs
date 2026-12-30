@@ -35,6 +35,7 @@ try {
     const t = data.projects[0].features[0].tasks[1];
     if (!t.actual) {
       t.actual = "2026-12-25";
+      data.people.find((member) => member.id === "p3").name = "未指派";
       const result = await handle(
         db,
         owner,
@@ -86,6 +87,8 @@ try {
       await hit("关闭");
     } else assert.equal(await risk.count(), 0);
     await hit("筛选");
+    await btn("未指派", dialog).waitFor();
+    await btn("未指派 · 编号 p3", dialog).waitFor();
     await pick("周宁");
     await pick("陈宇");
     await pick("已排期");

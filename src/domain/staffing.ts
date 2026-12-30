@@ -27,6 +27,10 @@ type Options = {
 const cents = (n: number) => Math.round(n * 100);
 export const normalized = (name: string) => name.trim().toLowerCase();
 
+export function matchesRole(required: string | undefined, role: string) {
+  return !required || normalized(role ?? "") === normalized(required);
+}
+
 export function criticalTasks(data: Data) {
   const ids = new Set<string>();
   for (const [id, risk] of groupRisks(data))
@@ -296,8 +300,7 @@ export function recommend(
         available = Math.max(available, total);
       return {
         person,
-        roleMatch:
-          !task.role || normalized(person.role ?? "") === normalized(task.role),
+        roleMatch: matchesRole(task.role, person.role),
         missing,
         proficiency,
         projects: projects.size,

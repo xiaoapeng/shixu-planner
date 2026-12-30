@@ -1,0 +1,787 @@
+.studioView {
+  --label: 376px;
+  --rail: 102px;
+  --rank: 40px;
+  --owner: 80px;
+  --ice: #eaf2ff;
+  --rose: #fff0f0;
+  --grid-line: #ebeff5;
+  --bad: #bd2839;
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 94px 12px 46px var(--label);
+  border-block: 1px solid var(--edge);
+  background: white;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.studioView small {
+  font-size: 11px;
+}
+.studioView button {
+  gap: 4px;
+  border-radius: 6px;
+}
+.studioView button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -1px;
+}
+.studioCanvas {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.studioHead,
+.studioRow,
+.studioBalance {
+  display: flex;
+  flex: none;
+  position: relative;
+}
+.studioHead,
+.studioBalance {
+  position: sticky;
+  z-index: 6;
+  background: #f7f9fc;
+}
+.studioHead {
+  top: 0;
+  border-bottom: 1px solid var(--edge);
+}
+.studioLabelHead,
+.studioLabel {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: 0 0 var(--label);
+  width: var(--label);
+  min-width: 0;
+  display: grid;
+  align-items: center;
+  background: inherit;
+  box-shadow:
+    inset -1px 0 var(--edge),
+    4px 0 8px #21335407;
+}
+.studioLabelHead {
+  grid-template-columns: var(--rail) 1fr var(--owner);
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+.studioHead .studioLabelHead {
+  align-items: end;
+  padding-bottom: 11px;
+}
+.studioHead .studioLabelHead span:nth-child(2) {
+  text-align: left;
+}
+.studioPhases,
+.studioDays {
+  display: flex;
+}
+.studioPhases span,
+.studioMarks span,
+.studioName > *,
+.studioOwner span:last-child,
+.studioTrack b,
+.studioBalance b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.studioPhases span {
+  padding: 0 8px;
+  line-height: 27px;
+  font-weight: 600;
+  font-size: 12px;
+  color: #2456c2;
+  background: var(--ice);
+  border-left: 1px solid white;
+}
+.studioPhases .phase1 {
+  background: #fff1dc;
+  color: #94530a;
+}
+.studioPhases .phase2 {
+  background: #e0f6ef;
+  color: #087668;
+}
+.studioPhases .phase3 {
+  background: #f0eaff;
+  color: #6e4ab4;
+}
+.studioPhases .phase4 {
+  background: #eff2f7;
+  color: var(--muted);
+}
+.studioMarks {
+  position: relative;
+  height: 21px;
+  background: white;
+}
+.studioMarks span {
+  position: absolute;
+  padding: 0 4px;
+  color: #94530a;
+  background: white;
+  line-height: 21px;
+  font-size: 11px;
+}
+.studioMarks span:hover {
+  z-index: 1;
+  background: #fff1dc;
+}
+.studioDays button,
+.studioBalance > div:not(.studioLabelHead) {
+  flex: 0 0 var(--col);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+}
+.studioDays button {
+  height: 44px;
+  gap: 0;
+  font-weight: 600;
+}
+.studioDays small {
+  font-weight: 400;
+}
+.studioDays .rest {
+  color: var(--muted);
+  background: #edf1f7;
+}
+.studioDays [aria-disabled="true"] {
+  cursor: inherit;
+}
+
+/* Keep the grid origin aligned with the first execution item for hit tests. */
+.studioGrid {
+  position: relative;
+  flex: 1 0 auto;
+  background: linear-gradient(to right, var(--grid-line) 1px, transparent 1px)
+    var(--label) 0 / var(--col) 100%;
+}
+.studioShade {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+}
+.studioShade.rest {
+  background: #829abe10;
+}
+.studioShade.milestone {
+  border-left: 1px dashed #ca883c96;
+}
+.studioShade.aim {
+  border-inline: 1px dashed #265fed80;
+  background: #265fed13;
+}
+.studioRow {
+  --wash: transparent;
+  --tint: color-mix(in srgb, var(--tone) 12%, white);
+  --stroke: color-mix(in srgb, var(--tone) 35%, white);
+  height: var(--row);
+}
+.studioView:not([data-gesture-active]) .studioRow:where(:hover):not(.chosen) {
+  --wash: #92a7c50e;
+}
+.studioRow.chosen,
+.studioRow.sliding {
+  --wash: color-mix(in srgb, var(--tone) 6%, transparent);
+}
+.studioRow.aim,
+.studioRow.linking {
+  --wash: #265fed18;
+}
+.studioRow.before::after,
+.studioRow.after::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  background: var(--blue);
+  z-index: 5;
+  pointer-events: none;
+}
+.studioRow.before::after {
+  top: 0;
+}
+.studioRow.after::after {
+  bottom: 0;
+}
+.studioRow.after {
+  right: auto;
+}
+.studioLabel {
+  grid-template-columns: var(--rail) var(--rank) minmax(0, 1fr) var(--owner);
+  background: linear-gradient(var(--wash), var(--wash)) white;
+}
+.studioLabel::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 var(--rail);
+  border-bottom: 1px solid var(--grid-line);
+}
+/* The batch control lives on its first row and crosses other sticky cells. */
+.studioLabel:has(.studioGroup) {
+  z-index: 4;
+}
+.studioRail {
+  position: relative;
+  height: var(--row);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+}
+.studioGroup,
+.studioGroup > svg {
+  position: absolute;
+  inset: 0;
+  color: var(--tone);
+  pointer-events: none;
+}
+.studioGroup path {
+  opacity: 0.72;
+  vector-effect: non-scaling-stroke;
+}
+.studioBlock {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  color: var(--tone);
+  background: var(--tint);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  pointer-events: auto;
+}
+.studioBlock button {
+  height: 34px;
+  min-width: 22px;
+}
+.studioBlock .studioHandle {
+  padding-inline: 3px 5px;
+  gap: 2px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.studioHandle small {
+  color: inherit;
+  font-weight: 500;
+}
+.studioBlock button:enabled:hover {
+  color: white;
+  background: var(--tone);
+}
+.studioLocked,
+.studioFixed,
+.studioPick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: calc(100% - 20px);
+  height: 38px;
+  color: var(--muted);
+}
+.studioRail .studioFixed {
+  gap: 0;
+  background: #fff1dc;
+  color: var(--tone);
+  border: 1px solid var(--stroke);
+}
+.studioFixed svg {
+  margin-right: 4px;
+}
+.studioFixed:hover {
+  border-color: var(--tone);
+}
+.studioPick {
+  background: #f6f9ff;
+  color: #2456c2;
+  border: 1px dashed #aac4f8;
+}
+.studioPick span {
+  display: grid;
+  place-content: center;
+  width: 15px;
+  height: 15px;
+  font-size: 11px;
+  border: 1px solid var(--blue);
+  border-radius: 4px;
+  background: white;
+}
+.studioPick:enabled:hover,
+.studioPick[aria-pressed="true"] {
+  background: var(--ice);
+  border-color: var(--blue);
+}
+.studioPick[aria-pressed="true"] span {
+  color: white;
+  background: var(--blue);
+}
+.studioView .studioRank {
+  height: 35px;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.studioRank svg {
+  opacity: 0.7;
+}
+.studioView .studioName {
+  align-self: stretch;
+  flex-direction: column;
+  align-items: start;
+  min-width: 0;
+  text-align: left;
+  gap: 2px;
+  padding-inline: 4px;
+}
+.studioName > * {
+  max-width: 100%;
+}
+.studioName:hover strong,
+.studioRow.chosen strong {
+  color: var(--tone);
+}
+.studioOwner {
+  height: 33px;
+  margin-right: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+.studioOwner:has(.lucide-plus),
+.studioOwner:enabled:hover,
+.studioRank:enabled:hover {
+  background: var(--ice);
+  color: #2456c2;
+}
+
+.studioTimeline {
+  position: relative;
+  background: var(--wash);
+  box-shadow: inset 0 -1px var(--grid-line);
+  overflow: clip;
+}
+.studioTrack,
+.studioOld,
+.studioOutside {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 26px;
+  z-index: 1;
+}
+.studioOld {
+  height: 33px;
+  border: 1px dashed var(--tone);
+  border-radius: 7px;
+  background: var(--tint);
+  opacity: 0.46;
+  pointer-events: none;
+}
+.studioOutside {
+  color: var(--muted);
+  font-size: 11px;
+  padding-inline: 5px;
+  background: var(--bg);
+}
+.studioOutside.prior {
+  left: 8px;
+}
+.studioOutside.later {
+  right: 8px;
+}
+.studioDeadline {
+  position: absolute;
+  inset-block: 7px;
+  border-left: 2px solid #ca883c;
+}
+.studioDeadline span {
+  position: absolute;
+  top: -6px;
+  padding-inline: 3px;
+  border-radius: 3px;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 14px;
+  font-style: normal;
+  color: #874309;
+  background: #fff1dc;
+  pointer-events: none;
+}
+.studioTrack .studioBar {
+  gap: 0;
+  align-items: stretch;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  color: var(--tone);
+  background: var(--tint);
+  font-size: 12px;
+  font-weight: 550;
+}
+.studioBar b {
+  align-self: center;
+  padding-inline: 1px;
+}
+.studioBar span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--col);
+  min-width: 0;
+  background: linear-gradient(
+      to right,
+      currentColor var(--filled),
+      transparent var(--filled)
+    )
+    0 100% / 100% 2px no-repeat;
+}
+.studioBar span + span {
+  border-left: 1px solid #ffffffc0;
+}
+.studioBar .pause {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 4px,
+    #ffffff70 4px 6px
+  );
+}
+.studioBar .released {
+  color: #475569;
+  background: #f1f5f9;
+  text-decoration: line-through;
+  border-bottom: 2px dashed #64748b;
+}
+.studioRow.chosen .studioBar {
+  background: var(--tone);
+  color: white;
+}
+.studioRow:is(.aim, .linking, .sliding) .studioBar {
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 3.5px var(--tone);
+}
+.studioRow .studioBar.ghost {
+  border: 1px dashed var(--tone);
+  background: var(--tint);
+  color: var(--tone);
+}
+.studioRow .studioBar.emptyBar {
+  border: 1px dashed #c3cfe0;
+  background: #f8fafe;
+  color: var(--muted);
+  font-size: 11px;
+}
+.studioRow.problem .studioName > * {
+  color: var(--bad);
+}
+.studioRow.problem .studioBar {
+  background: var(--rose);
+  color: var(--bad);
+  box-shadow: inset 0 0 0 1px var(--bad);
+}
+.studioRow .studioBar .excess {
+  background: var(--bad);
+  color: white;
+}
+.studioPin {
+  position: absolute;
+  top: 0;
+  right: -9px;
+  width: 18px;
+  height: 100%;
+  cursor: crosshair;
+}
+.studioPin::after {
+  content: "";
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: white;
+  border: 2px solid var(--tone);
+  box-shadow: 0 0 0 1px white;
+}
+.studioPin:hover::after,
+.connectMode .studioPin::after {
+  background: var(--blue);
+  border-color: white;
+  box-shadow: 0 0 0 1.5px var(--blue);
+}
+.studioPick:enabled,
+.studioRank:enabled {
+  cursor: ns-resize;
+  touch-action: none;
+}
+.studioHandle.canMove,
+.studioBar.canMove {
+  cursor: grab;
+  touch-action: none;
+}
+.studioPin,
+.connectMode :is(.studioBar, .studioName, .studioPick:enabled) {
+  cursor: crosshair;
+  touch-action: none;
+}
+.studioRow.sliding :is(.studioHandle, .studioBar) {
+  cursor: grabbing;
+}
+
+.studioWires {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.studioEdges {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #687d9b;
+}
+.studioEdges g:is(.hot, :hover) {
+  color: var(--blue);
+}
+.studioEdges g.danger {
+  color: var(--bad);
+}
+.studioEdges :is(.wire, .outline, .preview, .hit) {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.studioEdges .outline {
+  stroke: white;
+  stroke-width: 5px;
+}
+.studioEdges :is(.hot, .danger, :hover) > .wire {
+  stroke-width: 2.4px;
+}
+.studioEdges .danger .wire,
+.studioEdges .preview {
+  stroke-dasharray: 4 4;
+}
+.studioEdges .preview {
+  color: var(--blue);
+}
+.studioEdges .hit {
+  stroke: transparent;
+  stroke-width: 12px;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.studioView[data-gesture-active] .hit {
+  pointer-events: none;
+}
+
+.studioBalance {
+  bottom: 0;
+  height: 45px;
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px solid var(--edge);
+}
+.studioBalance .studioLabelHead {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  text-align: left;
+  padding-inline: 14px;
+}
+.studioBalance b {
+  color: var(--ink);
+}
+.studioBalance > div:not(.studioLabelHead) {
+  gap: 4px;
+  padding-inline: 4px;
+}
+.studioBalance i {
+  height: 3px;
+  background: #138575;
+  border-radius: 4px;
+}
+.studioBalance .excess {
+  background: var(--rose);
+  color: var(--bad);
+  font-weight: 600;
+}
+
+@media (max-width: 920px) {
+  .studioView {
+    --label: 322px;
+    --rail: 86px;
+    --rank: 34px;
+    --owner: 70px;
+  }
+  .studioBlock {
+    left: 4px;
+  }
+  .studioFixed span {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .studioView {
+    --label: min(243px, 65vw);
+    --rail: 63px;
+    --rank: 25px;
+    --owner: 36px;
+  }
+  .studioHead .studioLabelHead {
+    font-size: 10px;
+  }
+  .studioPick,
+  .studioFixed {
+    width: calc(100% - 6px);
+  }
+  .studioBlock {
+    left: 2px;
+  }
+  .studioBlock .studioHandle {
+    padding-inline: 4px;
+  }
+  .studioHandle svg,
+  .studioRank svg,
+  .studioOwner span:last-child {
+    display: none;
+  }
+  .studioOwner:has(.lucide-plus) {
+    font-size: 0;
+    gap: 0;
+  }
+  .studioBalance .studioLabelHead {
+    padding-inline: 5px;
+  }
+}
+
+@media (max-height: 465px) {
+  .studioView {
+    min-height: 168px;
+    scroll-padding-block: 73px 35px;
+  }
+  .studioPhases span {
+    line-height: 20px;
+  }
+  .studioMarks {
+    height: 18px;
+  }
+  .studioMarks span {
+    line-height: 18px;
+  }
+  .studioDays button {
+    height: 34px;
+  }
+  .studioBalance {
+    height: 34px;
+  }
+}
+
+.studioPlaceholder {
+  overflow: hidden;
+  align-items: center;
+  padding-left: calc(var(--rail) + var(--rank));
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.studioCalendar,
+.studioTimeline,
+.studioBalance,
+.studioWires {
+  touch-action: pan-y;
+}
+.studioCalendar,
+.studioTimeline {
+  cursor: grab;
+}
+.studioCalendar:active,
+.studioTimeline:active {
+  cursor: grabbing;
+}
+.studioCalendar:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.studioWindowLabel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
+  color: #2b4a78;
+  font-size: 13px;
+  font-weight: 600;
+}
+.studioWindowLabel small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: 3px;
+}
+/* Keep a narrow column's decimal clear of the link handle. */
+.studioView[data-slim-days] .studioBar span {
+  font-size: 10.5px;
+  letter-spacing: -0.2px;
+}
+.studioView[data-slim-days] .studioPin {
+  right: -11px;
+}
+.studioOverview .studioBar:not(.emptyBar) {
+  cursor: zoom-in;
+  overflow: visible;
+}
+.studioOverview .studioBar {
+  border-radius: 4px;
+}
+.studioOverview .studioGrid {
+  background-image: none;
+}
+.studioShade.interval {
+  border-left: 1px solid var(--grid-line);
+}
+.studioShade.interval.alternate {
+  background: #486cc605;
+}
+.studioShade.monthEdge {
+  box-shadow: inset 1px 0 #9cb6dc;
+}
+.studioOverview .studioBar:not(.emptyBar)::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 100%;
+  min-width: 32px;
+  height: 36px;
+}
+@media (max-width: 680px) {
+  .studioWindowLabel {
+    font-size: 12px;
+  }
+}
+@media (max-height: 465px) {
+  .studioWindowLabel {
+    top: 3px;
+  }
+  .studioWindowLabel small {
+    margin-top: 0;
+  }
+}

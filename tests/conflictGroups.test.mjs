@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { analyze, projectConflicts } from "../src/domain/plan.ts";
 import { groupConflicts } from "../src/domain/conflictGroups.ts";
+import { conflictItemLabels } from "../src/ui/taskLabels.ts";
+
+test("当日投入明细区分真实完成状态和含完成标记的任务名", () => {
+  const rows = [
+    { id: "a", name: "验收", actual: "2027-01-04" },
+    { id: "b", name: "验收" },
+    { id: "c", name: "验收 · 编号 a · 已完成" },
+    { id: "d", name: "验收 · 编号 a · 已完成 · 编号 c" },
+  ];
+  const labels = conflictItemLabels(rows);
+  const text = rows.map(
+    ({ id, actual }) => labels.get(id) + (actual ? " · 已完成" : ""),
+  );
+  assert.equal(new Set(text).size, rows.length);
+});
 
 const day = (n) => "2027-01-0" + n;
 const member = (id) => ({

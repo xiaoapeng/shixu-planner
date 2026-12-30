@@ -285,6 +285,7 @@ export function shiftSubtree(
   if (!Number.isSafeInteger(days)) throw Error("请输入整数工作日");
   const leaves = getNode(indexTree(p), id).leaves;
   if (!days) return 0;
+  const fixed = new Set(p.studio?.fixed.map((f) => f.id));
   const changes = new Map<Task, string>();
   const starts = new Map<string, string>();
   for (const task of leaves) {
@@ -293,7 +294,8 @@ export function shiftSubtree(
       task.mode === "unknown" ||
       task.actual ||
       task.delivery?.actual ||
-      task.locked
+      task.locked ||
+      fixed.has(task.id)
     )
       continue;
     const calendarStart = usesCalendarDays(task);

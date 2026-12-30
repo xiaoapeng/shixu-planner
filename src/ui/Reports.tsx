@@ -3,7 +3,7 @@ import { confirmDiscard } from "./discard";
 export { ProjectPeople } from "./ProjectPeople";
 import { GapReport } from "./GapReport";
 import { Workload } from "./Workload";
-import { BindingAction, duplicateNames } from "./Binding";
+import { BindingAction } from "./Binding";
 import React, { useState } from "react";
 import {
   Plus,
@@ -30,11 +30,10 @@ import {
 } from "../domain/plan";
 import { today } from "../runtime";
 export function People() {
-  const { s, manager, open } = usePlan();
+  const { s, m, manager, open } = usePlan();
   const [section, show] = useState<"load" | "pool" | "gap">("load");
   const pool = section === "pool";
   const rows = s.data.people;
-  const duplicates = duplicateNames(rows);
   return (
     <>
       <div className="heading">
@@ -100,9 +99,8 @@ export function People() {
                       <td>
                         <span className="flex">
                           <Avatar p={p} />
-                          {p.name}
+                          {m.memberNames.get(p.id)}
                         </span>
-                        {duplicates.has(p.name) && <small>编号 {p.id}</small>}
                       </td>
                       <td>{p.role || "—"}</td>
                       <td data-label="默认人力">{p.rate}</td>

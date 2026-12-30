@@ -201,6 +201,39 @@ test("整树平移遵守补班、休息日和投入曲线，跳过实际完成�
   assert.throws(() => shiftSubtree(p, "a", -1, {}));
 });
 
+test("批量改期跳过下级固定投入和锁定项，普通的 0.1 投入仍可平移", () => {
+  const p = project();
+  const fixed = {
+    id: "fixed",
+    name: "3C 认证跟踪",
+    owner: "u",
+    start: "2027-01-04",
+    rate: 0.1,
+    days: 2,
+  };
+  p.to = "2027-01-29";
+  p.features[1].tasks.push(fixed);
+  moveNode(p, "b", "a");
+  p.features[0].tasks.push(
+    { ...fixed, id: "locked", locked: true },
+    { ...fixed, id: "movable" },
+  );
+  p.studio = {
+    order: ["x", "locked", "movable", "fixed"],
+    batches: [],
+    fixed: [{ id: fixed.id, from: fixed.start, to: p.to, rate: fixed.rate }],
+  };
+  const before = structuredClone(p);
+  assert.equal(shiftSubtree(p, "a", 1, {}), 1);
+  const expected = structuredClone(before);
+  expected.features[0].tasks[2].start = "2027-01-05";
+  assert.deepEqual(p, expected);
+  assert.equal(shiftSubtree(p, "b", -1, {}), 0);
+  assert.deepEqual(p, expected);
+  assert.equal(shiftSubtree(p, "a", -1, {}), 1);
+  assert.deepEqual(p, before);
+});
+
 test("同级混排和拆分保留原位置、类型和颜色", () => {
   const p = project();
   p.features[0].tasks.push({ ...task, id: "later", kind: "验收" });

@@ -1,0 +1,111 @@
+.studioCalendar .studioPhases span,
+.studioCalendar .studioMarks span {
+  padding-inline: 0;
+  text-align: center;
+}
+.studioCalendar .studioPhases span {
+  flex: none;
+}
+.studioCalendar .studioScaleLabel {
+  display: block;
+  width: 100%;
+  padding-inline: 2px;
+  line-height: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 0;
+  cursor: help;
+}
+.studioCalendar .studioPhases .studioNarrowPhase {
+  overflow: visible;
+  display: flex;
+}
+.studioCalendar .studioNarrowPhase .studioScaleLabel {
+  min-width: 30px;
+  text-align: center;
+  position: relative;
+  z-index: 1;
+}
+.studioCalendar .phase4.studioNarrowPhase {
+  min-width: 0;
+  border-left: 0;
+}
+.studioCalendar .phase4.studioNarrowPhase .studioScaleLabel {
+  min-width: 5.3em;
+  font-size: clamp(10px, 3.1vw, 12px);
+  padding-inline: 0;
+  color: #2456c2;
+  background: var(--ice);
+}
+@media (max-width: 600px) {
+  /* Keep the weekend label clear of the adjacent 阶段外 captions. */
+  .studioPhases:has(.phase4.studioNarrowPhase) .phase4:not(.studioNarrowPhase) {
+    font-size: 0;
+  }
+}
+.studioCalendar .studioScaleLabel:is(:hover, [aria-expanded="true"]) {
+  background: #193b7110;
+}
+.studioScaleDetail {
+  position: fixed;
+  z-index: 7;
+  padding: 9px 12px;
+  width: max-content;
+  max-width: min(320px, 100vw - 16px);
+  max-height: 30dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  text-align: left;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.7;
+  color: white;
+  background: #253751;
+  border-radius: 8px;
+  box-shadow: 0 6px 16px #13203929;
+}
+.studioCalendar .studioDays .studioMonthStart {
+  border-left-color: #7799d0;
+  background: #e5efff;
+  color: #204a99;
+}
+.studioCalendar .studioDays .studioSmallDate {
+  font-size: 10.5px;
+}
+.studioCalendar .studioDays .studioScaleTick,
+.studioBalance .studioScaleBalance {
+  cursor: zoom-in;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.studioCalendar .studioDays small,
+.studioBalance .studioScaleBalance small {
+  color: var(--muted);
+}
+.studioCalendar .studioDays button:not([aria-disabled]):is(:hover, .aim) {
+  color: white;
+  background: var(--blue);
+}
+.studioCalendar .studioDays button:not([aria-disabled]):is(:hover, .aim) small,
+.studioBalance .studioScaleBalance.excess small {
+  color: inherit;
+}
+.studioBalance .studioScaleBalance {
+  flex-direction: column;
+  gap: 1px;
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+}
+.studioBalance .studioScaleBalance.excess {
+  box-shadow: inset 0 -2px var(--bad);
+}
+.studioBalance .studioScaleBalance:hover {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.studioView .studioBalance > div:not(.studioLabelHead) {
+  padding-inline: 1px;
+}

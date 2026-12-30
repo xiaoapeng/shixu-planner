@@ -25,27 +25,29 @@ export function trackDrag(
   move: (x: number, y: number) => void,
   drop: (x: number, y: number) => void,
   stop: () => void,
+  deferCapture = false,
 ) {
   const { currentTarget: el, pointerId, clientX } = down;
   const controller = new AbortController();
   const options = { signal: controller.signal };
   let moved = false,
     vertical = false;
-  el.setPointerCapture(pointerId);
+  if (!deferCapture) el.setPointerCapture(pointerId);
   const originY = down.clientY;
   const measure = (e: PointerEvent) => {
     moved ||= Math.abs(e.clientX - clientX) >= 4;
     vertical ||= Math.abs(e.clientY - originY) >= 4;
   };
-  el.addEventListener(
-    "pointermove",
-    (e) => {
-      if (e.pointerId !== pointerId) return;
-      measure(e);
-      if (moved) move(e.clientX, e.clientY);
-    },
-    options,
-  );
+  // Ruler buttons must still receive a normal click. Only capture the
+  // stable parent once a drag is established, as ticks can then be replaced.
+  function follow(e: PointerEvent) {
+    if (e.pointerId !== pointerId) return;
+    measure(e);
+    if (!moved) return;
+    if (deferCapture && !el.hasPointerCapture(pointerId))
+      el.setPointerCapture(pointerId);
+    move(e.clientX, e.clientY);
+  }
   const cancel = () => {
     controller.abort();
     stop();
@@ -62,8 +64,15 @@ export function trackDrag(
   const doc = el.ownerDocument;
   doc.defaultView?.addEventListener("blur", cancel, options);
   doc.addEventListener("visibilitychange", cancel, options);
-  el.addEventListener("pointerup", finish, options);
-  el.addEventListener("pointercancel", finish, options);
+  if (deferCapture) {
+    doc.addEventListener("pointermove", follow, options);
+    doc.addEventListener("pointerup", finish, options);
+    doc.addEventListener("pointercancel", finish, options);
+  } else {
+    el.addEventListener("pointermove", follow, options);
+    el.addEventListener("pointerup", finish, options);
+    el.addEventListener("pointercancel", finish, options);
+  }
   el.addEventListener("lostpointercapture", finish, options);
   // Detached nodes no longer receive the capture-loss event themselves.
   doc.addEventListener("lostpointercapture", finish, options);

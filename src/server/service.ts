@@ -17,6 +17,7 @@ import {
 import { verifyEffort } from "./effortReview.ts";
 import {
   official,
+  validDate,
   hasTreeData,
   hasResources,
   type User,
@@ -814,6 +815,12 @@ export async function handle(
         409,
       );
       const full = op === "save" || scenario;
+      const hasStudio = data.projects.some((p) => p.studio);
+      check(
+        !full || !hasStudio || b.studio === true,
+        "计划已有沉浸排期，请刷新或升级客户端后再保存，以保留优先级、批次与固定投入",
+        409,
+      );
       check(
         b.resources === true || !hasResources(data),
         "计划已使用新版人力和排期，请刷新或升级客户端后重新读取",
@@ -833,10 +840,33 @@ export async function handle(
           "本组包含多层特性，请升级客户端后重新读取计划再保存",
           409,
         );
+      const patched = full ? undefined : batch(data, b.ops, protectDetails);
       const checked = validatePlan(
-        full ? b.data : batch(data, b.ops, protectDetails),
+        full ? b.data : patched,
+        b.restorePlan === true ? undefined : data,
       );
       next = checked.data;
+      if (patched && hasStudio && b.studio !== true) {
+        // Older patch clients can still edit tasks. Reject whole-project
+        // replacement or direct layout edits which would lose studio data.
+        const layouts = new Map(patched.projects.map((p) => [p.id, p.studio]));
+        check(
+          data.projects.every(
+            (p) => !p.studio || json(p.studio) === json(layouts.get(p.id)),
+          ),
+          "批修改不能覆盖沉浸排期，请升级客户端后重新读取",
+          409,
+        );
+      }
+      check(
+        b.studio === true ||
+          next.projects.every(
+            (p) =>
+              !p.studio ||
+              (!full && data.projects.some((q) => q.id === p.id && q.studio)),
+          ),
+        "提交沉浸排期需声明 studio: true",
+      );
       check(
         b.resources === true || !hasResources(next),
         "使用公共投入、新工作量模式或未分配排期需声明 resources: true",
@@ -990,6 +1020,18 @@ export async function handle(
           }),
         );
       }
+      // A reviewed studio draft may spend midnight in transit or in an
+      // impact dialog. Normal plan edits still support historical entries.
+      if (b.studioDay !== undefined) {
+        check(
+          op === "save" &&
+            b.studio === true &&
+            typeof b.studioDay === "string" &&
+            validDate(b.studioDay),
+          "沉浸排期核对日期无效",
+        );
+        check(b.studioDay === today(), "日期已更新，请重新试排", 409);
+      }
       check(
         (op === "join" || b.revision === row.revision) &&
           (await db.write(
@@ -1029,6 +1071,7 @@ export async function handle(
           }
         : {}),
       projectUndo: true,
+      studio: true,
       dualDelivery: true,
       featureTree: true,
       planning: true,

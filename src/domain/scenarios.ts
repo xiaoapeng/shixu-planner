@@ -38,6 +38,8 @@ export function protectedReason(i: Item, today: string) {
   if (i.task.delivery?.actual)
     return "已开发准出，保留原排期，请单独调整修复预留";
   if (i.task.locked) return "已锁定";
+  if (i.project.studio?.fixed.some((f) => f.id === i.task.id))
+    return "固定投入，请在沉浸排期中单独调整";
   if (!i.end) return "未排期";
   if (i.end < today) return "历史投入";
   if (

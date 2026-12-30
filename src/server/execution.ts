@@ -591,7 +591,7 @@ export function applyWork(
       else target.delivery.freeRepair = date;
     }
     check(!reason, reason ?? "请核对交付节点");
-    const checked = validate(next);
+    const checked = validate(next, data);
     protectSchedule(data, checked);
     // A bound contributor may only advance their own task through the
     // operations above. No client-provided plan fields are ever copied.
@@ -633,7 +633,7 @@ export function applyWork(
     } else target.actual = b.actual;
     if (task.delivery || b.dualDelivery === true)
       record(work, me, now, project, task, transitionActions.deliver, b.actual);
-    const checked = validate(next);
+    const checked = validate(next, data);
     authorize(data, checked, me);
     protectSchedule(data, checked);
     return checked;
