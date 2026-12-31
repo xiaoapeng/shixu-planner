@@ -635,6 +635,15 @@ main {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.mark .markWithId {
+  display: flex;
+}
+.mark .markWithId small {
+  flex-shrink: 0;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .mark.flip {
   transform: translateX(calc(-100% + 6px));
   flex-direction: row-reverse;

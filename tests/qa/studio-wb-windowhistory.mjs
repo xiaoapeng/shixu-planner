@@ -34,8 +34,8 @@ for (const input of [null, "", "2027-01-14"])
         await btn("确认落位").click();
         await focus("a");
         if (input !== null) await field.fill(input);
-        await btn("管理批次").click();
-        await btn("清除整批日期与人选，保留依赖").click();
+        await btn("单项操作").click();
+        await btn("清除本项日期与人选，保留依赖").click();
         for (let i = 0; i < repeats; i++) {
           const data = (await read()).data;
           data.projects[1].name += "改名";

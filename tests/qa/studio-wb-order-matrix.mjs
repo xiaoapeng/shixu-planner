@@ -188,8 +188,14 @@ for (const path of ["direct", "relay", "inherited"]) {
             order,
             details,
           );
-          assert.deepEqual(canonical(s.batches), canonical(batches), details);
-          assert.deepEqual(s.batches.flat(), s.order, details);
+          const groups = batches.filter((group) => group.length > 1);
+          const grouped = new Set(groups.flat());
+          assert.deepEqual(canonical(s.batches), canonical(groups), details);
+          assert.deepEqual(
+            s.batches.flat(),
+            s.order.filter((id) => grouped.has(id)),
+            details,
+          );
           assert.deepEqual(normalizeStudio(result, q), s, details);
           for (const t of q.rootTasks)
             for (const pred of t.predecessors ?? [])

@@ -32,11 +32,9 @@ for (const same of [false, true, "expanded"])
     },
     async ({ row, btn, page, dialog, read }) => {
       const initial = await read();
-      for (const id of ["a", "b"]) {
-        await row(id).locator(".studioName").click();
-        await btn("管理批次").click();
-        await btn("移出批次，保留人选和日期").click();
-      }
+      await row("a").locator(".studioName").click();
+      await btn("管理批次").click();
+      await btn("仅移出这项").click();
       await row("b").locator(".studioPick").click();
       await row(same === "expanded" ? "g" : same ? "c" : "d")
         .locator(".studioPick")

@@ -1,10 +1,32 @@
 import { memo, useMemo } from "react";
-import { studioWires, wireKey, wireMarkerScale, type Box } from "./studioWires";
+import { dependencyTaskLabel } from "../taskLabels";
+import {
+  DENSE_PATHS,
+  insetWirePort,
+  overdrawnWires,
+  type studioWires,
+  wireDrawing,
+  wireKey,
+  wireLayer,
+  wireMarkerScale,
+  type Box,
+} from "./studioWires";
 import type { Studio } from "./draft";
 
 export type { Box } from "./studioWires";
-type Point = { x: number; y: number };
-export type LineDrag = { id: string; target: string; point: Point };
+// Only the transient stroke moves with the pointer. Keep d outside the
+// rendered plan so scrolling and previewing never redraw the task list.
+export function traceLink(source: Box, x: number, y: number) {
+  return (
+    "M" +
+    source.right +
+    " " +
+    source.y +
+    " C" +
+    [source.right + 40, source.y, x - 30, y, x, y].join(" ")
+  );
+}
+
 function curve(x: number, y: number, u: number, v: number) {
   const dx = u - x,
     dy = v - y;
@@ -46,16 +68,21 @@ function route(
 // coordinates so a new preview model need not redraw every SVG path.
 const Wire = memo(function Wire({
   pair,
+  hitOnly,
+  count,
   className,
   title,
-  x,
-  u,
+  x: start,
+  u: end,
   from,
   to,
   lane,
   scale,
+  width,
 }: {
   pair: string;
+  hitOnly: boolean;
+  count: number;
   className: string;
   title: string;
   x: number;
@@ -64,71 +91,115 @@ const Wire = memo(function Wire({
   to: number;
   lane?: number;
   scale: number;
+  width: number;
 }) {
+  const x = insetWirePort(start, width, 4 * scale);
+  const u = insetWirePort(end, width, 4 * scale);
   const { d, t, dir, y } = route(from, to, x, u, lane);
+  // The transparent stroke is 12 CSS pixels wide even at overview scale.
+  const hitX = insetWirePort(start, width, 6);
+  const hitU = insetWirePort(end, width, 6);
+  const hitLane =
+    lane === undefined ? undefined : insetWirePort(lane, width, 6);
+  const hit =
+    hitX === x && hitU === u && hitLane === lane
+      ? d
+      : route(from, to, hitX, hitU, hitLane).d;
   return (
-    <g data-studio-edge="" className={className}>
-      <path d={d} className="outline" />
-      <path d={d} className="wire" />
-      <circle cx={x} cy={y} r={3 * scale} fill="currentColor" />
-      <path
-        d="M0 0L-4 -8L0 -6L4 -8Z"
-        fill="currentColor"
-        transform={`translate(${u} ${t}) scale(${scale} ${dir})`}
-      />
-      <path d={d} className="hit" data-studio-pair={pair}>
+    <g
+      data-studio-edge={pair}
+      data-studio-count={count > 1 ? count : undefined}
+      className={className}
+    >
+      {!hitOnly && (
+        <>
+          <path d={d} className="outline" />
+          <path d={d} className="wire" />
+          <circle cx={x} cy={y} r={3 * scale} fill="currentColor" />
+          <path
+            d="M0 0L-4 -8L0 -6L4 -8Z"
+            fill="currentColor"
+            transform={`translate(${u} ${t}) scale(${scale} ${dir})`}
+          />
+        </>
+      )}
+      <path d={hit} className="hit">
         <title>{title}</title>
       </path>
     </g>
   );
 });
+// The preview path follows the pointer independently of existing arrows.
+const WireLayer = memo(function WireLayer({
+  drawing,
+  ctx,
+  width,
+  scale,
+}: {
+  drawing: ReturnType<typeof wireDrawing>;
+  ctx: Studio;
+  width: number;
+  scale: number;
+}) {
+  const skipped = overdrawnWires(drawing.paths, scale, width);
+  return drawing.paths.map((e) => {
+    const pair = wireKey(e);
+    const count = 1 + (drawing.covered.get(pair)?.length ?? 0);
+    // Lines are painted in four layers. Moving a previously lit wire back to
+    // the start of one keyed list makes React detach every sibling after it.
+    // Only endpoints that change layer should enter or leave their group.
+    const layer = wireLayer(e);
+    return (
+      <Wire
+        key={layer + pair}
+        pair={pair}
+        hitOnly={skipped.has(e)}
+        count={count}
+        className={e.bad ? "danger" : e.lit ? "hot" : ""}
+        x={e.x}
+        u={e.u}
+        from={e.a.y}
+        to={e.b.y}
+        lane={e.lane}
+        scale={scale}
+        width={width}
+        title={
+          count > 1
+            ? count + " 条依赖共用此线，点击查看"
+            : dependencyTaskLabel(ctx.label(e.id, true)) +
+              (e.release ? " · 开发准出" : "") +
+              " → " +
+              dependencyTaskLabel(ctx.label(e.target, true))
+        }
+      />
+    );
+  });
+});
+
 export const StudioLines = memo(function StudioLines({
   ctx,
-  boxes,
-  days,
-  first,
-  last,
-  position,
-  focus,
-  link,
+  lines,
+  folded,
+  cell,
+  preview,
   width,
-  onlyFocus,
   inspect,
 }: {
   ctx: Studio;
-  boxes: Map<string, Box>;
-  days: string[];
-  first: string;
-  last: string;
-  position: (day: string) => number;
-  focus: string;
-  link: LineDrag | null;
+  lines: ReturnType<typeof studioWires>;
+  folded: boolean;
+  cell: number;
+  preview: React.RefObject<SVGPathElement | null>;
   width: number;
-  onlyFocus: boolean;
   inspect: (pairs: ReadonlySet<string>) => void;
 }) {
-  const lines = useMemo(
-    () =>
-      studioWires({
-        edges: ctx.edges,
-        boxes,
-        days,
-        first,
-        last,
-        position,
-        width,
-        focus,
-        onlyFocus,
-      }),
-    [ctx.edges, boxes, days, first, last, position, width, focus, onlyFocus],
-  );
-  const scale = wireMarkerScale(width / days.length);
-  const source = link && boxes.get(link.id);
+  const scale = wireMarkerScale(cell);
+  const drawing = useMemo(() => wireDrawing(lines, folded), [lines, folded]);
   function inspectAt(e: React.MouseEvent<SVGSVGElement>) {
     const svg = e.currentTarget;
-    const hit = (e.target as Element).closest<SVGPathElement>(
-      "[data-studio-pair]",
-    )?.dataset.studioPair;
+    const pairAt = (el: Element) =>
+      el.closest<SVGGElement>("[data-studio-edge]")?.dataset.studioEdge;
+    const hit = pairAt(e.target as Element);
     if (!hit) return;
     // A folded row or narrow day can put several paths under one tap.
     // Use the actual SVG hit areas and include the browser's touch target
@@ -138,55 +209,29 @@ export const StudioLines = memo(function StudioLines({
       e.clientX,
       e.clientY,
     )) {
-      const key = el.getAttribute("data-studio-pair");
+      const key = pairAt(el);
       if (key && svg.contains(el)) pairs.add(key);
+    }
+    // Each hit can represent its own stack, including a touch-adjusted hit.
+    // Relations uses the original edge order when showing these keys.
+    for (const key of Array.from(pairs)) {
+      const others = drawing.covered.get(key);
+      if (others) for (const pair of others) pairs.add(pair);
     }
     inspect(pairs);
   }
   return (
-    <svg className="studioEdges" aria-hidden="true" onClick={inspectAt}>
-      {lines.map((e) => {
-        const pair = wireKey(e);
-        return (
-          <Wire
-            key={pair}
-            pair={pair}
-            className={e.bad ? "danger" : e.lit ? "hot" : ""}
-            x={e.x}
-            u={e.u}
-            from={e.a.y}
-            to={e.b.y}
-            lane={e.lane}
-            scale={scale}
-            title={
-              ctx.label(e.id, true) +
-              (e.release ? " · 开发准出" : "") +
-              " → " +
-              ctx.label(e.target, true)
-            }
-          />
-        );
-      })}
-      {source && link && (
-        <path
-          className="preview"
-          d={
-            "M" +
-            source.right +
-            " " +
-            source.y +
-            " C" +
-            [
-              source.right + 40,
-              source.y,
-              link.point.x - 30,
-              link.point.y,
-              link.point.x,
-              link.point.y,
-            ].join(" ")
-          }
-        />
-      )}
-    </svg>
+    <>
+      <svg
+        className="studioPaths"
+        data-dense={drawing.paths.length > DENSE_PATHS || undefined}
+        onClick={inspectAt}
+      >
+        <WireLayer drawing={drawing} ctx={ctx} width={width} scale={scale} />
+      </svg>
+      <svg className="studioTrace">
+        <path className="preview" ref={preview} />
+      </svg>
+    </>
   );
 });

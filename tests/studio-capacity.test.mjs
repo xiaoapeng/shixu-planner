@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { analyze, schedule } from "../src/domain/plan.ts";
+import { groupStudioTasks } from "../src/domain/studioOrder.ts";
+import { replay, rebaseActions, run } from "../src/ui/studio/draft.ts";
 import {
   assignStudio,
+  previewAssignee,
   fixStudio,
   moveStudio,
   releaseStudio,
@@ -51,6 +54,318 @@ const assign = (data, ids, owner = "zhou") =>
   assignStudio(data, "p", ids, owner, today);
 const tasks = (data) => data.projects[0].rootTasks;
 const studio = (data) => data.projects[0].studio;
+
+test("显式按余量改派从原首投起算，跨项目余 0.5 的新成员分两天接下 1 人日", () => {
+  const data = setup(task("a", { start: d(7), owner: "lin", profile: [0] }));
+  data.projects[1].rootTasks = [
+    task("taken", { owner: "zhou", start: d(8), days: 1, rate: 0.5 }),
+  ];
+  const previous = structuredClone(data);
+  assert.throws(() => assign(data, ["a"]), /人力冲突/);
+  const next = assignStudio(data, "p", ["a"], "zhou", today, true);
+  const model = analyze(next);
+  assert.deepEqual(model.items.get("a").slots, [
+    { day: d(8), load: 0.5 },
+    { day: d(11), load: 0.5 },
+  ]);
+  assert.equal(tasks(next)[0].days, 1);
+  assert.equal(tasks(next)[0].rate, 1);
+  assert.equal(tasks(next)[0].owner, "zhou");
+  assert.equal(studioRemaining(model, "lin", d(8), data.calendar), 1);
+  assert.equal(studioRemaining(model, "zhou", d(8), data.calendar), 0);
+  assert.deepEqual(model.conflicts, []);
+  assert.equal(next.projects[1], data.projects[1]);
+  assert.deepEqual(data, previous);
+});
+
+test("候选人只试算一次，两种分人方案与真实改派一致，返回完整工作组且不自动修复无关的依赖", () => {
+  const data = setup(task("a", { start: d(4), owner: "lin" }));
+  data.projects.push({
+    ...data.projects[1],
+    id: "r",
+    rootTasks: [task("out")],
+  });
+  let claims = 0;
+  data.projects[1].overheads = [
+    {
+      id: "duty",
+      name: "值守",
+      owner: "zhou",
+      mode: "rate",
+      rate: 0,
+      get scope() {
+        claims++;
+        return "project";
+      },
+    },
+  ];
+  const preview = () => previewAssignee(data, "p", ["a"], "zhou", today);
+  for (const load of [0, 0.5]) {
+    data.projects[1].overheads[0].rate = load;
+    claims = 0;
+    const proposal = preview();
+    assert.equal(proposal.refit, load > 0);
+    const calls = claims;
+    assert.ok(calls > 0);
+    claims = 0;
+    assert.deepEqual(
+      proposal.data,
+      assignStudio(data, "p", ["a"], "zhou", today, load > 0),
+    );
+    assert.equal(claims, calls);
+    assert.equal(proposal.data.projects[2], data.projects[2]);
+  }
+  data.projects[1].overheads = [];
+  tasks(data).push(task("prev", { owner: "lin", start: d(6) }));
+  tasks(data)[0].predecessors = [{ id: "prev", lag: 0 }];
+  assert.throws(preview, /前置依赖/);
+  tasks(data).unshift(task("b", { owner: "lin", start: d(4) }));
+  data.people[0].rate = 0.5;
+  assert.throws(
+    () => previewAssignee(data, "p", ["b", "a"], "zhou", today),
+    /前置依赖/,
+  );
+});
+
+test("候选改派保留跨项目依赖和本人的全部占用，不为旁系项目的其他成员展开日历", () => {
+  const data = setup(
+    task("a", {
+      owner: "lin",
+      start: d(8),
+      predecessors: [{ id: "pre", lag: 0 }],
+    }),
+    task("b", {
+      owner: "lin",
+      days: 0.5,
+      start: d(11),
+      predecessors: [{ id: "a", lag: 0 }],
+      phaseDeadline: { id: "deadline", advance: 0 },
+    }),
+    task("pending"),
+  );
+  const [p, q] = data.projects;
+  p.studio = { order: ["b", "a", "pending"], batches: [["a", "b"]], fixed: [] };
+  const charge = (id, rate) => ({
+    id,
+    name: id,
+    scope: "project",
+    mode: "rate",
+    rate,
+    owner: "zhou",
+  });
+  let otherReads = 0;
+  const sibling = {
+    ...q,
+    id: "sibling",
+    overheads: [charge("support", 0.2)],
+    rootTasks: [
+      task("reserved", { owner: "zhou", start: d(8), days: 0.4, rate: 0.2 }),
+      task("other", { owner: "lin", start: d(14) }),
+      {
+        ...task("outside", { owner: "lin" }),
+        get start() {
+          otherReads++;
+          return d(15);
+        },
+      },
+    ],
+  };
+  const linked = {
+    ...q,
+    id: "linked",
+    rootTasks: [task("base", { owner: "lin", start: d(6) })],
+  };
+  data.projects.push(sibling, linked);
+  q.phases = [
+    { id: "deadline", name: "验收", date: d(1), color: 0 },
+    { id: "next", name: "后续", date: d(15), color: 1 },
+  ];
+  q.rootTasks = [
+    task("pre", {
+      owner: "lin",
+      start: d(7),
+      predecessors: [{ id: "base", lag: 0 }],
+    }),
+    task("post", {
+      owner: "lin",
+      start: d(13),
+      predecessors: [{ id: "b", lag: 0 }],
+    }),
+  ];
+  q.overheads = [charge("duty", 0.1)];
+  const ids = ["a", "b", "pending"];
+  const preview = () => previewAssignee(data, "p", ids, "zhou", today);
+  const full = () => assignStudio(data, "p", ids, "zhou", today, true);
+  const execute = () =>
+    run(data, "p", today, { kind: "assign", owner: "zhou", ids, refit: true });
+  const result = preview();
+  assert.equal(otherReads, 0);
+  assert.equal(result.refit, true);
+  assert.deepEqual(result.data, full());
+  assert.deepEqual(result.data, execute());
+  assert.deepEqual(result.data, groupStudioTasks(result.data, "p", ids));
+  assert.deepEqual(studio(result.data), {
+    order: ids,
+    batches: [["a", "b"]],
+    fixed: [],
+  });
+  assert.deepEqual(tasks(result.data)[2], { ...tasks(data)[2], owner: "zhou" });
+  assert.deepEqual(analyze(result.data).items.get("a").slots, [
+    { day: d(8), load: 0.5 },
+    { day: d(11), load: 0.5 },
+  ]);
+  assert.equal(tasks(result.data)[1].start, d(12));
+  assert.equal(result.data.projects[2], sibling);
+  q.phases[1].date = d(12);
+  for (const trial of [preview, full, execute])
+    assert.throws(trial, /阶段|交付/);
+  q.phases[1].date = d(15);
+  q.rootTasks[0].start = d(8);
+  for (const trial of [preview, full, execute])
+    assert.throws(trial, /前置依赖/);
+});
+
+test("原负责人已超载时重选不改期，一起分给他的新增任务从下一可用日开始", () => {
+  const data = setup(
+    task("a", { owner: "zhou", start: d(4) }),
+    task("b", { owner: "lin", start: d(4) }),
+  );
+  data.projects[1].rootTasks = [
+    task("taken", { owner: "zhou", start: d(4), days: 0.25 }),
+  ];
+  const first = previewAssignee(data, "p", ["a"], "zhou", today);
+  assert.equal(first.refit, false);
+  assert.deepEqual(tasks(first.data), tasks(data));
+  const both = previewAssignee(data, "p", ["a", "b"], "zhou", today);
+  assert.equal(both.refit, true);
+  assert.deepEqual(tasks(both.data)[0], tasks(data)[0]);
+  assert.equal(tasks(both.data)[1].start, d(5));
+  assert.equal(
+    studioRemaining(analyze(both.data), "zhou", d(4), data.calendar),
+    -0.25,
+  );
+});
+
+test("按余量改派保留能承接的原曲线和待排状态，继承依赖并遵守技能、锁定与阶段截止", () => {
+  const data = setup(
+    task("a", { start: d(4), owner: "lin" }),
+    task("b", {
+      start: d(5),
+      owner: "lin",
+      predecessors: [{ id: "a", lag: 0 }],
+    }),
+    task("c", { start: d(12), profile: [0, 0.4, 0, 0.6] }),
+    task("d"),
+    task("e", { start: d(4), owner: "zhou", days: 0.3 }),
+  );
+  data.projects[1].overheads = [
+    {
+      id: "support",
+      name: "轮值",
+      owner: "zhou",
+      scope: "project",
+      mode: "rate",
+      rate: 0.2,
+    },
+  ];
+  const transfer = () =>
+    assignStudio(data, "p", ["a", "b", "c", "d", "e"], "zhou", today, true);
+  const next = transfer();
+  const model = analyze(next);
+  assert.deepEqual(model.items.get("a").slots, [
+    { day: d(4), load: 0.5 },
+    { day: d(5), load: 0.5 },
+  ]);
+  assert.deepEqual(model.items.get("b").slots, [
+    { day: d(6), load: 0.8 },
+    { day: d(7), load: 0.2 },
+  ]);
+  assert.deepEqual(tasks(next)[2], { ...tasks(data)[2], owner: "zhou" });
+  assert.deepEqual(tasks(next)[3], { ...tasks(data)[3], owner: "zhou" });
+  assert.deepEqual(tasks(next)[4], tasks(data)[4]);
+  assert.deepEqual(model.conflicts, []);
+  const b = tasks(data)[1];
+  b.skills = [{ name: "架构", level: 3 }];
+  assert.throws(transfer, /技能/);
+  delete b.skills;
+  b.locked = true;
+  assert.throws(transfer, /锁定/);
+  delete b.locked;
+  data.projects[0].freezeUntil = d(4);
+  assert.throws(transfer, /冻结/);
+  delete data.projects[0].freezeUntil;
+  b.phaseDeadline = { id: "phase", advance: 0 };
+  data.projects[0].phases = [
+    { id: "phase", name: "交付", date: d(1), color: 0 },
+    { id: "next", name: "后续", date: d(7), color: 1 },
+  ];
+  const before = structuredClone(data);
+  assert.throws(transfer, /阶段|交付/);
+  assert.deepEqual(data, before);
+});
+
+test("按余量改派重算跟随最新余量，保留后续操作，异端改了原曲线应停止", () => {
+  const data = setup(task("a", { start: d(4), owner: "lin" }));
+  data.people[0].rate = 0.5;
+  const base = { data, pid: "p", day: today, revision: 1 };
+  const change = { kind: "assign", ids: ["a"], owner: "zhou", refit: true };
+  const assigned = replay(base, [change], true);
+  const draft = replay(
+    base,
+    [change, { kind: "move", ids: ["a"], start: d(8) }],
+    true,
+  );
+  const remote = structuredClone(base);
+  remote.data.projects[1].rootTasks = [
+    task("taken", { owner: "zhou", start: d(4), days: 0.5 }),
+  ];
+  const rebased = replay(remote, rebaseActions(base, assigned));
+  assert.equal(rebased.project.rootTasks[0].start, d(5));
+  const history = [];
+  const result = replay(remote, rebaseActions(base, draft), false, history);
+  assert.equal(result.project.rootTasks[0].start, d(8));
+  assert.deepEqual(history[1].project, rebased.project);
+  remote.data.projects[0] = structuredClone(assigned.project);
+  assert.equal(replay(remote, rebaseActions(base, assigned)).actions.length, 0);
+  remote.data.projects[0] = structuredClone(data.projects[0]);
+  tasks(remote.data)[0].profile = [0.7];
+  assert.throws(
+    () => replay(remote, rebaseActions(base, draft)),
+    /第 1 步.*逐日投入/,
+  );
+});
+
+test("双阶段按余量改派保留修复投入，未准出时仍核对冻结、历史、技能和可用期", () => {
+  const delivery = {
+    testDays: 2,
+    unit: "work",
+    strategy: "custom",
+    repair: 0.2,
+    profile: [0, 0.2],
+  };
+  const data = setup(
+    task("a", { owner: "lin", start: d(4), days: 1.2, delivery }),
+  );
+  const transfer = (day = today) =>
+    assignStudio(data, "p", ["a"], "zhou", day, true);
+  data.people[0].rate = 0.5;
+  const next = transfer();
+  const entry = analyze(next).items.get("a");
+  assert.equal(entry.release, d(5));
+  assert.equal(entry.end, d(7));
+  assert.deepEqual(entry.repairSlots, [{ day: d(7), load: 0.2 }]);
+  assert.deepEqual(tasks(next)[0].delivery, delivery);
+  assert.throws(() => transfer(d(5)), /历史/);
+  data.people[0].rate = 0.1;
+  assert.throws(() => transfer(), /修复/);
+  data.people[0].rate = 0;
+  assert.throws(() => transfer(), /修复/);
+  tasks(data)[0].delivery.actual = d(4);
+  assert.throws(() => transfer(), /已开发准出/);
+  delete tasks(data)[0].delivery.actual;
+  tasks(data)[0].skills = [{ name: "测试", level: 1 }];
+  assert.throws(() => transfer(), /技能/);
+});
 
 test("分人受阻时准确标明同名执行项的编号或上级路径", () => {
   for (const id of ["a", "b"]) {
@@ -345,7 +660,8 @@ test("已排分人保留日期与曲线，整批平移保留工作日间隔，�
     task("taken", { owner: "zhou", start: d(8), days: 0.9 }),
   ];
   const grouped = assign(data, ["a", "b", "c"]);
-  assert.deepEqual(studio(grouped).batches, [["a", "b"], ["c"]]);
+  assert.deepEqual(studio(grouped).batches, [["a", "b"]]);
+  assert.deepEqual(tasks(grouped)[2], { ...tasks(data)[2], owner: "zhou" });
   assert.deepEqual(tasks(grouped)[0], { ...tasks(data)[0], owner: "zhou" });
   const next = moveStudio(grouped, "p", ["a", "b"], d(8), today);
   assert.deepEqual(
@@ -381,7 +697,10 @@ test("固定投入从批次中间单独抽出，可改派、调整日期与投�
   );
   const grouped = assign(data, ["a", "b", "c"]);
   const fixed = fixStudio(grouped, "p", "b", "zhou", d(4), d(8), 0.1, today);
-  assert.deepEqual(studio(fixed).batches, [["a"], ["c"]]);
+  assert.deepEqual(studio(fixed).batches, []);
+  assert.deepEqual(studio(fixed).order, ["a", "b", "c"]);
+  for (const index of [0, 2])
+    assert.deepEqual(tasks(fixed)[index], tasks(grouped)[index]);
   assert.deepEqual(studio(fixed).fixed, [
     { id: "b", from: d(4), to: d(8), rate: 0.1 },
   ]);
@@ -397,9 +716,13 @@ test("固定投入从批次中间单独抽出，可改派、调整日期与投�
   assert.equal(tasks(released)[1].start, "");
   assert.equal(tasks(released)[1].days, 0.6);
   assert.equal(studio(released).fixed.length, 0);
-  assert.deepEqual(studio(releaseStudio(released, "p", ["a"], today)).batches, [
-    ["c"],
-  ]);
+  const onlyC = releaseStudio(released, "p", ["a"], today);
+  assert.deepEqual(studio(onlyC).batches, []);
+  assert.deepEqual(
+    tasks(onlyC).map((t) => t.owner),
+    ["", "", "zhou"],
+  );
+  assert.deepEqual(tasks(onlyC)[2], tasks(grouped)[2]);
 });
 
 test("批量操作校验项目、任务、日期、保护与成员有效性", () => {
@@ -474,6 +797,81 @@ test("双阶段沿用准出与修复曲线，继承跨项目依赖，不能静�
   assert.deepEqual(items.get("dev").task.delivery, delivery);
   assert.equal(items.get("lab").start, d(6));
   assert.equal(data.projects[0].features[0].tasks[0].owner, "");
+});
+
+test("多段候选预估沿用前段准出、修复预留、汇总依赖和阶段截止，不改分人结果", () => {
+  const data = setup();
+  const [p, q] = data.projects;
+  q.rootTasks = [task("external", { start: d(4), owner: "lin" })];
+  q.phases = [
+    { id: "cut", date: d(1), name: "研发", color: 0 },
+    { id: "next", date: d(12), name: "验收", color: 1 },
+  ];
+  p.features = [
+    {
+      id: "group",
+      name: "开发交付",
+      color: 0,
+      predecessors: [{ id: "external", lag: 0 }],
+      tasks: [
+        task("dev", {
+          days: 1.2,
+          delivery: {
+            testDays: 2,
+            unit: "work",
+            strategy: "custom",
+            repair: 0.2,
+            profile: [0, 0.2],
+          },
+        }),
+      ],
+    },
+    {
+      id: "verify",
+      name: "验证",
+      color: 1,
+      tasks: [
+        task("gap"),
+        task("lab", {
+          days: 2,
+          predecessors: [{ id: "dev", gate: "release", lag: 0 }],
+        }),
+        task("gap2"),
+        task("end", {
+          days: 1,
+          predecessors: [{ id: "group", lag: 0 }],
+          phaseDeadline: { id: "cut", advance: 0 },
+        }),
+      ],
+    },
+  ];
+  const batches = [["dev"], ["lab"], ["end"]];
+  const forecast = () =>
+    previewAssignee(data, "p", batches.flat(), "zhou", today);
+  const candidate = forecast();
+  const snapshot = structuredClone(candidate.data);
+  const next = candidate.forecast(batches);
+  let applied = candidate.data;
+  for (const batch of batches) {
+    const [row] = next(d(4));
+    applied = moveStudio(applied, "p", batch, d(4), today);
+    const saved = analyze(applied).items.get(batch[0]);
+    assert.deepEqual(
+      [row.start, row.end, row.profile],
+      [saved.task.start, saved.end, saved.task.profile],
+    );
+  }
+  const items = analyze(applied).items;
+  assert.equal(items.get("lab").start, d(6));
+  assert.equal(items.get("lab").end, d(8));
+  assert.equal(items.get("end").end, d(11));
+  assert.deepEqual(candidate.data, snapshot);
+  assert.deepEqual(applied.projects[1], q);
+  q.phases[1].date = d(11);
+  const blocked = forecast().forecast(batches);
+  blocked(d(4));
+  blocked(d(4));
+  assert.throws(() => blocked(d(4)), /end.*阶段/);
 });
 
 test("未排的整个批次没有可用人力时不截断，日历末端不能部分移动", () => {

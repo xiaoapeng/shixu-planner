@@ -63,6 +63,26 @@ for (const when of ["before", "during", "after"])
               await btn("日").click();
               await dialog.locator('[data-studio-day="' + tue + '"]').waitFor();
             }
+            // Keep the release point clear of the rightmost 32px. At the
+            // edge the board intentionally scrolls 14px per drag frame.
+            const target = dialog.locator('[data-studio-day="' + tue + '"]');
+            if (process.env.WB_MOBILE === "1") {
+              await target.evaluate((el) => {
+                const view = el.closest(".studioView");
+                const delta =
+                  el.getBoundingClientRect().right -
+                  (view.getBoundingClientRect().left + view.clientWidth - 40);
+                if (delta > 0) view.scrollLeft += Math.ceil(delta);
+              });
+              await page.evaluate(
+                () =>
+                  new Promise((resolve) =>
+                    requestAnimationFrame(() =>
+                      requestAnimationFrame(() => resolve()),
+                    ),
+                  ),
+              );
+            }
             const box = await row("a").locator(".studioBar").boundingBox();
             const width = (
               await dialog
@@ -91,6 +111,13 @@ for (const when of ["before", "during", "after"])
             if (when === "before") await change();
             await page.mouse.move(x + width, y, { steps: 4 });
             if (when === "during") await change();
+            if (when === "after") {
+              const bounds = await target.boundingBox();
+              assert.ok(
+                x + width >= bounds.x && x + width < bounds.x + bounds.width,
+                "松手前落点必须仍在目标日期列内",
+              );
+            }
             await page.mouse.up();
             if (when === "after") await change();
             await rebase();

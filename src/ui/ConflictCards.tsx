@@ -1,5 +1,5 @@
 import { distinctLabels } from "../domain/names";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -18,8 +18,7 @@ import { conflictItemLabels } from "./taskLabels";
 import "./ConflictCards.css";
 
 function Items({ items, daily }: { items: ConflictItem[]; daily: boolean }) {
-  const { jump, open, s } = usePlan();
-  const [limit, more] = useState(6);
+  const { jump, open, s, modal } = usePlan();
   const names = distinctLabels(s.data.projects);
   const byProject = new Map<string, ConflictItem[]>();
   for (const row of items) {
@@ -28,6 +27,15 @@ function Items({ items, daily }: { items: ConflictItem[]; daily: boolean }) {
     group.push(row);
     byProject.set(id, group);
   }
+  const [limit, more] = useState(() => {
+    if (!modal.origin) return 6;
+    // Grouping by project can change the order of the visible list.
+    const order = [...byProject.values()].flat();
+    return Math.max(
+      6,
+      1 + order.findIndex((x) => x.item.task.id === modal.origin?.task),
+    );
+  });
   let remaining = limit;
   return (
     <>
@@ -51,11 +59,19 @@ function Items({ items, daily }: { items: ConflictItem[]; daily: boolean }) {
               <button
                 type="button"
                 className="listRow"
+                data-conflict-task={item.task.id}
                 key={item.task.id}
-                onClick={() =>
+                onClick={(e) =>
                   item.overhead
                     ? open("overhead", item.task.id, item.project.id)
-                    : jump(item.task.id, first)
+                    : jump(item.task.id, first, {
+                        day: first,
+                        task: item.task.id,
+                        owner: item.task.owner,
+                        daily,
+                        scroll:
+                          e.currentTarget.closest("dialog")?.scrollTop ?? 0,
+                      })
                 }
               >
                 <span>
@@ -95,10 +111,18 @@ function dayItems(cell: Cell): ConflictItem[] {
 }
 
 function MemberCard({ group }: { group: ConflictGroup }) {
-  const { open, m } = usePlan();
+  const {
+    open,
+    m,
+    modal: { origin },
+  } = usePlan();
   const { person, days, items } = group;
-  const [expanded, setExpanded] = useState(false);
-  const [day, choose] = useState("");
+  const restored =
+    origin?.owner === person.id &&
+    origin.daily &&
+    days.some((d) => d.cell.day === origin.day);
+  const [expanded, setExpanded] = useState(!!restored);
+  const [day, choose] = useState(restored ? origin.day : "");
   const index = Math.max(
     0,
     days.findIndex((d) => d.cell.day === day),
@@ -236,10 +260,10 @@ export function ConflictCards() {
   const {
     m,
     p,
-    modal: { kind, id, sub, at },
+    modal: { kind, id, sub, at, origin },
     open,
   } = usePlan();
-  const [limit, more] = useState(8);
+  const body = useRef<HTMLDivElement>(null);
   const cell = kind === "cell" ? m.cells.get(key(id!, at!)) : undefined;
   const groups = useMemo(
     () =>
@@ -255,13 +279,64 @@ export function ConflictCards() {
     [m, p.id, kind, id, sub],
   );
   const count = groups.reduce((n, g) => n + g.days.length, 0);
+  const [limit, more] = useState(() =>
+    Math.max(8, 1 + groups.findIndex((g) => g.person.id === origin?.owner)),
+  );
+  useLayoutEffect(() => {
+    if (!origin) return;
+    const frame = requestAnimationFrame(() => {
+      const panel = body.current;
+      if (!panel) return;
+      const target = Array.from(
+        panel.querySelectorAll<HTMLButtonElement>("[data-conflict-task]"),
+      ).find((b) => b.dataset.conflictTask === origin.task);
+      if (!target) return;
+      const dialog = panel.closest("dialog");
+      if (dialog) dialog.scrollTop = origin.scroll;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [origin]);
+  // Each task belongs to one member. Grouping has already merged its
+  // conflict dates, but cards also include work from the other projects.
+  const projectTotals = useMemo(() => {
+    if (kind !== "conflicts" || id) return null;
+    let tasks = 0,
+      overheads = 0;
+    for (const group of groups) {
+      for (const { item } of group.items) {
+        if (item.project.id !== p.id) continue;
+        if (!item.overhead) tasks++;
+        else if (sub !== "features") overheads++;
+      }
+    }
+    return { tasks, overheads };
+  }, [groups, kind, id, p.id, sub]);
   return (
     <Dialog
-      title={kind === "cell" ? "当日投入明细" : "人力冲突 · " + count + " 人次"}
+      title={
+        kind === "cell"
+          ? "当日投入明细"
+          : projectTotals
+            ? "本项目冲突 " +
+              (projectTotals.tasks + projectTotals.overheads) +
+              " 项"
+            : "人力冲突 · " + count + " 人次"
+      }
       wide
       close={() => open()}
     >
-      <div className="body conflictBody">
+      <div className="body conflictBody" ref={body}>
+        {origin &&
+          !m.errors
+            .get(origin.task)
+            ?.some(
+              (c) => c.person.id === origin.owner && c.day === origin.day,
+            ) &&
+          kind !== "cell" && (
+            <p role="status">原冲突已变化，以下为最新明细。</p>
+          )}
         {kind === "cell" ? (
           cell ? (
             <DayCard cell={cell} />
@@ -273,6 +348,15 @@ export function ConflictCards() {
         ) : (
           <>
             <p className="conflictCaption">
+              {projectTotals && (
+                <>
+                  {projectTotals.tasks} 个执行项
+                  {sub === "features"
+                    ? "（不含公共投入）"
+                    : "、" + projectTotals.overheads + " 项公共投入"}
+                  ，共 {count} 人次。
+                </>
+              )}
               涉及 {groups.length} 名成员，按需协调人日排序。
               {kind === "conflicts" && "同日跨项目超载按成员合计。"}
               点击特性可定位首次冲突日。

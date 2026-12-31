@@ -40,7 +40,7 @@ export function startTouch(
       .querySelector(".timeRuler,.wavePlot,[data-touch-axis]")
       ?.getBoundingClientRect();
   const panWidth = ruler()?.width ?? 0;
-  if (!panWidth) return () => {};
+  if (!panWidth) return () => false;
   const controller = new AbortController();
   const options = { signal: controller.signal, capture: true };
   let mode: "pending" | "pan" | "held" | "edit" | "pinch" | "cancelled" =
@@ -86,8 +86,11 @@ export function startTouch(
     if (mode !== "pending") suppressClick(root);
   }
   function cancel() {
+    if (controller.signal.aborted) return false;
+    const active = mode !== "pending";
     mode = "cancelled";
     finish();
+    return active;
   }
   const gap = () =>
     Math.hypot(

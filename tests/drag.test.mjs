@@ -91,3 +91,39 @@ test("触摸取消或失去捕获时不提交", () => {
     assert.deepEqual(drops, []);
   }
 });
+
+test("日期尺移除时可在捕获前或平移中取消，后续指针事件不再触发移动和落位", () => {
+  for (const started of [false, true]) {
+    const doc = new EventTarget();
+    const ruler = new EventTarget();
+    ruler.ownerDocument = doc;
+    let captured = false;
+    ruler.setPointerCapture = () => (captured = true);
+    ruler.hasPointerCapture = () => captured;
+    ruler.releasePointerCapture = () => (captured = false);
+    const log = [];
+    const send = (type, x) =>
+      doc.dispatchEvent(
+        Object.assign(new Event(type), {
+          pointerId: 1,
+          clientX: x,
+          clientY: 20,
+        }),
+      );
+    const cancel = trackDrag(
+      { currentTarget: ruler, pointerId: 1, clientX: 0, clientY: 20 },
+      (x) => log.push(x),
+      () => log.push("drop"),
+      () => log.push("stop"),
+      true,
+    );
+    if (started) send("pointermove", 40);
+    assert.equal(captured, started);
+    assert.equal(cancel(), started);
+    assert.equal(cancel(), false);
+    send("pointermove", 80);
+    send("pointerup", 96);
+    assert.equal(captured, false);
+    assert.deepEqual(log, started ? [40, "stop"] : ["stop"]);
+  }
+});

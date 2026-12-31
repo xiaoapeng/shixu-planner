@@ -128,7 +128,7 @@ export function batchCapacity(data: Data, memberIds: readonly string[]) {
       model,
       calendar,
     ),
-  ): Match | { blocked: string } => {
+  ): Match | { blocked: string; capacityConflict?: true } => {
     if (!members.length || members.length !== ids.length)
       return { blocked: "候选成员无效，请重新选择成员。" };
     const requirements = task.skills ?? [];
@@ -200,6 +200,7 @@ export function batchCapacity(data: Data, memberIds: readonly string[]) {
         if (!conflict || failed.day < conflict) conflict = failed.day;
       }
       return {
+        capacityConflict: true,
         blocked:
           "没有候选成员能完整承接原排期，最早的人力冲突出现在 " +
           conflict +

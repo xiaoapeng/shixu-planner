@@ -61,6 +61,73 @@ function setup() {
   return { data, p, q, src, dest, sub, a, b, c };
 }
 const opts = { root: "", edit: true, today: day(1), avoid: false, delay: 0 };
+test("顺延明细按全组消除同名歧义，单个受影响项也保留前置和后项编号", () => {
+  for (const both of [true, false]) {
+    const a = { ...task("a", 4), name: "开发" };
+    const b = { ...task("b", 5), name: "验收", predecessors: [edge("a")] };
+    const { data } = setup();
+    data.projects = [
+      {
+        ...project("项目", []),
+        rootTasks: [
+          a,
+          { ...a, id: "d" },
+          b,
+          {
+            ...b,
+            id: "c",
+            predecessors: both ? [edge("a")] : [],
+          },
+        ],
+      },
+    ];
+    const before = structuredClone(data);
+    a.start = day(5);
+    const lines = dependencyWarnings(before, data);
+    assert.equal(lines.length, both ? 2 : 1);
+    assert.match(lines[0], /验收 · 编号 b.*开发 · 编号 a/);
+    if (both) assert.match(lines[1], /验收 · 编号 c.*开发 · 编号 a/);
+  }
+});
+
+test("每项顺延按编号核对里程碑一次，保留同日同名的不同节点和全部绑定来源", () => {
+  const { data, p, q, dest, sub, c } = setup();
+  q.marks = ["mc", "mb"].map((id) => ({ id, date: day(5), name: "上线" }));
+  c.milestoneId = sub.milestoneId = "mb";
+  dest.milestoneId = "mc";
+  const { graph, rows } = previewCascade(data, p, opts);
+  assert.deepEqual(
+    graph.lineage(c.id).map((n) => n.value.milestoneId),
+    ["mb", "mb", "mc"],
+  );
+  assert.deepEqual(
+    rows.get(c.id).marks.map((m) => m.id),
+    ["mb", "mc"],
+  );
+});
+
+test("同一张依赖图查询里程碑时不重复读取无关节点", () => {
+  const { data, p, q, sub } = setup();
+  let reads = 0;
+  q.marks = [
+    { id: "m", name: "交付", date: day(8) },
+    {
+      get id() {
+        reads++;
+        return "other";
+      },
+      name: "其他",
+      date: day(9),
+    },
+  ];
+  sub.milestoneId = "m";
+  const { graph } = previewCascade(data, p, opts);
+  const before = reads;
+  for (const id of ["c", "sub"])
+    assert.deepEqual(graph.milestones(id), [q.marks[0]]);
+  assert.equal(reads, before);
+});
+
 test("四种约束采用工作日和首次正投入，正排、倒推、里程碑与跨项目联动一致", () => {
   for (const [type, start, limit] of [
     ["FS", 8, 12],

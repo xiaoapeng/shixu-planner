@@ -40,7 +40,7 @@ for (const secondOrder of mixed
           rank === newRank ? undefined : [rank, newRank],
         );
         const group = (data) =>
-          data.projects[0].studio.batches.find((g) => g.includes(id));
+          data.projects[0].studio.batches.find((g) => g.length > 1 && g.includes(id));
         const original = group(left),
           latest = group(right);
         const different =

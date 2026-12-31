@@ -668,6 +668,11 @@
   .schedulePage .sheet {
     min-height: 370px;
   }
+  /* Let the sheet's minimum height extend the page. The existing
+     bottom padding then clears the fixed navigation exactly once. */
+  .app:not(.full):has(.schedulePage) {
+    height: auto;
+  }
 }
 @media (max-width: 680px) {
   .filterMenu .menu .primary {

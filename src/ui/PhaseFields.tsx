@@ -9,6 +9,8 @@ import {
   Plus,
 } from "lucide-react";
 import { md } from "../domain/calendar";
+import { phaseNames } from "../domain/names";
+import { dependencyProjectLabels } from "./taskLabels";
 import { phaseRanges } from "../domain/overhead";
 import {
   phaseBand,
@@ -28,6 +30,25 @@ import { Select, usePlan } from "./common";
 import { DeadlineLink, RelationLink, type Inspect } from "./RelationLink";
 import "./PhaseFields.css";
 
+// Resolve all phases before filtering by project or selected conditions.
+// The collapsed editor doesn't need to build a task dependency graph.
+function usePhaseNames() {
+  const { s } = usePlan();
+  return useMemo(() => phaseNames(s.data.projects), [s.data.projects]);
+}
+
+// A local phase can be named exactly like another project's full path.
+function summaryName(
+  phases: ReturnType<typeof phaseNames>,
+  project: string,
+  id: string,
+) {
+  const phase = phases.get(id);
+  return phase?.projectId === project && !phase.repeated
+    ? phase.name
+    : phase?.path;
+}
+
 // Keep the selection visible even when the dependency editor is closed.
 export function PhaseSummary({
   task,
@@ -38,31 +59,20 @@ export function PhaseSummary({
   parent: string;
   edit?: () => void;
 }) {
-  const { s, p } = usePlan();
-  const phases = useMemo(
-    () =>
-      new Map(
-        s.data.projects.flatMap((q) =>
-          q.phases.map(
-            (v) =>
-              [v.id, (p.id === q.id ? "" : q.name + " / ") + v.name] as const,
-          ),
-        ),
-      ),
-    [p.id, s.data.projects],
-  );
+  const { p } = usePlan();
+  const phases = usePhaseNames();
   function names(value: Task | Feature) {
     const ids = new Set((value.predecessors ?? []).map((e) => e.id));
     if (value.phaseDeadline) ids.add(value.phaseDeadline.id);
     return [...ids]
-      .map((id) => phases.get(id))
+      .map((id) => summaryName(phases, p.id, id))
       .filter(Boolean)
       .join(" → ");
   }
   let label = names(task);
   const own = !!label;
   const parents = new Set<string>();
-  for (let id = parent; !label && id && !parents.has(id); ) {
+  for (let id = parent; !label && id && !parents.has(id);) {
     parents.add(id);
     const next = p.features.find((f) => f.id === id);
     if (!next) break;
@@ -164,6 +174,16 @@ export function PhaseFields<T extends Feature | Task>({
   const [pending, confirm] = useState<{ id: string; draft: T } | null>(null);
 
   const { sources } = graph;
+  const names = usePhaseNames();
+  const projectNames = useMemo(
+    () => dependencyProjectLabels(s.data.projects),
+    [s.data.projects],
+  );
+  const phaseName = (id: string) => names.get(id)?.name ?? "阶段已移除";
+  const conditionName = (id: string) => {
+    const label = names.get(id);
+    return label?.repeated ? label.path : phaseName(id);
+  };
   const { edges, selected, custom } = phaseBand(task, sources);
   const end = task.phaseDeadline;
   const last = end && sources.get(end.id);
@@ -213,11 +233,11 @@ export function PhaseFields<T extends Feature | Task>({
     projects.map(
       (q) =>
         q.phases.length > 0 && (
-          <optgroup key={q.id} label={q.name}>
+          <optgroup key={q.id} label={projectNames.get(q.id)}>
             {phaseRanges(q).map((v) => (
               <option key={v.id} value={v.id}>
-                {v.name} · {v.to}
-                {q.id !== p.id && " · " + q.name}
+                {phaseName(v.id)} · {v.to}
+                {q.id !== p.id && " · " + projectNames.get(q.id)}
               </option>
             ))}
           </optgroup>
@@ -245,8 +265,8 @@ export function PhaseFields<T extends Feature | Task>({
         : null
       : undefined;
   const dateLabel = (v: (typeof ranges)[number]) =>
-    v.name + " · " + v.from + " 至 " + v.to;
-  const selectedNames = selected.map((id) => sources.get(id)!.name);
+    phaseName(v.id) + " · " + v.from + " 至 " + v.to;
+  const selectedNames = selected.map(phaseName);
   return (
     <section className="phaseFields" aria-label="项目阶段">
       <div className="bandHead">
@@ -265,7 +285,7 @@ export function PhaseFields<T extends Feature | Task>({
           >
             {projects.map((q) => (
               <option key={q.id} value={q.id}>
-                {q.id === p.id ? "当前项目" : q.name}
+                {q.id === p.id ? "当前项目" : projectNames.get(q.id)}
               </option>
             ))}
           </Select>
@@ -293,7 +313,7 @@ export function PhaseFields<T extends Feature | Task>({
                 title={dateLabel(v)}
                 onClick={() => choose(v.id)}
               >
-                <span>{v.name}</span>
+                <span>{phaseName(v.id)}</span>
                 <small>
                   {md(v.from)}
                   {v.from !== v.to && <> – {md(v.to)}</>}
@@ -314,9 +334,10 @@ export function PhaseFields<T extends Feature | Task>({
         <div className="bandChoice">
           <span>{custom ? "已有条件" : "已选"}</span>
           <strong>
-            {origin &&
+            {!custom &&
+              origin &&
               origin.project.id !== project.id &&
-              origin.project.name + " / "}
+              projectNames.get(origin.project.id) + " / "}
             {custom
               ? [
                   ...new Set([
@@ -324,7 +345,9 @@ export function PhaseFields<T extends Feature | Task>({
                     ...(end ? [end.id] : []),
                   ]),
                 ]
-                  .map((id) => sources.get(id)?.name ?? "阶段已移除")
+                  .map(
+                    (id) => summaryName(names, project.id, id) ?? "阶段已移除",
+                  )
                   .join("、")
               : selectedNames.join(" → ")}
           </strong>
@@ -382,7 +405,7 @@ export function PhaseFields<T extends Feature | Task>({
         <>
           {edges.map((e) => (
             <p key={e.id}>
-              {sources.get(e.id)?.name} · {labels[e.type ?? "FS"]}
+              {conditionName(e.id)} · {labels[e.type ?? "FS"]}
               {e.lag ? " · 间隔 " + e.lag + " 工作日" : ""}
             </p>
           ))}
@@ -423,7 +446,7 @@ export function PhaseFields<T extends Feature | Task>({
           <p>
             {pendingSource
               ? "改为「" +
-                pendingSource.name +
+                conditionName(pendingSource.id) +
                 "」将替换本级自定义阶段条件，保留提前工作日。"
               : "清除本级所有阶段条件？"}
             特性依赖和上级要求不变。
@@ -502,7 +525,8 @@ export function PhaseFields<T extends Feature | Task>({
           {edges.map(({ id, type = "FS", lag }) => {
             const source = sources.get(id);
             if (!source?.phase) return null;
-            const { name, phase } = source;
+            const { phase } = source;
+            const name = conditionName(id);
             return (
               <div
                 className={"relEdge" + (focus === id ? " relFocused" : "")}
@@ -510,9 +534,7 @@ export function PhaseFields<T extends Feature | Task>({
               >
                 <div className="relHead">
                   <span>
-                    <b>
-                      {source.project.name} / {name}
-                    </b>
+                    <b>{names.get(id)?.path}</b>
                     <small>
                       阶段开始 {phase.from} · 阶段结束 {phase.to}
                     </small>
@@ -578,7 +600,7 @@ export function PhaseFields<T extends Feature | Task>({
               inspect={inspect}
               node={e.target}
               predecessor={e.id}
-              name={e.source.path}
+              name={e.source.project.name + " / 项目阶段 / " + phaseName(e.id)}
               text={
                 labels[e.type] + (e.lag ? " · 间隔 " + e.lag + " 工作日" : "")
               }

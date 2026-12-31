@@ -260,7 +260,7 @@ export function OverheadEditor() {
                 type="button"
                 className="plain blue"
                 disabled={dirty || disabled || deleting}
-                onClick={() => open("costEntry", item.id, projectId)}
+                onClick={() => open("costEntry", item.id, projectId, modal.at)}
               >
                 登记实际投入
               </button>

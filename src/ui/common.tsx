@@ -9,7 +9,20 @@ import {
   type Model,
   type Person,
 } from "../domain/plan";
-export type Popup = { kind: string; id?: string; sub?: string; at?: string };
+export type ConflictOrigin = {
+  owner: string;
+  task: string;
+  day: string;
+  daily: boolean;
+  scroll: number;
+};
+export type Popup = {
+  kind: string;
+  id?: string;
+  sub?: string;
+  at?: string;
+  origin?: ConflictOrigin;
+};
 export type View =
   | "我的任务"
   | "时间轴"
@@ -22,6 +35,9 @@ import type { Filter } from "../domain/scheduleFilters";
 import type { StudioSubmission } from "./studio/storage";
 export type { Filter };
 export type Scale = "日" | "月" | "全局";
+// Bind automatic adjustments to the day used to calculate the preview.
+// The same dialog can also submit unrelated manual edits.
+export type PlanChange = string | { action: string; previewDay: string };
 export type DraftRecovery = {
   studio?: StudioSubmission & { key: string };
   hasPendingWrite?: boolean;
@@ -44,7 +60,7 @@ export type Ctx = {
   modal: Popup;
   open: (kind?: string, id?: string, sub?: string, at?: string) => void;
   change: (
-    action: string,
+    request: PlanChange,
     mutate: (d: Data) => void,
     keep?: boolean,
     operation?: "publish" | "snapshot" | "restore",
@@ -60,7 +76,8 @@ export type Ctx = {
     input: import("../domain/execution").WorkAction,
   ) => Promise<boolean>;
   notify: (text: string) => void;
-  jump: (id: string, date?: string) => void;
+  jump: (id: string, date?: string, origin?: ConflictOrigin) => void;
+  conflictDay?: string;
   setView: (v: View) => void;
   project: (id: string) => void;
   selectGroup: (id: string, join?: boolean) => Promise<boolean>;
@@ -81,6 +98,7 @@ export type Ctx = {
   setScale: (v: Scale) => void;
   focus: string;
   clearFocus: () => void;
+  locateTask: (id: string) => void;
   full: boolean;
   toggleFull: () => void;
   undo: () => void;

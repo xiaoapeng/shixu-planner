@@ -66,6 +66,32 @@ for (const auto of [false, true]) {
   });
 }
 
+test("只在中止进行中的平移或捏合时拦截一次退出，单点和已松手不拦截", (t) => {
+  const { root, send, pointer } = surface(t);
+  root.querySelector = () => ({
+    getBoundingClientRect: () => ({ left: 0, width: 300 }),
+  });
+  for (const phase of ["press", "pan", "pinch", "done"]) {
+    const events = [];
+    const cancel = startTouch(root, pointer("pointerdown", 1, 200), () => ({
+      columns: 10,
+      pan: () => events.push("pan"),
+      zoom: () => events.push("zoom"),
+    }));
+    if (phase === "pinch") send("pointerdown", 2, 250);
+    if (phase !== "press") send("pointermove", 1, 160);
+    if (phase === "done") send("pointerup", 1, 160);
+    assert.equal(cancel(), phase === "pan" || phase === "pinch");
+    send("pointermove", 1, 40);
+    send("pointerup", 1, 40);
+    assert.equal(cancel(), false);
+    assert.deepEqual(
+      events,
+      phase === "press" ? [] : [phase === "pinch" ? "zoom" : "pan"],
+    );
+  }
+});
+
 test("单指平移沿用原列宽，双指接管按新布局缩小，取消后不再平移", (t) => {
   const { root, send, pointer } = surface(t);
   let rect = { left: 0, width: 400 };

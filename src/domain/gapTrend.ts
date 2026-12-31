@@ -23,7 +23,10 @@ export type GapPeriod = Amounts & {
   to: string;
   workdays: number;
   capacity: number;
+  // The team's capacity is partitioned into outside, in-scope and idle time.
   occupied: number;
+  booked: number;
+  idle: number;
   available: number;
   demand: number;
   balance: number;
@@ -36,6 +39,15 @@ export type GapPeriod = Amounts & {
 
 const cents = (n: number) => Math.round(n * 100);
 
+// Four months of context, the current month, then seven months ahead.
+// At either supported calendar boundary, slide the whole year into range.
+export function gapYear(day: string) {
+  const start = monthSpan(day, -4).first;
+  const from = start > "2099-01-01" ? "2099-01-01" : start;
+  const end = monthSpan(from, 11);
+  return { from, to: add(end.first, end.count - 1) };
+}
+
 // The model has already removed released bookings. Cap outside usage for
 // each member and date, so an overload cannot consume another person's time.
 function bookings(model: Model, included: (item: Item) => boolean) {
@@ -44,6 +56,7 @@ function bookings(model: Model, included: (item: Item) => boolean) {
     {
       demand: number;
       occupied: number;
+      booked: number;
       groupDemand: number;
       outsideUnassigned: number;
     }
@@ -51,7 +64,13 @@ function bookings(model: Model, included: (item: Item) => boolean) {
   function at(day: string) {
     let row = daily.get(day);
     if (!row) {
-      row = { demand: 0, occupied: 0, groupDemand: 0, outsideUnassigned: 0 };
+      row = {
+        demand: 0,
+        occupied: 0,
+        booked: 0,
+        groupDemand: 0,
+        outsideUnassigned: 0,
+      };
       daily.set(day, row);
     }
     return row;
@@ -63,8 +82,14 @@ function bookings(model: Model, included: (item: Item) => boolean) {
       if (included(item)) row.demand += cents(load);
       else outside += cents(load);
     }
-    row.occupied += Math.min(cents(cell.limit), outside);
-    row.groupDemand += cents(cell.used);
+    // Allocate outside work first, as for the project's available capacity.
+    // An overbooked person cannot consume another person's idle time.
+    const limit = cents(cell.limit);
+    const used = cents(cell.used);
+    const elsewhere = Math.min(limit, outside);
+    row.occupied += elsewhere;
+    row.booked += Math.min(limit, used) - elsewhere;
+    row.groupDemand += used;
   }
   // An unassigned slot has demand but no personal booking. Count its load
   // directly, not the role-shortage shares from the gap report.
@@ -107,6 +132,7 @@ export function gapTrend(
   unit: "month" | "quarter",
   model: Model,
   scope?: ReadonlySet<string>,
+  include?: { from: string; to: string },
 ): GapPeriod[] {
   if (!projects.length) return [];
   const ids = new Set(projects.map(({ project }) => project.id));
@@ -136,6 +162,12 @@ export function gapTrend(
       }
     }
   }
+  // Extend the coverage for the rolling year without losing the full-period
+  // peak or the next gap in a project outside the visible year.
+  if (include) {
+    if (include.from < from) from = include.from;
+    if (include.to > to) to = include.to;
+  }
   const periods: GapPeriod[] = [];
   const size = unit === "month" ? 1 : 3;
   const offset = (Number(from.slice(5, 7)) - 1) % size;
@@ -152,6 +184,7 @@ export function gapTrend(
     let workdays = 0,
       capacity = 0,
       occupied = 0,
+      booked = 0,
       demand = 0,
       groupDemand = 0,
       outsideUnassigned = 0;
@@ -170,6 +203,7 @@ export function gapTrend(
       if (load) {
         demand += load.demand;
         occupied += load.occupied;
+        booked += load.booked;
         groupDemand += load.groupDemand;
         outsideUnassigned += load.outsideUnassigned;
       }
@@ -200,6 +234,8 @@ export function gapTrend(
       workdays,
       capacity: capacity / 100,
       occupied: occupied / 100,
+      booked: booked / 100,
+      idle: (available - booked) / 100,
       available: available / 100,
       demand: demand / 100,
       balance: (available - demand) / 100,

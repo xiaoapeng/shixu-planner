@@ -154,7 +154,7 @@
   outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
-dialog[open]:has(.mdExpanded) {
+dialog[open][data-writing] {
   width: 100vw;
   max-width: 100vw;
   height: 100dvh;
@@ -164,17 +164,17 @@ dialog[open]:has(.mdExpanded) {
   overflow: hidden;
   scrollbar-gutter: auto;
 }
-dialog:has(.mdExpanded) > div > :is(header, .plannerHead),
-form:has(.mdExpanded) > footer,
-form:has(.mdExpanded) > .body > :not(.mdExpanded, .taskPanels),
-form:has(.mdExpanded) .taskPanels > :not(.mdExpanded) {
+dialog[data-writing] > div > :is(header, .plannerHead),
+dialog[data-writing] form > footer,
+dialog[data-writing] form > .body > :not(.mdExpanded, .taskPanels),
+dialog[data-writing] form .taskPanels > :not(.mdExpanded) {
   display: none;
 }
-dialog:has(.mdExpanded) form > .body {
+dialog[data-writing] form > .body {
   display: block;
   padding: 0;
 }
-dialog:has(.mdExpanded) .taskPanels {
+dialog[data-writing] .taskPanels {
   padding: 0;
   border: 0;
 }

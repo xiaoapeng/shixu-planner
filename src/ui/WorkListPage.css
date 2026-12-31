@@ -1,0 +1,51 @@
+/* Keep search and pagination stable while paging through a large list. */
+.studioRelationBrowser {
+  display: flex;
+  flex-direction: column;
+  height: min(560px, calc(100dvh - 136px));
+  gap: 10px;
+}
+.studioRelationTools,
+.studioRelationPager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.studioRelationTools {
+  flex-wrap: wrap;
+}
+.studioRelationTools .search {
+  flex: 1 1 190px;
+  min-width: 0;
+  margin: 0;
+}
+.studioRelationTools input {
+  width: 100%;
+  min-width: 0;
+}
+.studioRelationTools .search:focus-within {
+  border-color: var(--blue);
+}
+.studioRelationPager {
+  flex: 1 0 274px;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.studioRelationPager small {
+  margin-right: auto;
+}
+.studioRelationPager select {
+  min-width: 98px;
+  padding-inline: 7px 24px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.studioRelationPager .select svg {
+  top: 10px;
+}
+.studioRelationRows {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  scroll-padding-block: 5px;
+}

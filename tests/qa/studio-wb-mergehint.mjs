@@ -17,16 +17,27 @@ for (const second of ["2027-01-29", "2027-01-13", ""])
         ],
       });
     },
-    async ({ row, dialog, btn, read }) => {
+    async ({ row, dialog, btn, read, page, openStudio }) => {
       const field = dialog.getByLabel("批次起点");
       const focus = (id) => row(id).locator(".studioName").click();
       await focus("a");
       await field.fill("2027-01-29");
       await focus("b");
       await field.fill(second);
-      await btn("管理批次").click();
-      const merge = dialog.getByRole("button", { name: /与相邻的 .* 批合并/ });
-      if (await merge.isEnabled().catch(() => false)) await merge.click();
+      const mode = process.env.STUDIO_MERGE_RESTORE;
+      if (mode) {
+        await row("c").locator(".studioRank").press("ArrowDown");
+        await btn("退出沉浸排期").click();
+        await btn("保留并退出").click();
+        await dialog.waitFor({ state: "hidden" });
+        if (mode === "reload") await page.reload();
+        await openStudio();
+        await focus("b");
+      }
+      await btn("单项操作").click();
+      const merge = btn("和上方任务合并，共 2 项");
+      await merge.waitFor();
+      if (await merge.isEnabled()) await merge.click();
       const merged = await btn("折叠A批").isVisible();
       let input = "",
         dates = [];

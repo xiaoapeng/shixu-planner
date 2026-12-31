@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { analyze } from "../src/domain/plan.ts";
 import { gapReport } from "../src/domain/gapReport.ts";
-import { gapTrend } from "../src/domain/gapTrend.ts";
+import { gapTrend, gapYear } from "../src/domain/gapTrend.ts";
 
 const task = (id, start, days, owner = "") => ({
   id,
@@ -196,6 +196,8 @@ test("无项目返回空数组，零工作日可用人力为零，完整覆盖�
   assert.equal(months[0].to, "2028-02-29");
   assert.equal(months[0].workdays, 0);
   assert.equal(months[0].available, 0);
+  assert.equal(months[0].idle, 0);
+  assert.equal(months[0].booked, 0);
   assert.equal(months[1].balance, 0);
   const last = report([project("C", "2099-12-31", "2099-12-31")]);
   assert.deepEqual(
@@ -239,6 +241,45 @@ const member = (id, rate, windows = []) => ({
   windows,
   role: "开发",
   color: 0,
+});
+
+test("空闲按成员逐日计算，休假不贡献人力，超载和未指派不占用其他人的空闲", () => {
+  const first = "2027-01-29",
+    next = "2027-01-30";
+  const people = [
+    member("x", 1, [{ from: next, to: next, rate: 0 }]),
+    member("y", 0, [{ from: first, to: next, rate: 0.8 }]),
+  ];
+  const calendar = { [next]: true };
+  const { projects, model, total } = report(
+    [
+      project("A", first, next, [
+        task("ax", first, 0.7, "x"),
+        task("leave", next, 0.4, "x"),
+        task("ay", first, 0.3, "y"),
+        task("unassigned", first, 2),
+        task("undated", "", 6.5),
+      ]),
+      project("B", first, next, [task("bx", first, 0.6, "x")]),
+    ],
+    calendar,
+    people,
+  );
+  assert.equal(total.undated, 6.5);
+  for (const unit of ["month", "quarter"]) {
+    const [group] = gapTrend(projects, calendar, unit, model);
+    const [a] = gapTrend([projects[0]], calendar, unit, model);
+    const capacity = group.workdays - 1 + 1.6;
+    assert.equal(group.capacity, capacity);
+    assert.equal(group.booked, 1.3);
+    assert.equal(group.idle, group.workdays - 1 + 0.3);
+    assert.equal(group.demand, 4);
+    assert.equal(group.gap, 2.7);
+    assert.equal(a.occupied, 0.6);
+    assert.equal(a.booked, 0.7);
+    assert.equal(a.idle, group.idle);
+    assert.equal(a.demand, 3.4);
+  }
 });
 
 test("跨项目按人按日扣除其他预留，超载只占该成员当日上限，未指派与同岗余量不重复扣", () => {
@@ -324,11 +365,20 @@ test("分支扣除同项目其他叶子及公共投入，跨月调休和可用�
     ],
   );
   const [q] = gapTrend(projects, calendar, "quarter", model, scope);
+  assert.deepEqual(
+    months.map((m) => [m.booked, m.idle]),
+    [
+      [0.3, 0.75],
+      [0.5, 0.05],
+    ],
+  );
   for (const field of [
     "gap",
     "demand",
     "capacity",
     "occupied",
+    "idle",
+    "booked",
     "available",
     "balance",
     "groupDemand",
@@ -389,6 +439,8 @@ test("完成占用保留，释放段、未排期、已完成未指派与等待�
   assert.equal(all.gap, 0);
   const [a] = gapTrend([projects[0]], {}, "month", model);
   assert.equal(a.occupied, 2);
+  assert.equal(a.booked, 0.5);
+  assert.equal(a.idle, a.workdays - 2.5);
   assert.equal(a.demand, 0.5);
   assert.equal(a.available, a.workdays - 2);
 });
@@ -431,4 +483,43 @@ test("休息日内开始或结束的时段和跨期可用量不能重复计算",
   // 1/1 full day, 1/11–15 unavailable, 1/18–22 quarter time, 10 other half days.
   assert.equal(jan.capacity, 1 + 5 * 0.25 + 10 * 0.5);
   assert.equal(jan.balance, jan.capacity);
+});
+
+test("滚动一年以当月为第5列，短项目可看全组空闲，保留远期排期和全周期范围", () => {
+  const range = gapYear("2027-02-28");
+  assert.deepEqual(range, { from: "2026-10-01", to: "2027-09-30" });
+  assert.deepEqual(gapYear("2000-01-01"), {
+    from: "2000-01-01",
+    to: "2000-12-31",
+  });
+  assert.deepEqual(gapYear("2099-12-31"), {
+    from: "2099-01-01",
+    to: "2099-12-31",
+  });
+  const day = "2029-05-31";
+  const { projects, model } = report(
+    [
+      project("later", day, day, [task("future", day, 0.5)]),
+      project("present", "2027-02-01", "2027-02-28", [
+        task("now", "2027-02-05", 0.65, "x"),
+      ]),
+    ],
+    {},
+    [member("x", 1)],
+  );
+  const scope = [projects[0]];
+  const raw = gapTrend(scope, {}, "month", model);
+  assert.equal(raw.length, 1);
+  const all = gapTrend(scope, {}, "month", model, undefined, range);
+  assert.deepEqual(all.at(-1), raw[0]);
+  const current = all[4];
+  assert.equal(current.key, "2027-02");
+  assert.equal(current.capacity, 20);
+  assert.equal(current.occupied, 0.65);
+  assert.equal(current.idle, 19.35);
+  assert.equal(current.demand, 0);
+  assert.deepEqual(
+    gapTrend(scope, {}, "quarter", model).map((p) => p.key),
+    ["2029-Q2"],
+  );
 });

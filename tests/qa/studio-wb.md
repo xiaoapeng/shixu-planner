@@ -146,7 +146,7 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 | 123 | returnfixed | 1 月 29 日至 2 月 1 日固定 0.2 人日，退回待分配后另一端将 1 月 30 日补班或 2 月 1 日休息。核对原本 0.4 人日是否被旧固定区间改变。另测重新指派与在 2 月 8 日落位 |
 | 124 | curvelabel | A 下移一位，按余量重排。A、C 同名，B 名称恰为 A 的编号标签或完整路径。核对预览两行优先级、另一项目占用 0.4 人日时同日期曲线从 0.25、0.75 变为 0.6、0.4，以及刷新后历史 |
 | 125 | endfreeze | 冻结到 2099-12-31，确认落位不可点，不能将今天当作建议日期或用于选人余量。对照仅冻至 30 日，外部末日占满 0.99 后，余下 0.01 人日可落位 |
-| 126 | datedpicks、datedmonth | 已排期多选改派。单选、已有批次、Shift 双选、特性选择及不连续加选，比较所选任务最早实际投入日的跨项目余量。周六开工分别在当日补班或下周一首次投入，核对相差 0.01 人日的拦截、保存与刷新 |
+| 126 | datedpicks、datedmonth | 已排期多选改派。单选、已有批次、Shift 双选、特性选择及不连续加选，比较所选任务最早实际投入日的跨项目余量。周六开工分别在当日补班或下周一首次投入，核对刚好够用时保留原排期、差 0.01 人日时按余量改派。保存刷新后逐日复核 |
 | 127 | earlyhint | 待排项手填起点早于冻结结束、项目开始或今天。另一端新增冻结对照。选人面板应按最早可用工作日显示跨项目余量，并保留原手填请求 |
 | 128 | compactcut roundcut roundmatrix | ABC 同批，B 上移后移出或独立成批，解散 AC，再让 B 下移归位。另一项目改名后直接重算及刷新恢复都应能保存 |
 | 129 | fixedresize | 原固定区间 1 月 29 至 31 日，日投 0.4，原工作日仅 29 日。本地延期到 2 月 1 日、调至 0.39 或换负责人。另一端只将 30 日补班，引起原总量自动变化，三组重算均拦第 1 步。原区间只到 29 日则三组均通过 |
@@ -192,6 +192,586 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 | 169 | zoomrestswitch | 920 宽拖 1/5 到 1/12 不松手，Shift+Tab 至休息日按空格，预览仍 1/12，指下变成 1/8，再移 1 像素松手实存 1/8。680、768、880 同现，1480 自动取消 |
 | 170 | zoomackrestore | 1/29 休，A 先落 2/1，再平移至 1/28，迟到回执写 V3。V4 暂清日期，V5 恢复。V4、V5 各重算一次时 D 原保存 1/5，只在 V5 重算为 2/4。STUDIO_MIDDLE_MODE 可选 clear、release、assign、shift、calendar。STUDIO_NO_HISTORY=1 跳过撤销重做 |
 | 171 | zoomscrollpinch | 手机 540 宽，向右拖至自动横滚 417px，保持首指再加第二指放大，原 1/27 跳到 1/14。向左原 1/4 跳到 1/18。STUDIO_SCROLL_HANDLE=1 从手柄起拖，STUDIO_SCROLL_LEFT=1 向左，STUDIO_SCROLL_MID=1 途中接管，STUDIO_SCROLL_RESTORE=1 缩回 |
+| 172 | zoompanedge | 隐藏休息日，单月 1/1–31 或周 1/3–2/6，日期轴右移再左移。原工作日列相同却丢失周末边界、1/31 里程碑及阶段截止线。STUDIO_PAN_TOUCH=1 使用手机横滑 |
+| 173 | zoompanlimit、zoompanmatrix | 2099/12/1 任务，月视图左移再右移多出 10/31 里程碑。2000/1/1 补班、1/7 休，日视图右移再左移多出 1/8 里程碑。仅统计工作日实际位移和列数均符合要求的往返 |
+| 174 | zoompanholiday | 右移到 1/4–2/1，远端 2/1 改休，重算后右移再左移，原丢 1/31 节点和截止线。STUDIO_PAN_TOGGLE=1 改为右移后显示休息日、往返一次、隐藏休息日再左移。STUDIO_PAN_TOUCH=1 手机单指横滑 |
+| 175 | zoomghostpinch | 触摸 1024 宽，项目 1/4–8，A 虚线延伸 1/22，切全局拖 B 至 1/14，加第二指按 1/12，原中点 1/13 跳到 1/6。STUDIO_GHOST_PHONE=1 为 390 宽、项目 1/4–6、A 填 1/7，B 从 1/4 拖至 7，第二指按 5，中点 6 跳 5 |
+| 176 | zoomedgewire | A、B 完成依赖，1/29 计划、1/31 实际完成。全局隐藏休息日，原箭头与圆心落在最右边界，半个图形被裁。STUDIO_WIRE_LEFT=1 用 1/2 计划、1/3 实际完成复核左界。WB_MOBILE=1 模拟手机点按。两种视图均应能查看同一条依赖 |
+| 177 | zoomedgevirtual、zoomedgebar | WB_ENGINE=webkit，WB_MOBILE=0 桌面、1 手机模拟。全局纵向滚动后，滚动条拦截右端操作。前者 STUDIO_WIRE_ROWS=10，点 1/31 的 FF 箭头应显示对应依赖。后者 12 行滚到底，3/12 可放大，3/31 整条任务不响应。4 行无纵滚通过 |
+| 178 | zoomghostwire | 1/18 已排 A，折叠待排 BC，C 依赖 A。填 1/19 后全局点 A→C，风险原从 0 变 1，详情误报需核对日期。退出又回 0。STUDIO_WIRE_OPEN=1 展开对照 |
+| 179 | zoomtarget | 264 行，r5 下移，折叠并选 B 批 220、221，填 1/14，远端仅将 1/30 设为补班后重算。视口与日期不变，摘要变为首项，直接确认保存回读首项 1/14。STUDIO_DIRECT=1 跳过重算时首项空、220 和 221 落在 1/14、1/15。两端一致 |
+| 180 | zoomentryfocus | 桌面选 r2，再加选 r100，焦点在 r100 划选按钮按两次下箭头，聚焦搜索框，列表滚回顶部。Esc 和关闭按钮均退到对话框。199 行或只按一次正常，200、264 行均复现 |
+| 181 | zoomwheelpan、zoomwheelscroll | 桌面默认 1 月，横滚 99px 或 STUDIO_WHEEL_SHIFT=1 纵滚 99px。日期栏与任务条平移到 1/5–2/2，依赖线与余量格仍为 1/1–1/31。三引擎均复现。普通纵滚应让列表滚动，日期范围不变 |
+| 182 | zoomtarget | STUDIO_TARGET=move STUDIO_TARGET_INNER=1，选 221，连依赖时折叠 B 批后退出连线。远端移动整批，重算时应定位到批首 220，摘要仍选 221。STUDIO_TARGET_AT=100 可移到列表中段。修前三引擎手机模拟及 WebKit 桌面未滚到汇总行，回读日期正确 |
+| 183 | zoomfixedend | 冻结至 2099/12/31，单项固定投入默认起止越界到 2100/1/1 和 1/31。STUDIO_FIXED_PICK=1 比较划选入口。冻结到 12/30 时末日可用 |
+| 184 | zoomhintlate | A 1/18 保存中断，Esc 选 B 填 2/16，补回 A 回执。当日及跨零点均自动退出，重开 B 变 1/19，V3 只存 A。先调序 C 能保留输入 |
+| 185 | zoomreplayhintrestore | A 落 1/29，保留退出后重开或刷新重开，E 下移选 D，远端改 1/29 休，重算确认。原页 D 实际 2/2，两种重开均 1/5。STUDIO_ACK=ack 加迟到回执，V5 同差 28 天 |
+| 186 | zoomassignrestore | A 翻到下月，划选 B 分给林晓。2/1 余 0.65，预计 2/2 完成。保留退出重开后选 C 再选 B，V3 实存 1/4，原页实存 2/1–2。无落位历史、无远端改动 |
+| 187 | zoomclearrestore | 清空 B 起点或填 2/16，C 下移，保留退出后重开 B 恢复到 1/1 且允许落位。原页与两种重开各核对撤销、重做。双端均复现，未写入 |
+| 188 | zoomassignrestore | STUDIO_ASSIGN_UNDO=release，C 下移，2 月分 B，切回上月清除人选。保留退出后重开撤销清除，双端仍错用 1/4。原页 2/1–2 |
+| 189 | zoomhintlate | STUDIO_HINT_SCHEDULED=1，B 原排 1/21，迟到回执前改 2/16，重算恢复为 1/21。STUDIO_HINT_CLEAR=1 清空后同样恢复。新版按成员、顺序、负责人和计划起点检查是否保留输入。V3 只保存 A |
+| 190 | zoomackrestore | STUDIO_MIDDLE_MODE=remove STUDIO_MIDDLE_RESTORE=reload，确认迟到回执，远端删 A，保留退出刷新。远端恢复 A 后，D 实存从 2/4 变为 1/5。追加 STUDIO_MIDDLE_TAIL=1 则 A 不恢复，重开前平移 B 到 3/1，重开后远端仅改名，D 实存从 3/1 变为 1/5。双端复现 |
+| 191 | zoomundoorigin | A 和 C 原为 p2，翻到二月改派给林晓，回一月撤销、重做、撤销。原页实存 A 2/1，未改派和撤销前保留重开均 1/4。STUDIO_ORIGIN_SINGLE=1 STUDIO_ORIGIN_ONCE=1 仅改派 A 并只撤销一次 |
+| 192 | zoomsplitoffset | AB 填 2/16，C 下移又上移，拆为单项，保留退出重开撤销，回读 AB 由 2/16、17 变为 1/4、5。STUDIO_SPLIT_EMPTY=1 原已清空也重新允许落位 |
+| 193 | zoomcancelmonth | 全局 A 1/28 起 4 天，平移 2/8 再回 1/28，预览禁用。C 下移后选 D，原页实际 2/1，保留退出重开和刷新重开实存 1/5。不涉及拆批或撤销 |
+| 194 | zoomcancelmonth | STUDIO_CANCEL_FIRST=1 首次排期没有布局，A 平移后移回，D 实存 2/1。改 empty 空布局同任务顺序实存 1/5。STUDIO_CANCEL_UNDO=1 检查撤销重做，STUDIO_CANCEL_EARLY=1 先调序再移动，STUDIO_CANCEL_REMOTE=1 增加另一端只改名的重算 |
+| 195 | zoombatchspan | 2 月划选 AB 和 D，AB 从 1/29 排 3 天。A 与 B 分别为 2+1 或 1+2 人日，逐日投入相同，D 原实存 2/3 与 1/5。STUDIO_SPAN_FORECAST=1 分人前先手填 A 日期，STUDIO_SPAN_EXTERNAL=1 加两笔外项目固定投入，STUDIO_SPAN_RELOAD=1 保留退出刷新 |
+| 196 | zoomsideclean | 已有布局，C 下移再上移抵消。B 填 2/16 后普通退出，原先重开可撤销且确认后 V3 存 2/16。未调序、下移后撤销均存 1/4。默认刷新，STUDIO_CLEAN_REOPEN=1 直接重进。桌面和手机模拟均复现。 |
+| 197 | zoomundolimit | STUDIO_LIMIT_REBASE=1 STUDIO_LIMIT_STEPS=31，C 下移，B 填 2/16 或清空再释放，C 上下交替 31 次。另一端改 1/30 补班后重算，原先一次撤销找回人选但启用 1/1，确认后 V4 存 1/1。29 步能恢复手填或清空，30 步撤销不到释放。STUDIO_LIMIT_RELOAD=1 重算前重开，STUDIO_LIMIT_REEXIT=1 重算后重开。 |
+| 198 | zoomundofix | B 清空或填 2/16，固定 1/29 至 2/3 后撤销。原先直接撤销、重开和重算都启用 1/4，确认实存 1/4。STUDIO_UNFIX_SINGLE=1 验证未成批单项。STUDIO_UNFIX_BATCH=a 或 b 验证 AB 同批，固定首项 A 会丢失，固定 B 可恢复。 |
+| 199 | zoomrecompactmonth | 二月分 B 后回一月，A 平移至 1/12，C 交替调序 30 次抵消。改 1/30 和 2/6 为补班，各重算一次。撤销 A 后 B 原先从 2/1 变成 1/12，V5 也提前 20 天。一次重算或两次间重开均正常。STUDIO_RECOMPACT_ACK=1 首次改用迟到保存，STUDIO_RECOMPACT_LINK=1 改平移为连依赖。 |
+| 200 | zoomfixedlate、zoomfixedguard、zoomfixedday、zoomfixedtwice | A 保存结果待核对，B 固定投入填 1/29 至 2/3，每工作日 0.23。原先迟到回执关闭窗口，有后续调序或远端补班时，重算再开回到 1/4 至 1/31、0.1。未应用的输入只在当前页面保留。 |
+| 201 | zoomfixedfocus | 568×320 或 667×375，远端补班后重算固定投入，负责人处按 Tab 两次。原先开始日期藏在底栏后面，STUDIO_FOCUS_EDIT=1 按上箭头仍能将年份改为 2028。 |
+| 202 | zoomfixedroleflip | 双账号，协作者 C 下移，B 表填周宁 1/29 至 2/3、0.23。管理员删项目又立即撤销，协作者在缺失提示处未退出。原先 V6 内容和授权都恢复，表单却消失，abdc 回到 abcd，撤销禁用。 |
+| 203 | zoomprojectdrag | 全局按住 A 任务条拖向 1/5，另一端删项目，缺失提示出现后松手，另一端撤销删除。B 填 2/16 并确认，点全局。原先桌面末列仍为 1/8，手机模拟为 1/6，未拖动对照为 2/16。V5 回读 A 在 1/4、B 在 2/16。STUDIO_PROJECT_HANDLE=1 从手柄起拖。 |
+| 204 | zoomprojectpan | 按住 1/4 日期，另一端删项目，缺失提示上向左移 96 像素再松手，撤销删除。原先 Chromium 桌面报六次 setPointerCapture 异常，手机模拟报一次，1/1 至 1/31 变成 1/5 至 2/2 或 1/6 至 2/3。STUDIO_PAN_EXIT=1 改用无草稿按下后直接 Esc 退出。 |
+| 205 | zoomprojectfixedanchor | 35 项中选 B，固定表输入 1/29 至 2/3、0.23，另一端把 B 放末尾。重算后 Esc 或应用，原先选中 B 但视窗在顶部，焦点留在页面主体。无表单对照定位正确。STUDIO_FIXED_EXACT=1 STUDIO_FIXED_ROWS=205 改为原样恢复项目，目标行在末尾附近。 |
+| 206 | zoompanescape | C 下移或保留原序，选 A 填 2/16。日期尺 1/4 左拖 40px 按 Esc，继续拖至 110px。原先弹退出确认且底图继续移动，无调序时直接退窗。STUDIO_ESCAPE_TRACK=1 从空白轨道开始，WB_MOBILE=1 模拟触摸，叠加 STUDIO_ESCAPE_PINCH=1 改为双指。 |
+| 207 | zoomdragpanel | C 下移，日视图拖 A 到 1/5 不松手。桌面 Shift+Tab 到预览更改，手机模拟先聚焦预览。按 Enter 后继续拖到 1/6 松手，原先预览自动关闭，多出一项改期。STUDIO_DRAG_HANDLE=1 从手柄开始，STUDIO_DRAG_PICK=1 划选 B，STUDIO_DRAG_FIXED=1 经管理批次打开固定表并填 0.23。 |
+| 208 | zoomdragclear | 末行 D 从 1/5 拖到 1/8，Tab 三次至批次起点，退格清空，整体平移禁用，松手后却可确认保存到 1/8。手机模拟先聚焦起点，日视图拖至 1/6。STUDIO_DRAGCLEAR_HANDLE=1 拖手柄，STUDIO_DRAGCLEAR_GHOST=1 改待排，STUDIO_DRAGCLEAR_VALID=1 用方向键改为有效日期。 |
+| 209 | zoomfoldcapture | AB 同批，拖 B 优先级到 C 不松，Shift+Tab 六次到折叠 A 批，按 Enter 后松手，原先再拖 C 到 D 无效。手机模拟先聚焦折叠按钮。对照先折叠后拖动，回读 abdc。 |
+| 210 | zoompanmonthkey | 按住 1/4 日期左拖 40px，Shift+Tab 到下月后按 Enter，再左移 70px 松手。原先视窗回到 1 月。STUDIO_PANMONTH_TWICE=1 再按下月，选 B 落位保存，原先回读 2/1，对照为 3/1。STUDIO_PANMONTH_KEY=日 验证主动切日视图。 |
+| 211 | zoompickescape | 划选 A 后搜索林晓，按住 Ctrl 或 ⌘ 从 C 加划至 D，不松鼠标按 Esc。原先选区和搜索丢失，预期保留 A 和林晓。STUDIO_PICK_OUTSIDE=1 在列表外松手，手机模拟 STUDIO_PICK_CANCEL=1 取消触摸。 |
+| 212 | zoompickescape | STUDIO_PICK_SEARCH=1 STUDIO_PICK_REPEAT=1，拖动中 Tab 到搜索框，按住 Esc，首击保留 A 和林晓，重复键又清空林晓。手机模拟触摸开始时搜索框已有焦点。 |
+| 213 | zoomwheelpick | 桌面按住 A 划选拖至 D，滚轮下滑 174px，等 12 帧不挪鼠标，指针下是 G，原预览仍到 D，松手选到 G。STUDIO_WHEEL_RANK=1 调序或 STUDIO_WHEEL_LINK=1 连线，标记仍在 D，松手后保存落在 G。STUDIO_WHEEL_NUDGE=1 额外移动 1px 作对照。 |
+| 214 | zoomwheelpick | WB_ENGINE=webkit STUDIO_WHEEL_LINK=1 STUDIO_WHEEL_LARGE=1，256 行中滚动 5800px，原先第 104 行 t83 不高亮，保存回读 A→t83。STUDIO_WHEEL_ROWS=199 正常，200 行复现。STUDIO_WHEEL_PIXELS 可调整滚动量。 |
+| 215 | zoompressscroll | 256 行按住 D 调序按钮，Shift+Tab 至 A，滚动 5800px 待 D 按钮卸载，松手滚回顶部，原先再拖 A 到 D 无效，先松手对照可保存 bcda。WebKit 桌面 STUDIO_PRESS_NO_TAB=1 无需切换焦点。STUDIO_PRESS_ROWS=200 同现，STUDIO_PRESS_HANDLE=1 换手柄按下的对照正常。 |
+| 216 | zoompressescape | 桌面点连依赖、选 A，按住 C 名称不移动，Esc 后松手，原先仍生成 A→C，可确认保存。横移 10px 再 Esc 和普通点击作对照。STUDIO_PRESS_PICK=1 改为按住 C 划选按钮，取消后不应打开选人。 |
+| 217 | zoomthinbar、zoomthinmatrix | 任务 1/4–15，里程碑 2037 年底，点全局任务条左端内 1px，原先放大后漏 1/4。手机模拟 STUDIO_THIN_MARK=2028-12-31 两年也复现。STUDIO_THIN_LAST=1 改贴右边，STUDIO_THIN_FOLD=1 测折叠，STUDIO_THIN_REST=1 显示休息日。 |
+| 218 | zoommarkedge | 手机 390 宽隐藏休息日，1/29 里程碑“上线”的标签原先完全落在 1/29 日期列外，中心指向 1/28。里程碑线与详情日期正确。STUDIO_MARK_WIDTH=1024 桌面同现，显示休息日作对照。 |
+| 219 | zoomdeadlines | 1 月四项同批，阶段分别截止周日 10、17、24、31 号，折叠后看全局，手机标签互相覆盖，320 宽时 24 号标签被裁掉约 30px。STUDIO_DEADLINE_FAR=1 在 9 月底加里程碑，桌面也复现。STUDIO_DEADLINE_RESIZE=1 旋转及改变宽度逐个检查。 |
+| 220 | zoomdeadlines | STUDIO_DEADLINE_ROTATE=1，844×390 折叠全局点末组 1/24、31，转 390×844 合并后详情消失，焦点退到 BODY，Esc 直接退出。STUDIO_DEADLINE_FIRST=1 对照首组。 |
+| 221 | zoomdatespace | A 起点填 1/18，全局聚焦 1/4–8，按住空格转横屏，松开误选 1/4，确认后 V3 实存 1/4。STUDIO_SPACE_ENTER=1 不旋转长按回车也误选，叠加 STUDIO_SPACE_BALANCE=1 STUDIO_SPACE_CLEAR=1 则将空起点填成最低余量日 1/6。 |
+| 222 | zoomsaverepeat | C 下移，预览更改上长按回车，重复键直接触发确认保存，V2 abcd 变 V3 abdc。短按应停在预览，松键后再次回车才写库。 |
+| 223 | zoombalancesplit | STUDIO_BAL_WIDTH=320，聚焦 1/29 最低余量 0.27，转 844 横屏，原先跳到 1/4 余 1。覆盖回车、空格、原宽和主动重新聚焦。 |
+| 224 | zoomdeadlinearrow | 390 宽全局折叠 BCD，周日截止 10、17、24 合并按钮覆盖 A→B 箭头中心。点击原先打开截止详情，单截止对照打开依赖。 |
+| 225 | zoombalancehit | STUDIO_EDGE_NARROW=1，320 宽跨年，2027 余量格比表头宽约 3px，点 2028 表头左内 1.5px 下方余量放大到 2027/12/28，目标最低日 2028/12/29。默认 600 宽。 |
+| 226 | zoombalancefocusmerge | 844 转 320，1/6 余量 0.27 与 1/29 余量 0.05 合并，原先聚焦 1/6 余量或 1/25 表头均退 BODY。概览转逐日为对照，起点保持空，V2 无写入。 |
+| 227 | zoomdeadlinearrow | STUDIO_EDGE_SAME=1，390 宽折叠 BCD，B、C 同在 1/11，A→B 完成后开始，C→E 同时开始，点聚合截止按钮中心 (289,302) 打开 A→B 依赖。STUDIO_EDGE_BOTH=1 STUDIO_EDGE_LABEL=1 对照不同日。 |
+| 228 | zoomdeadlines、zoomlabelscroll | STUDIO_DEADLINE_SCROLL=1，折叠全局点截止详情，向下滚动到该行消失。手机模拟 Chromium 加 WB_MOBILE=1 STUDIO_DEADLINE_SWIPE=1，触摸上滑两次，原先详情挡住预览、退出和缩放。zoomlabelscroll 用原生 scrollTo 让阶段与里程碑移入冻结栏背后，检查详情关闭。 |
+| 229 | zoomlabelscroll、zoomdeadlines | STUDIO_LABEL_SHRINK=1，844 宽默认月点 1/14，转 390 后里程碑和阶段按钮仍在屏外，详情遮月初日期。STUDIO_LABEL_REOPEN=1 先按 Esc 再转屏回车。zoomdeadlines STUDIO_DEADLINE_SHORT=1 第五行截止详情转 844 横屏，原按钮低于余量栏，另加 STUDIO_HEIGHT_ONLY=1 只缩高度。 |
+| 230 | zoomdayrotate | A 起点填 1/18，844 宽 Tab 到 1/14，转 390 焦点屏外，回车后手动落位保存 V3 实存 1/14。对照 1/5，STUDIO_DAY_HOLD=1 按住空格转屏，STUDIO_DAY_SCROLL=1 保持屏宽原生横滚 200px 再回车。 |
+| 231 | zoomlongtarget | STUDIO_LONG_END=1，全局含休息日，点跨 56 工作日任务末端 2099/12/31，390 宽原先只见 25–28，目标日期在屏外。STUDIO_LONG_SCROLL=1 加 220 行。默认对照 2027/2/15。 |
+| 232 | zoomrollover、escimpact | STUDIO_ROLL_REPEAT=1 跨日核对后长按确认保存，重复回车误触关闭联动。escimpact STUDIO_IMPACT_REPEAT=1 当天右移 A 即可复现，STUDIO_IMPACT_FOCUS=1 单按回车打开后检查 Esc 或返回调整时焦点是否仍在预览。 |
+| 233 | zoomexitrepeat | 聚焦退出、确认保存或保留并退出，回车不松，关窗后收到一次重复键，桌面重开沉浸排期，手机模拟重开排期工具。短按对照 STUDIO_EXIT_SHORT=1。保存只写一次 V3，其他两项保留 V2。 |
+| 234 | zoomresizejump | 桌面 40 行，点第一行任务名，向下滚轮 1160px 后窗口高度增 2px，原先回到 0。WB_MOBILE=1 用 Chromium 触摸上滑，185→0。失焦对照保留阅读位置。 |
+| 235 | impactrace | STUDIO_RACE_RETURN=1，联动核对期间远端固定 B、锁定 B 或解除 A→B。Esc 返回后检测新版本，Chromium 原先焦点退 BODY。切换周、全局并重算保存，须保留远端 B 和本地 A。 |
+| 236 | zoomstalepanelfocus | C 下移，B 固定投入填 0.23 或 D 分人搜林。另一端把 1/30 设为工作日，回前台，原先焦点退到 BODY，Tab 仍未进入排期窗。预览为对照。可选 STUDIO_PANEL_UNDO=1 查看待核对时的撤销。 |
+| 237 | zoomfixedpanelrotate | 844 宽下在 B 的 1/14 固定投入条回车，转 390 后 Esc 或点击关闭，按钮接回焦点时仍在屏外 x553。1/5 及 STUDIO_FIXED_KEEP=1 不转屏对照，版本仍为 V2。 |
+| 238 | zoomrestorepromptfocus | C 下移，固定表填 0.23，远端移除项目，本端 Esc 弹出放弃提示后对端恢复。原先继续编辑时焦点退 BODY。覆盖原样恢复和恢复后改日历，STUDIO_PROMPT_ESC=1 用 Esc 取消放弃，校验原草稿顺序与投入。STUDIO_PROMPT_COMMIT=1 保存 1/29 至 2/3 跨月投入并核对外部项目。 |
+| 239 | zoomwheelkeyfocus | 桌面 Tab 到 1/6，Ctrl 加滚轮向下两次，21→28 列再到 8 个概览区间，指针下 1/4–8，原先键盘焦点退 BODY。STUDIO_WHEEL_META=1 改用 ⌘。STUDIO_WHEEL_BACK=1 反向放大表头，可叠加 STUDIO_WHEEL_LOW=1 检查余量。起点保持 1/18。 |
+| 240 | zoomlabelscroll | STUDIO_LABEL_WHEEL=1，桌面 800 宽点 1/4 里程碑或阶段，在 1/13 横滚 510px。原标签移出范围卸载，详情收起时原先焦点退 BODY。应回到日期尺。 |
+| 241 | zoomfixedpanelrotate | STUDIO_FIXED_APPLY=1，回车打开 B 固定条，把 1/5 改到 2/5 并应用。原按钮被替换，原先焦点退 BODY。STUDIO_FIXED_KEEP=1 不转屏，STUDIO_FIXED_SAME=1 仅改投入率为 0.23。手动保存读回 V3。STUDIO_FIXED_SEEK=1 回车跳到新月份，STUDIO_FIXED_RELEASE=1 退回待分配，可加 STUDIO_RELEASE_BAR=1 从任务条进入。 |
+| 242 | zoomriskfold | 折叠 A 批，日视图从“1 项需核对”定位节点 217，日期和连线正确，焦点被抢回风险按钮。默认手机触摸，STUDIO_RISK_KEYS=1 用键盘，STUDIO_RISK_SMALL=1 缩到 3 项，STUDIO_RISK_CANCEL=1 先验证 Esc 返回入口再重新定位。 |
+| 243 | zoomwheelbarfocus | Tab 到 1/5 任务条，鼠标置 1/27 按 Ctrl 滚轮放大，条变成日期箭头，原先焦点退到 BODY，回车无效。从 2 月箭头缩回全局作反向对照。STUDIO_WHEEL_PIN=1 聚焦连线按钮，叠加 STUDIO_PIN_ROTATE=1 周视图 1440 转 390。STUDIO_WHEEL_META=1 改用 ⌘。STUDIO_BAR_PINCH=1 用 Chromium 手机模拟 620 宽在 1/12 双指放大。STUDIO_BAR_OTHER=1 时只聚焦 A，手填起点的 B 仍保持选中。 |
+| 244 | zoomwheelbarfocus | STUDIO_BAR_SCROLL=shrink，Tab 到 1/5 任务条，纵滚到屏外，在 1/27 处 Ctrl 滚轮放大，窗口高度减 2 像素，原先纵滚 1100 回到 15。width 仅加宽 2 像素。skip 跳过缩放、grow 仅增高 2 像素作对照。反向从 2 月缩回全局。 |
+| 245 | zoomresumeevent | 关闭休息日，B 下移，选倒数第 3 项 2/6 周六事件，保留并退出再打开。修前选中但焦点丢失、纵滚回零。2/5 对照。STUDIO_EVENT_ROWS=208、STUDIO_EVENT_RELOAD=1、STUDIO_EVENT_VIEW=日 或 全局。STUDIO_EVENT_WAIT=1 改为自然日等待，STUDIO_EVENT_COMMIT=1 保存并回读。 |
+| 246 | owneranchor | 桌面划选 A，从 BC 的负责人进入换人，Shift 划选 D，分给周宁后保存。三引擎修前 V3 错写 A，D 仍空。⌘ 或 Ctrl 只选 D 作对照。keys 改为在 D 按 Shift + ↓ 扩选到 E。 |
+| 247 | effortequal | STUDIO_EQUAL_PATH=rank。待排 A 工作量 1→2→3 后 C 下移，异端改名并把 A 存成 3。修前同结果也报第 1 步冲突。异端存 1、2 或 4 对照。 |
+| 248 | effortequal | STUDIO_EQUAL_PATH=place。待排 A 工作量 1→2 后落位到 1/29，异端仅改名并存成 2。修前重算误报第 2 步工作量变化。异端存 1、3 对照。 |
+| 249 | keepmonth | 千项、120 人。成员1已占满 1/4，A 点负责人，打开「可保期」，点上月，核对期间成员1短暂可选。STUDIO_KEEP_CLICK=1 点击并预览晚到 1/5，不保存。STUDIO_KEEP_GROUP=1 改为划选首 30 项，每项 0.02 人日。 |
+| 250 | effortbetween | 周宁的待排 A 1→2，清除林晓的 C 日期和负责人，再改 A 为 3。异端只改 A 为 3，重算仍误报第 1 步冲突。C 独立落位或 D 分给林晓同样复现。C→D 连线对照。self 在中间给 A 本身落位，必须继续提示核对。 |
+| 251 | effortchain | A 从 1 改到 2，连 B→C 再连 A→B，落位 C，改 A 到 3。异端存 A 为 3。重算放行。顺序改为 A→B、B→C 则拦截第 1 步。两种 C 均在 1/5，未确认保存。 |
+| 252 | effortimpact | STUDIO_IMPACT_UNLINK=1，解除 A→C 放在首次改量前、落位 C 前或其后。前两种 C 已独立，仍拦截。最后一种 C 用到中间估值，应拦截。设 guard 检查仍有 A→B→C、重新连线、共用负责人三种保护。 |
+| 253 | effortincluded | 周宁的 A 改到 2，选 AB 分给周宁后改 A 为 3，异端同步存 A 为 3。A 的日期和负责人均未变，重算误报第 1 步冲突。仅选 B 通过。STUDIO_INCLUDED_GUARD=1 检查 B 需占 A 余量、异端只存中间值或改人。 |
+| 254 | effortincluded | STUDIO_INCLUDED_BOTH=1 在 253 基础上，异端也分配 B 给周宁，批次成员和日期相同，再核对 C 下移。重算仍误报第 2 步冲突。设 guard 让另一端改变 B 的投入上限、逐日曲线或不合批，须拦截。 |
+| 255 | effortincluded | STUDIO_INCLUDED_BOTH=incoming 先将待排 B 分给周宁，再 B 改 2→3，C 下移。异端同人同批同曲线且 B=3，重算仍报分人时投入不同。已请开发核定口径。加 STUDIO_INCLUDED_GUARD=1 对照仅存 2、曲线或上限不同。 |
+| 256 | effortorder | 待排 B 改为 2，再分周宁，C 下移，异端同为周宁 2。重算拦第 1 步。先分周宁再改量则 V4 通过。STUDIO_ORDER_GUARD=1 改异端人选、总量或逐日曲线，均须拦截。 |
+| 257 | startrange | C 下移，未排 A 起点输入 1999-12-31 或 2100-01-01，界面提示已选但禁落位。保留退出刷新重进，A 自动改成 2027-01-01 并可落位。清空及 2027-02-03 对照均保留，服务端仍为 V2。 |
+| 258 | zoommonthlimit | A 排当月 15 日，日、周、月依次切换。2000 年 1 月仅显示 1–2 月，2099 年 12 月仅显示 11–12 月。月提示连续三个月，2028 年 2 月对照 91 天。 |
+| 259 | zoommonthreturn | SWB258 修后 2000 年 1 月点月，日期尺右、左各一次，日期回到 1–3 月，排期月份却变成 2 月，点下月跳至 3 月。2099 年 12 月反向跳到 10 月。 |
+| 260 | effortorder | STUDIO_ORDER_LOAD_ONLY=1。待排 B 从 1 改 2，分给周宁后再改 3，C 下移。另一端仅将 B 改 3，仍无人。重算拦第 1 步。先后只改一次均通过。原有人选、裁剪曲线同现。 |
+| 261 | zoomshortcutfocus | 时间轴 B 名称 Shift+F10，选「在排期助手中打开」。行挂载时立即聚焦 C 调序，两帧后焦点被 B 名称抢走，按向下仍是 ABCD。等待两帧再聚焦则为 ABDC。 |
+| 262 | effortorder | STUDIO_ORDER_TWICE=1。待排 B 从 1 改 2，先分林晓再改派周宁，改 3，C 下移。异端仅改 3，重算误拦第 1 步。仅换人前或换人后改一次均通过。 |
+| 263 | effortorder、efforttransfers | STUDIO_ORDER_BETWEEN=1，B 分林晓 → C 下移 → B 改周宁，异端 B 分周宁，无工作量变化。重算拦第 1 步。调序放最后则通过。STUDIO_CHAIN_BETWEEN=1 将独立调序放在首次分人后，544 组中 248 组误拦。 |
+| 264 | effortreturn、efforttransfers | B 待排，周宁 → 林晓 → 改 2 → 周宁，C 下移。另一端仅改 2。重算撤销调序后无差异，再撤销恢复林晓且可预览，服务端未变。桌面、手机模拟均复现。STUDIO_CHAIN_REPEAT=1 STUDIO_CHAIN_PREFIX=1 覆盖回到原人选的部分回执。 |
+| 265 | assignroundgroup、efforttransfers | A、B 原属周宁但未成批。合选分林晓，整批改回周宁，C 下移。另一端只合批 AB，重算误拦第 1 步，STUDIO_ROUND_DIRECT=1 直接合批通过。另一端批内逆序设 STUDIO_ROUND_PEER=reverse，另测 extra、owner、date、curve。STUDIO_CHAIN_ROUND=1 交错改量修前 272 组中 42 组被误拦。 |
+| 266 | assigninnerrank、assignorderlinks | AB 临时改派期间 A 下移，或 B 下移带动整批。异端仅合批 AB，重算曾误报第 1 步批次变化。应跳过已达成的分人结果，保留调序。 |
+| 267 | assigninnerlink、assignorderlinks | AB 临时改派期间增删 B→C，异端只合批 AB，重算曾误拦第 1 步。依赖间隔不同时应拦截第 2 步。 |
+| 268 | zoomwirelabels | 全局折叠 A 和 B 批，点重叠的四条 FF。任务名含箭头和项目路径时，首末两行前后项、关系及解除按钮文案完全相同。三引擎桌面及手机模拟均只有三种可见文案。 |
+| 269 | wirereceiptlabels | 保存断网后撤销两次并调序，补发原请求。V3 回执中两条不同依赖都显示「添加依赖 · 前、中、后」。STUDIO_WIRE_ASSIGN=1 用两个不同批次分人，也有相同歧义。STUDIO_WIRE_RELOAD=1 先保留退出、刷新再核对。 |
+| 270 | assignkeyorder、assignlegacykeys | 双阶段 A 与 B 先分林晓再周宁，C 下移。异端只完成 AB 同批同人。V2 的 delivery 键顺序在 V3 改变，值未变仍误拦第 1 步。STUDIO_DUAL_CANONICAL=1 原键序可过，STUDIO_DUAL_CHANGE=1 调换修复曲线须拦截。前者脚本模拟读取旧键序，后者用 SQLite 内存库与本地 D1 写合成旧记录。 |
+| 271 | baselinekeys | SQLite 与本地 D1 插入合成 V2 旧快照，双阶段 A 在 V3 转为无来源的唯一同排期子项并引用 V2。仅更名保存 V4，继承变新增，准出 1/4、交期 1/6 消失。STUDIO_DUAL_CANONICAL=1 对照保持继承，STUDIO_DUAL_CHANGE=1 交换修复曲线应为新增。 |
+| 272 | editorkeys、editoredgekeys、editorlagkeys | 普通编辑器双阶段任务 A 填开始日，V2→V3 仅项目更名带来 delivery 键序调整，刷新误报排期冲突。STUDIO_DUAL_CANONICAL=1 对照无冲突，STUDIO_DUAL_CHANGE=1 调换修复曲线应冲突。依赖间隔 0→1，异端同改或未改，任务及阶段前置对象键序不同也误报，72 组中 24 组失败。 |
+| 273 | editorscopekeys | 两库 V2，项目甲双阶段 delivery 旧键序，乙编辑者只改乙日期，误拒 403。STUDIO_DUAL_CANONICAL=1 正序通过。跨项目改曲线、旧版、畸形写入应分别为 403、409、400。 |
+| 274 | restoreprojectkeys | 两库 V2，甲双阶段旧键序。管理员删除项目乙后立即原样撤销，误拒 400。STUDIO_DUAL_CANONICAL=1 正序可还原计划和成员授权。调换曲线、旧版和畸形数据均应拒绝。 |
+| 275 | wirevisiblekeys、ownervisiblekeys、visiblematrix | 任务或成员名称只差零宽空格 U+200B，分别解除依赖或改派，回读编号不同，确认保存预览不可辨。STUDIO_ACCENT=1 换用 Café 的组合与分解写法。比较显示文本和独立操作的预览截图，不更改原名。 |
+| 276 | ownervisiblefilter、ownerpagefilter | 分人列表显示同名编号，搜索“周宁”仅找到 p0，复制带零宽空格的名字只找到 p1。Café 组合和分解写法同样只显示一人。按编号可定位，Esc 清空后应恢复完整列表，整段不写计划。 |
+| 277 | deppathlookup | 特性树→验收→依赖→按树多选。a、b 同叫开发，c 原名“开发（a）”。搜索 a 的显示路径“项目 / 开发（a）”或短名“开发（a）”，只返回 c，遗漏 a。STUDIO_LITERAL_LOOKUP=0 去掉字面同名项后检查 a 仍可检索。 |
+| 278 | depcardnames | 两项同名双阶段开发都是验收的前置。表单正文有编号，查看、移除、依赖类型、间隔、准出节点五控件读屏名称与描述均重复。仅改第二张卡片间隔，V3 回读 b 为 1、a 仍为 0。 |
+| 279 | phasecardnames | 两个协作项目的开发阶段名称和日期完全相同。验收→依赖→查看原有条件，项目和截止下拉选项、条件卡片和移除、类型、间隔均无法区分。仅改第二张，V3 回读 sb 为 1、sa 为 0。 |
+| 280 | depprojectfilter | 两个项目名为“协作”，另两个分别叫“当前项目”“全组项目”。依赖→按树多选→筛选依赖项目，6 个选项仅 4 种文字，阶段所属项目也有两个“当前项目”。按编号切换返回的任务不同。 |
+| 281 | riskpicknames | 两项开发同人同日，排期工具→单项排期两个选项均为开发。查看风险→联动范围两项均为项目 / 开发 及下游，风险行完全相同，第二项顺延一天后回读只有 b 从 1 月 4 日移至 5 日。 |
+| 282 | riskmarknames | 同日同名里程碑 ma、mb 分别绑定 a、b。在查看风险中依次预览顺延 1 日，需关注的里程碑和超期行均没有编号。确认第二次后只移动 b，仍关联 mb。 |
+| 283 | risktransit | 交付风险→避开人力，1 月 4 日 23:59:40 确认顺延两项，推进隔离时钟 23 秒后到达服务端，200 V3 将已冻结的 1 月 4 日投入移至 5 日。STUDIO_RISK_SAME=1 仅推进 3 秒为对照。 |
+| 284 | singleownerbadge | 排期工具→单项排期。未分人的 a 名为开发，已分陈宇的 b 原名为开发 · 未指派。选项同文，打开第二项改到 1 月 5 日，回读仅 b 改期。 |
+| 285 | wirepagepath | 依赖 41 条，第 41 条联调→验收显示「项目 / 联调→验收」。按所见路径搜仅返回名称恰好含这段文字的 src002，漏掉原项 src040。按编号可找到。 |
+| 286 | risklocalpath | 验收同时依赖本项目原名「外部 / 开发」和外部项目中的开发。两项均 1 月 4 日完成。特性详情风险及「1 项需核对」两次显示相同前置和最早开工 1 月 5 日，相关依赖的完整路径能区分。 |
+| 287 | riskparent | 发布和子任务验收都依赖开发，1 月 4 日同日开始。验收详情和需核对列表重复两条开工 1 月 5 日，无法区分上级约束。STUDIO_RISK_PARENT_ONLY=1 仅保留上级约束。 |
+| 288 | riskpagequote | 41 条风险原因，前置名分别为 接口「联调」验收 和 接口「「联调」」验收。复制完整原因能搜到，搜首项原名结果为空，搜第二项原名只找到首项。 |
+| 289 | riskparenttab | WebKit 568×320，解除直接前置，预览仍有 3 条上级长名称。128px 内框包含 206px 内容，Alt+Tab 从关闭经过摘要、保存并跳出，未能进入内框滚到末项。STUDIO_RISK_LINKS=4 对照。 |
+| 290 | zoommarknames | ma、mb 两个里程碑分别绑定 a、b，名称均为上线，日期 1 月 5 日。全局和日视图点标签，浮层、无障碍名称均重复相同两行，查看风险中已显示编号。STUDIO_MARK_HIDDEN=1 零宽字符，STUDIO_MARK_REST=1 月末周日。 |
+| 291 | timelinemarknames | 退出排期后项目主时间轴，两个 1 月 5 日的上线按钮同名同标题。第二个按右箭头，V3 回读只有 mb 改到 6 日，两项关联仍正确。 |
+| 292 | peekmarknames | 发布关联 mb、子任务 a 关联 ma。特性树打开 b→依赖→查看 a，同日同名显示两条完全相同的里程碑，不知哪条来自上级。STUDIO_MARK_SAME=1 改为上下级均关联 ma。 |
+| 293 | impactmarknames | a 后移一天，b 和 c 分别关联 mb、mc。保存前联动顺延弹窗都写晚于上线 1 月 5 日，确认顺延 V3 两项均到 6 日，关联和里程碑日期不变。 |
+| 294 | peekedgepaths | 特性树打开上线→依赖→查看验收。前置 c 和 d 同名开发，路径、按钮名称、标题均重复。点击 d 后首次投入 1 月 1 日，c 为 4 日。 |
+| 295 | peekedgefocus | 特性树 上线→依赖→查看验收→从上级发布的 FS 进入开发。远端重命名开发并给验收加同源 SS，点上一个后焦点误落到本项 SS。STUDIO_PEEK_REMOVE=1 反向删除直接 SS。 |
+| 296 | impacttwins | 同日同人同名验收 b、c，均 0.5 人日，仅 b 依赖开发。开发后移 1 天，确认顺延只显示「验收」。V3 回读仅 b 到 1 月 6 日，c 仍 5 日。STUDIO_IMPACT_TWINS=1 两项均顺延。 |
+| 297 | impactoverhead | 开发从 1 月 4 日排两天，6 日验收。另有 4–5 日每日 0.2 的公共投入。设 5 日休息，点应用更改，核对依赖影响弹窗解构不存在的任务节点导致页面异常。STUDIO_IMPACT_NO_CHARGE=1 无公共投入对照。 |
+| 298 | crossbatchmembers | 两个同名外部项目均在 y→a、b→x 链上，初始顺序 x,z,w,y，前三项一批。连 a→b 并预览，两个项目标题相同且只列优先级，未说明 x 离批。保存 V3 均只剩 z,w 联动。 |
+| 299 | calendarfixedtwins | 同名项目 q/r 各有一项值班，分别在 1 月 5 日、6 日固定 0.35。依次将各自唯一工作日设休息并应用，两次报错完全相同，无项目、任务编号或区间，V2 均未变。 |
+| 300 | calendarprotect | 外项目值班 1 月 4–6 日每天固定 0.35，已锁定或 STUDIO_CAL_FREEZE=1 冻至 5 日。将 5 日设休息，应用后误问是否同时保存排期与保护，接受后服务端拒绝 400。V2 和本地草稿保留。 |
+| 301 | keepmidnight | 特性树为 b 添加 a 作为前置。23:59:40 选仅保存原修改，不采用顺延。跨午夜点保留风险并保存，客户端拦下，零写入 V2。STUDIO_IN_FLIGHT=1 在确认后跨日，200 V3，a、b 原日期保留。 |
+| 302 | overheadprotect | 冻结至 1 月 5 日，项目人力→公共投入→联调例会，1 月 4–6 日投入率 20% 调至 30%。工作日历预检修正后，这里仍误问是否同时保存，接受返回 400，V2 未变，30% 输入保留。 |
+| 303 | redomidnight | 北京时间 1 月 4 日自动排期写 V3，撤销到 V4。1 月 5 日重做缺少原计算日期，写 V5，将 4 日恢复成有投入。STUDIO_IN_FLIGHT=1 在重做传输时跨日，STUDIO_RISK_SAME=1 同日对照。 |
+| 304 | studio-perf-frozencheck | 冻结至 1 月 29 日，3000 个任务均 4 日起排 20 工作日，仅改项目名称。按页面顺序做两向保护检查共读取日历 312000 次，三次 CPU 448、454、454 毫秒。另有设 5 日休息应被拦截的对照。 |
+| 305 | treelockredo | 根任务 a 和 b 已锁定，管理层级将 b 移至发布。撤销到 V4，重做消失。STUDIO_FIRST_TASK=1 移 a 可重做至 V5。两组都不改变锁定与排期，移动 b 改变保护项遍历顺序。STUDIO_CLEAR_LOCK=1 为无锁对照。 |
+| 306 | reviewredo | V3 立项与批准基线均为 V2，仅在首次读取时模拟旧字段顺序 baseline、original。改项目名 V4，撤销 V5，计划恢复但无重做。STUDIO_DUAL_CANONICAL=1 按原顺序可重做。 |
+| 307 | singlemidnight | 特性树单项自动排期，1 月 4 日采用推荐人选和日期，保存 V3、撤销 V4，5 日重做未传计算日，V5 恢复 4 日。STUDIO_DATE_ONLY=1 仅应用日期到草稿，STUDIO_IN_FLIGHT=1 重做途中跨日。 |
+| 308 | studio-perf-crossbatch | 连 a→b 触发 80 个外项目调序拆批，另有 3000 项无关任务。affectedStudioLayouts 在独立项的前置读取 2→162 次，线程 CPU 中位约 16→497 毫秒。逐项断言留组成员和移出成员。 |
+| 309 | autolatereplay | 项目自动排期确认后断开请求，首读 V2，再由原请求写入 V3。同日聚焦后回执编号匹配，仍提示重新计算，关闭窗口后无撤销。STUDIO_LATE_CROSS=1 在写入后跨日。 |
+| 310 | risklatereplay | 1 月 4 日交付风险顺延一天，原包迟到写 V3，A/B 从 4、6 日移至 5、7 日。收到相同回执仍提示重算，STUDIO_RETRY_LATE=1 主动重算并再次确认后 V4 变 6、8 日。 |
+| 311 | studio-perf-riskedges | 4000 条跨项目 FS 前置 1 月 4 日完成，联调从 5 日改 4 日。建立沉浸排期视图时逐边扫描全部冲突，前置编号读取从 40000 次增至 8042000 次。CPU 与读取次数分别量测，核对所有边的风险标记。 |
+| 312 | riskreceiptfocus | WebKit 模拟手机，顺延一日失联，输入二日后首笔写 V3。点重新计算时输入失焦，按钮顶部从 160 跳至 8，点击目标变为父容器，确认仍禁用。WB_TAP=0 为点击对照，STUDIO_PREBLUR=1 先失焦可正常操作。 |
+| 313 | impactmarkinherit | 上级与子任务同绑 mb，右移前置一天后确认保存，影响窗重复两行晚于上线（mb）。STUDIO_OTHER_MARK=1 上级改绑同日同名 mc，分别列出两项。两种路径 V3 均正确顺延。 |
+| 314 | studio-perf-marklookup | 三千任务各绑 m0，继承 m1、m2，项目里程碑 3→3000，建板 CPU 中位约 26→239ms。末个无关节点编号读 9001 次，逐任务核对三项顺序。 |
+| 315 | studio-perf-reassigndelay | 每日百项各 0.01，2027 年 1 月 4 日起改派后移两年。实测 Changes 静态渲染空日历→三年标准日历 CPU 中位 15→129ms，同日读取 300 次。逐项核对延期 523 工作日。 |
+| 316 | staffphaseorigin | 同名项目 qa、qb 各有开发阶段，截止均为 1 月 7 日。单项自动排期默认交期提示不区分来源，依赖页正确显示阶段和项目编号。STUDIO_PHASE_PICK=b 切到 sb。 |
+| 317 | staffpredorigin | 验收依赖同名开发 b、c，c 至 1/7，自动排期未指明限制开工的前置，应用后 V3 正确为 1/8。STUDIO_PHASE_PICK=b 交换前置日期，STUDIO_UNDATED=1 将限制项改为未排。 |
+| 318 | impactphaseorigin | 任务绑定同名项目的同名阶段，开始日 1/7→8，超期窗均只写「协作 / 开发」。返回调整不写入，再次确认 V3 日期和绑定正确。STUDIO_PHASE_PICK=b 对照。 |
+| 319 | impactguide | 右移同名开发 a，影响验收 b/c。展开「查看本次触发的 2 处变化」，两行相同，卡片与 V3 回读正确。STUDIO_SINGLE_SOURCE=1 去掉 d，STUDIO_SINGLE_TARGET=1 只关联 b。 |
+| 320 | phasesummarypath | 本地阶段名等于外部项目的阶段路径。执行项投入排期摘要显示两个「协作 / 开发」，展开依赖卡片可分。STUDIO_PHASE_HIDDEN=1 本地名称含零宽空格。 |
+| 321 | singlelaterename | 单项自动排期断线，继续只改名字，回执确认已写入 V3。次日再存名字仍要求重新应用已落库的推荐。STUDIO_RISK_SAME=1 同日对照仅改名 V4，STUDIO_IN_FLIGHT=1 在收到回执前跨日，STUDIO_DATE_ONLY=1 只应用日期。 |
+| 322 | reviewmonthname | 项目复盘，p0 改名、联调 1 月移至 2 月。全周期新旧名和编号都能命中，1 月新名和 2 月旧名均搜不到，编号始终命中。两期人日及版本正确。 |
+| 323 | reviewmonthpath、reviewmonthsplit | 项目复盘，旧联调改名新联调，换负责人并由 1 月移到 2 月。1 月原负责人 1 → 0 人日、2 月新负责人 0 → 2 人日均只显示旧联调。三引擎桌面及模拟手机 6/6 复现。 |
+| 324 | zoomdeadlineend | 1/29 折叠批次上接 FS、下接 SS，同一阶段在周日 1/31 截止。全局下上方箭头压到单个截止标签的「止」字。390、844、1280 像素复现，箭头仍可选，计划 V2 不变。 |
+| 325 | reviewroottransfer | 两个顶层都叫平台，把接口 g 连同子任务联调整体由 left 移至 right。复盘顶层汇总 −1/+1 人日，特性列表却显示没有变化。 |
+| 326 | zoomdeadlinedouble | 1/24 和 1/31 双截止，A27→B28 FS，C28→E28 SS，D22。折叠 BCD 后全局显示全部连线。宽 976、980、1000 的上箭头压到 1/31 截止标签中央。 |
+| 327 | studio-perf-reviewdelay | 900 项统一顺延两年，对比空日历与显式三年标准日历，均晚 523 工作日。复盘 CPU 中位约 19 → 347 毫秒，反复读取同一天 900 次。 |
+| 328 | studio-perf-reviewmembers | 3000 项从甲改派乙，打开人力明细，甲乙都折叠仍生成 6000 条工作，Chromium 点击到首人可见约 587 毫秒。 |
+
+12 月 31 日 15:48，固定候选 14304194bd8d 从 13:48:28 到 15:48:34 完成两小时独立回归。上海、洛杉矶、基里蒂马蒂岛三个进程时区各白盒 571/571、正式浏览器 40/40、性能 8/8。另三引擎桌面与模拟手机专项 400 组、变体 232 组。合计 2488/2489 首过，上海桌面 Chromium impactmarkinherit 有一次 browserType.launch 超时，应用未启动，同候选同环境单跑 2/2。第三时区额外专项、变体按时限各执行 100 和 52 组。925 项仓库测试、类型检查、两种构建、脚本检查均通过。候选清单首尾一致，结束时工作区 src 无差异，未关闭项 0，最后发现 SWB328 于 13:44:42。
+
+12 月 31 日 13:48，SWB325–328 同一候选通过。复盘同名平台移动整组，显示两侧编号和所属变化。两截止标签分置上下，1/31 不遮箭头。13:45 副本三引擎双端五条脚本 30/30，双截止 61 种宽度 × 6 通过。13:47 副本四项重测，批量改期同一天读取 900 → 1，三年日历 CPU 中位约 16 毫秒。3000 项改派时折叠明细 6000 → 0，展开首屏 40 条，点击到可见 127 毫秒。源码及测试清单指纹 14304194bd8d，13:48:28 开始固定候选回归。早期 12:52 副本上海时区白盒 565/566，windowreceipt 临时 Chrome 启动停滞，终止该隔离实例后同副本单跑通过。
+
+12 月 31 日 13:40，13:36 副本正式浏览器回归 11/11。603 行均有阶段截止，三引擎桌面与模拟手机横竖屏、显示隐藏休息日和相关连线筛选切换共 48 次滚动命中，均只打开目标依赖，版本未变。端点归组和截止标签布局独立 CPU 探针，3000 行 4000 条边展开中位 5.207 毫秒，10 行一组 0.483 毫秒，不含绘制。
+
+12 月 31 日 13:38，SWB324 修复后，13:34 副本 1 月末、月初各 70 种宽度 × 三引擎 × 两端共 840 组通过，箭头不再遮单个截止文字。单日期实际为普通文字，初次按按钮查找的临时探针已排除。12/31 上下两箭头，折叠及展开 23 种宽度 × 三引擎 × 两端 276/276。25000 组日历核对 237834 根截止线、348057 个隐藏日期。13:34 单测首轮 920/921，并发申请第四笔返回 503，单独三轮 15/15。13:36 新副本 921/921、类型检查、两种构建及脚本检查通过，正式 studio-zoom-wires 通过。
+
+12 月 31 日 13:29，13:10 副本 2099 年末 11/30 至 12/31 仅首尾工作，成员可用 0.91、0.82，外部项目占用 0.64、0.25，另有公共投入 0.17。0.49、0.50、0.51 人日与未指派和换人交叉，远端调配后重算，超额 0.01 先拦截、释放后落库 V4，三引擎两端 36/36。另 48 组通过，含 451 行依赖旋转后 48 次命中，解除固定投入的焦点，太平洋基里蒂马蒂岛和洛杉矶时区跨年 0.85/0.86/0.87，折叠后箭头起点、中段、末端和远端更改同一或其他依赖。
+
+12 月 31 日 13:28，13:10 副本用 4096 组十天窗口核对平移 16368 次、缩放 90112 次、任务条 2555904 次和最低余量 41539 次。另核对 203520 个任务条共 3459840 次取点，日期均在任务范围内且单调。闰日 2/29 至 3/13，里程碑为 2000 年首日或 2099 年末，折叠并显示休息日和普通工作日两种状态，三引擎桌面及模拟手机 24 组 48 次端点全中，V2 未写入。临时生成脚本首版 sed 失败，已排除空脚本，仅统计重建后有端点日志的运行。另用两份同名外部项目占用 2099 年末 11/30、12/15 和 12/31，重算少 0.01 人日保留草稿，恢复后保留退出、刷新、撤销及重做核对 V4/V5，三引擎两端 12 组均回读 0.16、0.33、0.01 人日。
+
+12 月 31 日 13:22，13:10 副本正式验收 39/40 首过。edit-safety 在跨日后点「复制方案」的旧步骤两次超时、一次通过。延迟 4.5 秒核对，V3 → V3 更新提示已替换按钮。先复制后跨日，延迟 0、1、4.5、5.3 秒均通过。换用 13:21 修订后正式脚本 4/4。复盘长路径、固定投入迟到回执、跨月键盘落位、撤销重开及确认后重算三引擎双端 30/30。500 步批次草稿连续撤销 30 次，另做分支或保留待核对提交，三引擎两端 12/12，重开停在 470 步且不可再撤销，分别落库 V3、V4。
+
+12 月 31 日 13:17，13:10 副本额外隔离探针。跨月 31、64、128、249 步含闰日、补班、前导暂停及非均匀投入，384 组重开、重算和原建议月份一致，其中 156 组重算缩短记录。80 项批次 500 步逐次撤销到 470 后另改期，回读 471 再撤销至 470。草稿处于 0、470、488、500 步时，31 笔待确认保存逐笔回读相同，逐笔匹配回执并核对单项 0.01 改为 0.02 后均不匹配。超限 501 步不留旧记录。模拟 4 种暂存失败及 8 种游标异常，合写成功恢复 499 步，失败或游标不完整不恢复。
+
+12 月 31 日 13:12，13:10 副本 SWB323 修复。reviewmonthpath、reviewmonthsplit 和 reviewmonthname 三引擎桌面及模拟手机 18/18。拆分旧联调 3 人日，1 月原负责人显示基线及前段核对，2 月新负责人仅显示分配到的新联调路径。320 对计划核对 1280 次全量、3382 次分期总量和 32811 条实际贡献，含闰日、无日期和年界。920 项单测、类型检查、两种构建及脚本检查通过。
+
+12 月 31 日 13:08，12:27 副本洛杉矶时区全量 563/564，derived 卡在 Chrome 启动，终止该隔离实例，同副本同区单跑通过。12:52 副本追加时间轴首尾依赖命中、旋转、长草稿、跨月导航及撤销重做 24/24。SWB323 单列。
+
+12 月 31 日 13:02，12:52 副本 SWB298–322 三引擎桌面与模拟手机 20 条浏览器用例共 120/120，另 6 条性能脚本通过。3000 任务冻结更名三次点击到请求 12、7、6 毫秒，点击到编辑器关闭 592、455、535 毫秒。存储受限场景 12/12，仅禁用缩放偏好时支持保留草稿并重开，另禁用草稿暂存时禁用保留并退出，继续编辑、撤销和重做后 1/29 跨月到 2/1，V3 读回正确。手机窄屏的周范围可能是概览，先进入日视图并核对撤销按钮启用。
+
+12 月 31 日 12:54，SWB322 在 12:52 副本复核，三引擎桌面与模拟手机月度、季度、未排期 18/18，始终能以新旧名或编号查到该成员。正式 review-people、918 项单测、类型检查、两种构建及脚本检查通过。另用闰日跨月对照，外部项目曲线 0.51、0.76、0.68，2 月 29 日改为补班，3 月 1 日改休，固定投入 0.23 的记录均为 2 月 28、29 和 3 月 2 日，12 组刷新通过。含暂时移除与恢复项目的横竖屏草稿 6 组各 74 步通过。
+
+12 月 31 日 12:46，SWB321 修订后，12:39 副本 916 项单测、类型检查、两种构建及脚本检查通过。三引擎桌面及模拟手机 48 组全过。singlelaterename 增加 STUDIO_SECOND_PLAN=1，断线后另选 1/6，确认第一笔保存后同日 V4 写 1/6，跨日仍拦在 V3。另换成只增加推荐负责人、撤销新建议、重做新建议检查。单项自动排期改期与重做 24 组通过。额外探针原先断言跨日必有提示，回执已核对后 12 次均未出现。改查回读，已核对 12 组直接保存 V4，未核对 12 组先阻止再允许改名，V4 只改名称。跨年、闰日与日期上下限的 320 对人力复盘计划，按月、季度、成员和未排期对账，共 1280 次总量和 3414 次分项通过。
+
+12 月 31 日 12:42，11:55 副本奥克兰时区白盒 554/554。12:27 副本 SWB298–320 独立复测 18 条浏览器用例 × 三引擎 × 桌面与模拟手机共 108 组、60 组变体、6 个性能脚本全部通过。跨项目同名拆批撤销、重做 V4/V5 及跨日迟到撤销回执 V4 另跑 12 组通过。37 条正式浏览器验收通过，包括自动排期、影响窗、阶段、依赖、缩放偏好和 23 条沉浸排期。phase-deadlines 采用 12:27:52 更新后的摘要断言。该副本全量 564 条仍在运行，derived 的临时 Chrome 启动停滞，终止自有进程后原脚本同一时区单跑通过。
+
+12 月 31 日 12:33，12:23 副本 SWB316–318 三引擎桌面与模拟手机 36 组通过，915 项单测、类型检查、两种构建和脚本检查通过。12:25 副本 SWB319–320 含展开说明、单一来源、单一目标与零宽空格共 24 组通过。跨年脚本整体后移 56 天到闰日附近，三引擎各 106 步，8 次异端日历和人员更新，种子 20280229，调序、缩放、定位和 V11 回读通过。
+
+12:27 副本 916 项、类型检查、两种构建和脚本检查通过。6 个性能用例通过，3000 项仅更名无日历读取，80 个关联项目外的前置读 2 次，4000 条冲突依赖读 44000 次，3000 个里程碑的末项和三年日历的指定日各读 1 次。三组种子对比优化前后的调序，10571 个项目、198686 条依赖无差异。锁定和冻结校验 9504 组中 1854 组拦截，结果与旧实现一致。23040 个节点的里程碑继承去重 8382 条，保留 50879 条，顺序与来源项目核对通过。
+
+12 月 31 日 12:23，12:16 副本通过 912 项单测、类型检查、两种构建、脚本检查和 23 条正式排期浏览器脚本。SWB313 在三引擎桌面与模拟手机 12 组通过，SWB314 三千里程碑无关编号读取 9001→1。阶段或里程碑详情连续横竖屏六次共 12 组通过。12:18 副本复测 SWB315，三年日历同日读取 300→1，300 项均延期 523 工作日，另用三万组日期比对新旧工作日差。单项推荐后手动改期，撤销或重做跨日保存共 24 组通过。
+
+12 月 31 日 12:16，SWB307–312 修订后复核。单项跨日重做及跨日后手动或重新试排各 24 组通过，周日手动日期归到周一。自动排期、风险顺延迟到回执及后续编辑 24 组通过，三引擎桌面与模拟手机重算焦点 15 组通过。跨项目批次差分两轮各核对 3511 个项目、66119 条关系，未见顺序差异。4000 条冲突依赖编号读取 8042000→44000。含 SWB311 的副本单测 909 项、类型检查、双构建、脚本检查通过。
+
+12 月 31 日 11:58，11:16 副本上海时区 539 个脚本全过。11:51 副本 905 项、类型检查、两种构建、lint、13 条正式浏览器脚本通过，覆盖 navigation-safety、project-resources、ux-planning、collaboration、save-response、feature-modes、decimal-input、markers 及 5 条 studio。11:55 副本通过 906 项及同样构建检查。SWB305–306 修前锁定移 b 六端均缺重做，移 a 或不锁定 12 组正常。基线旧键序分别用拦截初读及临时 SQLite 递增版本验证。修后三引擎两端 treelockredo、reviewredo、隔离旧库共 18 组通过。另有 18 组延迟 V3、V4、V5，回执确认后均可完成锁定任务移组、撤销和重做。两外项目拆批长名称用 320×568 旋至 568×320，预览无水平溢出，焦点和点击位置一致，6 组通过。
+
+12 月 31 日 11:52，SWB304 复测，studio-perf-frozencheck 3000 项仅改名的日历读取 312000→0，CPU 448–454→2–8 毫秒。studio-perf-frozenrename 用 WB_SIZE=3000，WB_UNFROZEN=1 不冻结。Chromium 改主项目名称，外项目冻结时点击到请求 250–262→6–10 毫秒，分别三次，回读外项目完全不变。11:47 和 11:51 副本保护判断差分 20352 组，包含锁定、冻结边缘、双阶段、释放预留、等待、事件、曲线、成员、日历和公共投入。均拒绝 14242 组，无放行差异。82 组文字变化，抽查为多重冲突时新增任务先于公共投入提示。
+
+12 月 31 日 11:50，11:44 副本 904 项、类型检查、两种构建、lint 通过。SWB302 修后 overheadprotect、calendarfixedtwins、calendarprotect 锁定与冻结、crossbatchundo、keepmidnight 共 36 组通过。latelock 6 组，调工作量并新增锁定，先取消再确认，断开请求后迟到写入 V3，恢复锁定且无无效撤销。TS 运行时依赖遍历沉浸入口 59 个模块、全部 38 个领域模块，未发现循环或越层导入。11:47 副本 904 项及相同构建检查通过，SWB303 修后自动排期和联动顺延撤销后跨日重做或重做途中跨日，三引擎两端 24 组通过，另有正常及迟到撤销、沉浸排期、手工和自动、同日及跨日 24 组通过。
+
+12 月 31 日 11:45，11:41 副本通过 903 项、类型检查、两种构建和 lint。11:42 副本 crossbatchundo 6 组，两个同名外项目原四项拆成两组，V4 撤销、V5 重做均整组核对。SWB301 修后 keepmidnight、STUDIO_IN_FLIGHT=1、impacttransit、manualtransit 共 24 组，手动保留风险前后跨日均 200，选择自动顺延跨日仍拒绝。
+
+12 月 31 日 11:43，SWB298 修订中副本 crossbatchmembers 和 crosspreview 桌面与模拟手机三引擎共 12 组通过，核对两外部项目各退一人仍留一批和完全解散。八项全排列与六种批次共 241920 次独立分段比对通过。SWB299–300 修后 calendarfixedtwins、calendarprotect 锁定和冻结共 18 组通过。另用修前隔离副本核对固定投入冻结至 5 日，6 日改休或 9 日补班，每日 0.01、0.35、1 人日，按平台快捷键撤销及重做，V3–V5 回读 36 组通过。
+
+12 月 31 日 11:36，11:33 副本 902 项测试、类型检查、两种构建、lint 通过。另做日历双请求隔离对照，V2 提交 1 月 5 日休息和追加 7 日休息，交换送达顺序，输家收到 409。新增 8 日休息后在 V4 回读正确，跨三引擎两端 12 组通过。另 12 组跳过 V3 到 V4，其他人改项目名或额外改 12 日，草稿保留，显式应用被旧日历保护拦住，V4 未变。
+
+12 月 31 日 11:31，11:28 副本 902 项、类型检查、两种构建、lint 通过，UX-01、markers、feature-peek、timeline-context、impact-marks、feature-peek-marks、feature-peek-paths 通过。impactoverhead 加入公共投入名称和 1 月 5 日→4 日摘要核对，等待服务端确认再回读，三引擎双端 6 项通过。另有跨项目 1 月 7 日已占 0.51 人日，顺延验收 0.5 人日，避开冲突选择 8 日，仅按依赖选择 7 日。关闭固定公共投入唯一工作日时原先预期可保存，核对规则后改验 400、V2 不变、显示无法分摊、日历草稿仍在，24 项通过。calendarreceipt 日历顺延提交回执失联，继续改日历或 STUDIO_CALENDAR_UNDO=1 撤销。旧请求后来写入 V3，保留后续编辑。V4 已应用的日历、例会、关联和验收日期回读一致，12 项通过。
+
+12 月 31 日 11:29，11:20 副本 SWB294、295 三引擎桌面及模拟手机 30 项通过，含插入或删除同源直接 SS 后返回原继承 FS。11:23 副本 SWB296 impacttwins 可叠加 STUDIO_IMPACT_TWINS=1、STUDIO_IMPACT_SOURCES=1，原改动、原因、目标和无例会日历共 18 项通过。SWB297 修复前有例会时原改动处理公共投入异常，Chromium 页面空白，隔离库 V2 不变。11:24 副本 902 项、类型检查、两种构建和 lint 通过。首次、末次、固定总人日、按阶段、同名、比例仅剩工作日被取消的对照 36 项通过。异端锁定、固定、改日历时，旧方案不能覆盖新版本，18 项通过。
+
+12 月 31 日 11:19，10:37 副本在 America/Los_Angeles 时区运行 522 个白盒脚本全部通过，包含 SWB285 及之前修复。11:05 副本 22 个 tests/browser/studio*.mjs 通过，riskpagepreview 三引擎双端通过，试排日期在 40 和 41 条原因之间来回切换，翻页和 Esc 未改动日期和存档。SWB290–293 分步修复后，zoommarknames 12 项、timelinemarknames 与 riskmarknames 12 项、peekmarknames 与 impactmarknames 12 项通过。11:16 副本 902 项、类型检查、两种构建及 lint 通过。同日 4 个里程碑含名称自带（ma）、（ma）（mc），改期并恢复后对照通过。timelinemarkdrag 把 6 日拖到 5 日形成重名，刷新后将第二项移回 6 日，模拟触摸用 Chromium、WB_MOBILE=1、STUDIO_MARK_TOUCH=1。
+
+12 月 31 日 11:10，11:05 副本 901 项、类型检查、两种构建、lint 通过。SWB288 修后含 riskpagequote、riskparentsearch、riskpagerebase、riskpageswitch、riskparentunlink 三引擎双端共 30 项通过。SWB289 riskparenttab 3、4、41 条共 18 项通过。parkedfixed 两个同名项目跨年争用 V2，先到 V3 成功、迟到 409，第三项目 V4 增加值班，V5 回读。STUDIO_FIRST_SAVE=1 互换先后。STUDIO_LEDGER_CENTS 取 30、31、32，取 30 或 31 可叠加 STUDIO_LEDGER_MEETING=1 的 0.01 例会及其他成员任务，STUDIO_PROJECT_ALL=1 避免过滤两项相关任务。三引擎双端共 30 项通过。
+
+12 月 31 日 11:06，SWB287 直接、继承、双层同名上级、解除后回读及路径回归 42 项通过。11:00 副本的 2 条新增单测在创建看板之后才初始化上级，更新用例后 studio-risk-labels 6 项通过。11:03 副本 901 项、类型检查、两种构建和 lint 通过。SWB288 riskparentsearch 还覆盖特性详情内 41 条上级前置。riskpagerebase 先调序再筛选 1 月 5 日前置，异端改为 7 日，按 Esc 清空并退出，重算后最早开工更新到 8 日，V4 保留本地调序和远端日期。SWB289 修前 3 条 WebKit 键盘跳过内框，Chromium 与 Firefox 可进入。WebKit 4、41 条可进入。
+
+12 月 31 日 11:00，10:57 副本 899 项、类型检查、两种构建、lint 通过。SWB286 risklocalpath 和 riskpathstatus 三引擎桌面与模拟手机共 30 项通过。riskpageswitch 两任务的 41 或 400 条前置，间隔分别 0 和 1，检索、清空、翻至末页、切换另项并定位，桌面及模拟手机横竖屏 18 项通过。SWB287 riskparent 加 STUDIO_RISK_NESTED=1 可复现两层同名上级均限制验收。riskparentunlink 解除直接依赖保存重开，前置已从验收清掉且发布保留，列表没有注明上级。
+
+12 月 31 日 10:58，10:47 副本 895 项测试、类型检查、两种构建及 lint 通过。三引擎各测 studio-many-dependencies、studio-zoom-wires、studio-preview-dependencies、studio-inspector-links，12 项通过。401 条依赖选中一条后转屏及异端删边回读对照 12 项通过。SWB286 追加 riskpathstatus，STUDIO_PATH_CONFLICT=1 同日冲突，STUDIO_PATH_HIDDEN=1 零宽字符。第三个任务原名恰等于首个任务展开的完整路径，选中验收后摘要应保留三个不同前置。studio-perf-risklist 在 568×320 模拟触屏下 400 条原因未展开时第二项距离首项由 4594px 缩至 68px。桌面 Tab 依次经过首项、原因开关和第二项，WebKit 以 Alt+Tab 验证。
+
+12 月 31 日 10:45，10:37 副本使用 WB_ZONE=America/Anchorage 和 WB_PIXEL_RATIO=1.25，三引擎桌面与模拟手机各测 wirepagepreview、wirecrossings、parkedprojects、wirethreshold、inspectsummary、wirepagearrival，36 组通过。独立探针 Australia/Lord_Howe 的 UTC 时差在 2028 年 4 月和 10 月各跨 30 分钟，1.75 倍像素比，12 组跨日历、暂存重开、余量与联动保存通过。9 月 30 日与 10 月 2 日按 0.39、0.46 人日写入，后项开工 10 月 3 日。
+
+10:42 副本 wiredenseundo 默认 401 条，设 STUDIO_EDGE_PLUS=0 为 400 条，STUDIO_EDGE_SIDE=64 为 4096 条。三引擎桌面和模拟手机 18 组隔离探针均通过，正式脚本默认另 6 组通过。点选未单独绘制的中间依赖，分别从工具栏和箭头搜索同一对任务，解除后再检查面板，撤销后比较每条路径、标题与绘制状态。401 条降到 400 条后全部重新绘制，4096 条在本例保留 73 笔可见线条、4096 个点击区域。
+
+12 月 31 日 10:38，10:06 副本 516 个白盒脚本全部通过。10:22 副本另跑 wirepagepreview，三引擎桌面和模拟手机检查 41 条前置与 1 条后续。清空起点、1 月 29 日、2 月 2 日和 3 日分别核对分页和按编号搜索的日期提示。1 月 29 日受前置和假日限制试排至 2 月 2 日。调序被阻止，V3 将 2 月 1 日改工作，重算保留手填起点，V4 刷新回读 2 月 1 日。
+
+studio-perf-foldedlinks 增加 STUDIO_EDGE_VISIBLE=1 显示休息日，STUDIO_EDGE_KEYS=1 从首键按下测到末键输入事件。STUDIO_EDGE_SIDE=64 时有 4096 条不同落点的线，输入 a63 b63，Firefox 模拟手机可见、临时隐藏、恢复 SVG 各 582、101、703 毫秒，桌面各 280、145、262 毫秒。对照 4096 条共用路径，模拟手机分别 197、72、73 毫秒。另测关闭搜索、点按恢复后的箭头、解除末条和撤销，三引擎双端共 6 组，路径及顺序恢复，计划保持 V2。
+
+12 月 31 日 10:31，10:22 副本 21 个 tests/browser/studio*.mjs 全部通过。wirecrossings 4 个批次各 5 项，150 条跨月依赖，折叠隐藏休息日显示 6 条路径。三引擎双端各查 9 个交叉位置和 2 个只看相关连线的位置，共 66 个，分页逐行核对实际命中批次的全部关系及顺序。显示休息日后还原 150 条，切回 6 条，计划仍为 V2。TypeScript 静态导入检查排期入口可达 58 个模块、领域层 38 个模块，未发现运行时循环依赖或领域层外部导入。
+
+12 月 31 日 10:27，parkedprojects 两个同名项目同一标签页先后保留未确认提交，STUDIO_ACTIVE_PROJECT 与 STUDIO_FIRST_SAVE 各取 0、1。三引擎双端 24 组，先到写入 V3，后到 409。已写入项重开无待存操作，另一项目按跨年最新余量保存到 V4，0.68 人日分别排成 0.65+0.03、0.32+0.36。另 12 组 V4 将元旦改补班、2 日改休，外部次日从 0.65 改成 0.64，V5 回读为 1 日 0.33、3 日 0.35。wirepagearrival 隔离变体 12 组，V4 恢复 src040 并改间隔后 V5 保留该条，仅移除 src039。10:22 副本 894 项单元测试、类型检查、两种构建和专项 lint 通过。详情收起按钮在 400 条风险末尾从 390×844 转至 844×390、568×320、320×568 后再转回，三引擎模拟手机均可点击。
+
+12 月 31 日 10:21，wirepagearrival 三引擎桌面及模拟手机 36 组通过。解除 src040，保存请求暂未到达，撤销后搜索 src039。STUDIO_PAGE_REOPEN=1 保留退出刷新，STUDIO_PAGE_IN_PANEL=1 在搜索中接收 V4，解除按钮禁用。STUDIO_PAGE_CONFLICT=1 先解除 src039，另一端改其间隔，重算拦截。改 src038 则 V5 只再解除 src039。起初 Firefox 手机两次等不到 V3 提示，原脚本没有控制两次写入之间的读回。现先核对已保存提示再写 V4，另设 STUDIO_PAGE_SKIP=1 延后轮询，直接读 V4 时仅提示版本更新，均未重复提交。
+
+inspectsummary 设 STUDIO_RISK_LINKS=2、3、4、41、400，加 1 条项目内后续，三引擎桌面和模拟手机 30 组。风险、依赖分别在超过 3 条时收起，展开仍可核对同名任务编号与开工日，末页仅本项目关系可解除。zoomfixedtwice 隔离变体 24 例，2028 年 2 月 26 日补班、28 日改休。两次重算后 2 月 25 日到 3 月 2 日每天 0.26，外项目逐日 0.25、0.2、0.4、0.15，公共投入 0.34 时无超载，0.35 时闰日超出 0.01。保留非法小数并修正后保存，V5 回读 1.3 人日，外项目未变。
+
+12 月 31 日 10:13，wirethreshold 三引擎桌面和模拟手机 6 组通过。折叠两批，隐藏跨月休息日，正常 35 条和冲突 6 条重叠。点按命中 41 条，第二页解除末条，40→撤销 41→重做 40，V3 刷新逐项核对。zoomfoldmesh 设 STUDIO_EDGE_SIDE=64，Chromium 桌面和模拟手机各测同条及其他依赖并发更改，4 组通过。studio-perf-foldedlinks 16 组通过。Firefox 模拟手机 4096 条依赖，两轮对照合并绘制前后，打开面板到第二帧 595→118、462→45 毫秒，背景连线可见时搜索两帧 81–408→20–60 毫秒。studio-perf-externalinspector 三引擎桌面和模拟手机 12 组，400、2400 条跨项目前置只读，详情正文分别距顶部 8030、47030 像素（手机模拟可视高度 265）。以上为隔离环境采样。
+
+12 月 31 日 10:09，receiptrevert 设 STUDIO_RECEIPT_YEAR=1 和 STUDIO_LAST_CENT=1。12 月 31 日保存回执晚到，撤销后放置 c，V4 将元旦改休、2 日补班，跨项目尾日占用差 ±0.01。V5 刷新按月核对 0.15+0.65+0.2 和 0.3+0.7，不足时仅 0.01 顺延。隔离探针三引擎桌面和模拟手机 72 例通过，正式脚本 Chromium 桌面同年、跨年及开关组合 40 例通过。sequences 种子 9151–9600 每组 90 步，三个时区分别覆盖跨年、夏令时终止和 2038 年，接受 23788 步，拒绝 13882 步，另查 1800 次延迟回执。09:31 快照 508 个白盒脚本全部通过。10:06 合并绘制依赖线后的快照 894 项单元测试、类型检查、两种构建及专项 lint 通过。
+
+12 月 31 日 09:59，SWB285 修后 wirepagepath、wirepagebounds 三引擎桌面及模拟手机 12 组通过。STUDIO_PAGE_COUNT=39、40、41、79、80、99 手机模拟另 18 组通过，含宽度 320、568、390、844、1280。任务详情入口 6 组验证仅搜相关 41 条。wirepagegrant 6 组真实本地协作者撤权和重新授权，V4 搜到 src040，V5、V6 核对前不能解除，核对后仅一次保存写入 V7。页面焦点、固定投入等另 32 个脚本通过。
+
+4096 条依赖分页后，按钮和重叠线两入口仅挂载 40 行共 200 个列表元素。StudioBoard 调整弹窗背后禁用范围后，Chromium 单次从点击到列表挂载后两帧，桌面重叠线 56 毫秒、工具栏 29 毫秒，模拟手机 61、38 毫秒。4096 条末页最后一条解除、撤销重做及并发重算在旧版和分页版各 4 组通过。旧版性能对照请设 STUDIO_EDGE_LEGACY=1。
+
+12 月 31 日 09:47，SWB284 补例 riskliteralbadge，查看风险时 a、b 同名开发，c 原名为项目 / 开发 · 编号 a。点击第三个按钮，回读只移动 c。09:43 副本 singleownerbadge、riskliteralbadge、riskpicknames、riskeditnames、riskmarknames 三浏览器桌面和模拟手机 30 组通过。09:45 副本 893 项测试、类型检查、两种构建和专项 lint 通过。
+
+zoomfoldmesh 设 STUDIO_EDGE_SIDE=12，三浏览器桌面和模拟手机，命中 144 条重叠线。另一端修改末条依赖时重算拦截，修改首条时刷新仍为 143 条。共 12 组通过。studio-perf-foldedlinks 另测 12、24、48、64，STUDIO_EDGE_TOOLBAR=1 从工具栏打开，默认点折叠连线。WB_MOBILE=1 模拟手机 4096 条时，两入口都渲染 20480 个列表元素，分别出现 260、268 毫秒的长任务。144 条时未记录长任务。并发回归中采样，耗时仅作定位参考。
+
+12 月 31 日 09:42，autotransityear 旧版 6 组跨年均误写，新版三引擎桌面与模拟手机含同日共 12 组通过。zoomyearcent 在洛杉矶和基里蒂马蒂时区，STUDIO_YEAR_EFFORT=0.85、0.86、0.87，36 组北京跨年保留退出、调序、外项目 V3 改曲线、重算与 V4 回读通过。1 月 2 日补班，余量 0.86。前两组下游 4 日开始，最后一组 4 日投入 0.01、下游 5 日开始。reviewed-day、auto-transit、risk-names、beijing-day、studio-first-day、auto-project、phase-deadlines、relations 八组通过。
+
+zoomsequence 隔离副本将跨年场景日期整体推后 56 天，2028 年闰日休息。54 行桌面 1.25 倍、55 行手机模拟 1.75 倍，种子 202802290 和 202802291，每 13 步远端变化。三引擎各 157 步，合计 942 步通过。WebKit 手机空白页视口宽 980，预检查读到约 0.696，调为与应用一致的 viewport 后重新跑完，应用页实测 1.75。
+
+12 月 31 日 09:35，SWB283 修后 risktransit、impacttransit、autotransit、manualtransit 三浏览器桌面与手机模拟 48 组通过。自动排期、交付风险、依赖顺延请求跨日送达时 409，仍为 V2，手动历史录入和同日对照 200。拒绝后另 18 组重算保留依赖草稿、冻结阻止顺延、自动排期可重新确认 V3。autotransitrace 6 组 V3 另一人将 A 排到 1 月 8 日，重算只选择 B 并在 V4 写入 5 日。修前 08:57 副本 490 个脚本通过，09:31 副本 892 个自动化测试、两种构建、类型与专项 lint 通过。
+
+12 月 31 日 09:29，SWB281–282 修后 riskpicknames、riskeditnames、riskmarknames 三浏览器桌面与模拟手机共 18 组通过。riskcapacityday 另 12 组，跨项目 1 月 6 日占用 0.35→0.65 人日，重新计算后两项从预览的 5、7 日改至 7、11 日。STUDIO_RISK_DAY=1 在确认前跨午夜，冻结阻止整批保存。SWB283 另用 impacttransit 测特性树依赖顺延、autotransit 测自动排期、manualtransit 对照手动历史录入。四脚本共用 studio-transit-fixture.mjs，STUDIO_RISK_SAME=1 测同日。
+
+12 月 31 日 09:19，SWB277–280 修后 deppathlookup、depcardnames、phasecardnames、depprojectfilter 三浏览器桌面及模拟手机 24 组通过。按路径搜索、修改指定同名前置间隔、辨识同名阶段和系统选项通过。Chromium 另跑 phase-gates、phase-deadlines、feature-peek、relations、label-search 通过。
+
+12 月 31 日 09:11，SWB275 修后 wirevisiblekeys、ownervisiblekeys 三浏览器桌面和手机模拟 24 组确认预览截图均不同，visiblematrix 60 组通过。真实准出与含隐藏字符的同形字面名，6 组箭头标题均可辨。SWB276 修后分人搜索、跨页保期共 12 组通过，保留原名、外部占用和目标编号。前置、特性树及时间轴的 label-search 另 6 组通过。08:56 快照 37 项浏览器验收、09:08:55 快照 892 项单测、类型、两种构建与白盒脚本 lint 通过。
+
+12 月 31 日 09:07，lastcentrelease 开 STUDIO_CENT_BOUNDARY=1，三浏览器桌面和手机模拟 36 组通过。2099 年末最后两日扣除外部和公共投入后剩 0.1、0.4 人日，0.49 和 0.5 均能落位。0.51 可先分人，确认落位会提示不足并保留待落位。异端调整曲线并释放 0.01 后，重算可落位，V4 回读 0.4 和 0.11，外部项目完整。
+
+12 月 31 日 08:57，SWB272 修后三浏览器桌面与手机模拟共 36 组，另加依赖合并 72 组及相关脚本 44 项均通过。SWB273、274 双库正逆键序均通过。删除撤销额外用修前服务删除、修后服务撤销，乙账号直接回读自己的项目授权从 q 到空再恢复 q。已有布局与固定投入只变对象键序可批改，改优先级或清空固定投入仍拒绝。zoomghostpinch 加 STUDIO_GHOST_YEAR=1 和 STUDIO_GHOST_STALE=1 跨 2029/2030 年，手机与宽屏触摸、条和手柄、第三指或取消共 16 组，异端更新后重算保留每日 0.35/0.65。
+
+12 月 31 日 08:51，SWB271 修后两库各 3 组通过。更名前后 report 准出与交期偏差都为 0，复盘新增和移出都是 0，可比较来源均为 4。实际交换修复曲线的对照保持新增。08:49 快照 875 项单测、类型、两种构建和白盒脚本 lint 通过。此前 08:16 快照 477 项白盒脚本全部通过，08:21 快照 37 项浏览器回归全部通过。
+
+12 月 31 日 08:48，SWB270 修后 assignkeyorder 三浏览器桌面与手机模拟 18 组、assignlegacykeys 双库各 3 组通过。保留草稿刷新 12 组、迟到回执撤销第二次改派后核对第 2 步再重算 12 组均通过。变换 delivery 键序、不同初始负责人和改估共 59472 组通过，含 1080 组预期调序拦截。08:44 快照 874 项单测、类型、两种构建及专项脚本 lint 通过。
+
+12 月 31 日 08:39，assignorderlinks 用 STUDIO_COMBINED_SECOND_OWNER=p2、p0、p3 或显式空值，覆盖 B 与 A 不同的初始人选。STUDIO_COMBINED_ESTIMATE 取 a、b 或不填。共 79296 组，1440 组按预期拦截选区变更前的调序。STUDIO_COMBINED_MIDDLE=1 且 STUDIO_COMBINED_RANK_FIRST=1，另一端只存中间估算，7296 组均拦截且不改原数据。原默认开关复跑 6384 组通过。
+
+12 月 31 日 08:37，sequences 开启 STUDIO_SEQUENCE_LABELS=1，TZ=America/Los_Angeles，STUDIO_SEQUENCE_FRIDAY=2028-02-04。种子 8901 至 9150，每组 85 步，沿用 8701–8900 开关。共接受 12444 步，拒绝 7354 次，恢复后对比 12434 条操作说明，覆盖全部 10 类。1000 段回执，241 组检测到冲突，9 组完成再次重算。原默认 40 组对照通过。
+
+12 月 31 日 08:36，wirereceiptrace 将两条易混名称的依赖分两笔提交，每笔断网、撤销、保留退出。STUDIO_WIRE_MASK=0、1、2、3 分别表示不刷新、仅首次刷新、仅第二次刷新或两次刷新。STUDIO_WIRE_WINNER=0 或 1 先送到第几笔，另一笔返回 409。三引擎共 48 组。再开 STUDIO_WIRE_PEER=1，第三笔相同内容和不同请求号先写入，两笔原请求均返回 409，不误报本地保存。24 组均在重算并保存 V4 后核对整份计划。adapters 另测同名的两位管理员和一位只读成员，SQLite 内存库和本地 D1 都交替写入 4 版。读取与轮询仅向提交者返回回执。只读写入、无效日期与过期版本分别返回 403、400、409，不改计划和回执。
+
+12 月 31 日 08:32，08:21 版另跑 31 个回执及保存脚本全过。lastcentbatch 外项目于 2099/12/31 固定投入 0.99 人日，12/29 休息。A、B 分别 0.16 和 0.34 人日。先调序用 STUDIO_CENT_REVERSE=1。重算少 0.01 人日时，AB 提示第 1 步 B，BA 提示第 2 步 A。异端补回余量，重算、暂存、刷新、撤销重做及保存后再次刷新，逐日明细与排期相同。两种顺序、两种余量共 24 组。fixedskillform 在固定投入表单未应用时降低成员技能或提高任务要求，回车无法提交。恢复技能并调整外项目跨月占用，1/29、补班 1/30 和 2/1 各保存 0.11 人日。12 组均通过。
+
+12 月 31 日 08:26，SWB269 修后 wirereceiptlabels 设置 STUDIO_WIRE_ASSIGN=0 或 1、STUDIO_WIRE_RELOAD=0 或 1，三引擎桌面与手机模拟 24 组通过。另开 STUDIO_WIRE_LATER=1，在回执面板打开时 V4 改名，依赖场景另删 A→D。回执按 V3 的旧名显示，按 V4 重算后保存 V5，不会复活已删边。两批分人场景拦截旧调序，撤销后不产生空写。24 组通过。08:21 版类型检查、873 项单元测试、双构建、白盒脚本 ESLint 通过。receiptpunctuation 独立校验 104 个名称，10 类命令共 75608 种单项和双项目标，类内无重名文案。命令说明现由 src/ui/studio/receipt.ts 负责，PlanningStudio 仍负责版本核对和面板操作，未改变保存格式。
+
+12 月 31 日 08:20，07:45 版 474 个脚本全部通过，无跳过。08:16 版修正 SWB268，zoomwirelabels 默认与 STUDIO_WIRE_ARIA=1、wirepreviewlabels 三引擎桌面及手机模拟共 18 组通过。Chromium 无障碍树 4 个解除按钮的描述分别包含序号及两端任务。STUDIO_WIRE_INDEX=0 至 3 逐条点解除，检查反馈、撤销、重做和 V3 全量变化，24 组通过。另跑类型检查、871 项测试、双构建及白盒脚本 ESLint 通过。studio-perf-linkdrag 1000 8 3 设 WB_STRICT=1，对照普通名和含「」、逗号、顿号、箭头的长名称，均零次读取无关任务，16 条边移动，保存 4001 条。连线移动阶段 3 次脚本耗时中位数分别为 13.8 和 14.7 毫秒，仅作本机观察。
+
+12 月 31 日 08:15，zoominheritphase 用双层特性继承另一项目的阶段截止，A 自身截止较晚，B 取更早的本项目日期，C 无继承。折叠状态下异端调整阶段和日历，重算、保存、刷新后检查展开、折叠及显示休息日。默认 A 为 2/28 → 3/1，STUDIO_INHERIT_ADVANCE=1 为 2/26 → 2/25，STUDIO_INHERIT_EDGE=1 为 1/2 → 1/3，与 1/1 共用首列边界。STUDIO_INHERIT_REST=1 时 3/31 也为休息日。桌面回车与手机模拟点按共 36 组通过。
+
+SWB268 的两项对照在 07:45 版三引擎桌面和手机模拟均复现。zoomwirelabels 首末行同文，Chromium 另点首、末行分别撤销重做再保存，4 组回读仅解除 a→b 或 a1→b1。wirepreviewlabels 把 D 的两个 FS 前置换成名字含关系说明和顿号的 C。预览箭头两侧完全同文，V3 仅 C。08:14 版 zoomwirelabels 新增 STUDIO_WIRE_ARIA=1，任务名含「，后续任务 」时可见行已区分，Chromium 无障碍树的首末解除按钮名称与描述仍完全相同。
+
+12 月 31 日 08:13，ranktrace 设 STUDIO_TRACE_EXTERNAL=33、34、35，外项目在 2/26 占 0.66 人日，在 3/1 分别占 0.33、0.34、0.35 人日。B 于 2/26 开始投入 0.34 人日。三档下 A 依次于 3/1、3/2、3/2 开始投入 0.01、1、0.99 人日。最后一档 B 于 3/2 补齐 0.01 人日。配合迟到回执、异端调序及合批，分别保留 2 人日和异端改回 1 人日。三引擎桌面手填 2/26 后刷新，手机模拟清空后重填，Chromium 手机模拟使用触摸调序。36 组均核对 V5 全量数据、逐日投入和全局区间。未启用回执的 24 组对照也通过。
+
+12 月 31 日 08:07，ranktrace 开启 STUDIO_TRACE_RECEIPT=1、STUDIO_TRACE_OFFSET=1，先将 D 下移再移回。STUDIO_TRACE_REVERT=1 让异端把 A 工作量从 2 人日改回 1 人日。异端已合批时第 4 步核对改派结果，未合批时第 7 步核对调序。另测 STUDIO_TRACE_FORK=1，在提交后本地先撤销工作量，回执提示第 3 步，重新编辑的冲突指向第 3 或第 6 步。两组各 24 例。未刷新可继续撤销前两步，刷新后不恢复已抵消的历史。初版用例忽略此差异，修正后重跑通过。STUDIO_TRACE_TOUCH=1 仅在 Chromium 手机模拟使用，先取消触摸拖动再调序，16 例通过，含修正撤销断言后单独重跑的 1 例。
+
+12 月 31 日 08:03，ranktrace 设 STUDIO_TRACE_RECEIPT=1，模拟 A 改 2 人日后保存断网，继续分人、调序并改回原负责人，再让原请求写入 V3，异端调序至 ABCED 写入 V4。第 5 步优先级冲突与 V3、V4 提示同时可见。撤销最后一步再重算，保存 V5，全量回读 BACED、BA 同批且 A 仍为 2 人日。三引擎桌面和手机模拟 24 组，另加起点输入、清空与 before、stale 退出对照 24 组，均通过。
+
+12 月 31 日 07:59，zoomrankjump 设 STUDIO_RANK_REVERSE=1 和 STUDIO_RANK_ROWS=199、200、501，B 跨过 195、196、497 项的长批次。异端倒置长批次，另合批 DC，1 月 30 日改为工作日。展开和折叠共 36 组，重算、撤销、重做及 V4 回读保留异端内部顺序与日历。ranktrace 设 STUDIO_TRACE_START=2027-02-26 或显式空值，配合 before、stale 两类退出和异端合批对照，24 组通过。三引擎均为桌面和手机模拟。另核对 Chromium 21、Firefox 8、WebKit 8 条验收路径，全部通过。
+
+12 月 31 日 07:51，ranktrace 最新版默认与 STUDIO_TRACE_LOST=1、STUDIO_TRACE_SAVED=1 组合，三引擎桌面和手机模拟共 24 组。异端已合批时 STUDIO_TRACE_RESTORE=before 在异端写入前保留、刷新并重开，stale 在冲突后检查无法恢复的提示且不显示保留入口，继续编辑后撤销冲突步骤。另 24 组均回读 V4 的 BACED，批次 BA，V3 未被误改。手机为窄屏模拟，跨行用鼠标拖动，单行用键盘。
+
+assignorderlinks 增加 STUDIO_COMBINED_ESTIMATE=a 或 b。先估 2，执行改派、依赖和调序，最后改到 3。异端已保存最终估算和分组，26880 组保留其他操作，不再重做改量和分人；STUDIO_COMBINED_MIDDLE=1 异端仅存中间值，3648 组均拦截。顺序由 STUDIO_COMBINED_RANK_FIRST 控制。
+
+12 月 31 日 07:46，studio-perf-rankconflict 设 STUDIO_PAIR_COUNT=160，末尾 U、V、W 的异端顺序 UWV。U 下移一格应提示第 481 步 U 与 W 冲突，STUDIO_PAIR_LOST=1 移到 W 后应指向 U 与 V。STUDIO_PAIR_SAVED=1 异端已合批。外项目 1500 项，默认路径前置读取 1286→4，CPU 中位数 1692.8→71.8 ms。漏调序且已合批 1553.0→28.6 ms。比较 13944 组顺序、连线、改派，含 5098 组优先级冲突，07:36 和 07:45 版记录一致。
+
+priorityshift 将 7 个执行项分成 64 种连续批次，翻转批内或批间顺序，枚举来源和目标，含旧草稿单项批次，21504 组验证顺序、移动成员、原始和插入位置。不修改原顺序或意图。ranktrace 的第 4 步触发上述两类冲突，STUDIO_TRACE_SAVED=1 异端已合批，STUDIO_TRACE_LOST=1 跨两行拖动；撤销冲突步骤后以 V3 重算，V4 合并为 BACED。
+
+12 月 31 日 07:38，SWB267 再测 STUDIO_LINKED_BACK=1，C→B 需带动 AB 整批排序。核对原第 2 步的调序提示，取消时不改 V3，重新确认、撤销及重做后 V4 只保存一次。三引擎桌面和手机模拟，异端顺序 AB 和 BA、临时改派和直接合批共 24 组通过。
+
+studio-perf-pairrank 设 STUDIO_PAIR_COUNT=160，320 个执行项配为 160 对，外项目 1500 项。每对暂分林晓、批内调序、改回周宁，异端已完成分组。480 步重算只保留 160 次调序，07:28 与 07:36 版同一外项前置读取 642→4，CPU 中位数 1026.3→19.7 ms。纯调序 322→4，475.7→17.1 ms。rankbridgeguard 设置同一参数为 1、3、16、64、160，覆盖经 1 或 5 个外项连回、单向、无关、上级特性与汇总依赖，240 组通过。另按 300 种次序分别跳过前 0、1、10 步，比对可重放的 256 组和拦截的 644 组，含过往布局，前后输出逐字节一致。
+
+12 月 31 日 07:33，SWB267 修复前新增 B→C 在三引擎桌面和手机模拟均误拦，解除同一依赖在 Chromium 桌面也误拦。STUDIO_LINKED_DIRECT=1 直接分给周宁不经过临时人选。修后 STUDIO_LINKED_REMOVE=1 解除与默认新增各测 AB、BA，三引擎共 24 组通过；STUDIO_LINKED_PEER 设 lag、curve、date、extra、owner 的 Chromium 20 组冲突均保留 V3。assignorderlinks 2–4 次改派，插入调序和增删依赖，逐个改变已确认的步骤范围，STUDIO_COMBINED_RANK_FIRST=1 交换插入顺序。总计 12768 组，648 组在单项调序后异端合批，按规则拦截。其余重放不重复分人，且未修改输入计划。
+
+12 月 31 日 07:30，SWB266 assigninnerrank，周宁待排 A、B 暂分林晓，批内 A 下移后改回周宁，再调序 C。异端仅将 A、B 成批时曾误报第 1 步批次变化。STUDIO_INNER_WHOLE=1 改为 B 下移带动整批，STUDIO_INNER_DIRECT=1 直接分周宁。修后三引擎桌面和手机模拟，远端 AB、BA 共 24 组通过。STUDIO_INNER_PEER 取 curve、date、extra、owner 的 Chromium 16 组保留原草稿及 V3。分人匹配不消耗调序步骤，撤销、重做及 V4 完整回读均核对。
+
+tripletabs 增加 STUDIO_TRIPLE_LOST=1。V3 写入成功，等 V5 保存后模拟 V3 回执丢失；STUDIO_TRIPLE_OFFLINE=1 连读回和轮询一并阻断，恢复连接再核对。此时无法只凭 V5 确认 V3 归属，首次落位重放被拦截。放弃草稿并刷新后载入 V5，余量 0、0、.08 人日。修正脚本在放行回执前注册监听，避免把其他页签的处理时间算入超时。三引擎桌面及手机模拟断网 18 组，常规、迟到、丢失回执另 18 组通过，均只有预期的 6 次保存请求。
+
+12 月 31 日 07:23，zoomtworebase 以 2000-02-25、2099-11-27 起步，STUDIO_TWO_REOPEN=1，桌面外占先变、手机模拟日历先变，确认落位前后各跑一次，8 组均与 V3 直接保存一致。2000-02-29 两项分用 .04 与 .05，固定投入 .23，外项目 .68。
+
+12 月 31 日 07:19，sequences 第三轮从 2027-04-30 起，种子 8701–8900，每轮 85 步，远端调序、固定投入、跨日、迟到回执及预览重用。10110 个步骤、5623 次无效输入、2285 次重放、192 次拦截与优化前一致。三轮总计 44171 条。07:05 隔离副本 864 项单测、类型检查、两种构建、白盒脚本静态检查、改派与保存等 61 个专项、Chromium 21 条及 WebKit、Firefox 各 8 条浏览器验收路径通过。
+
+12 月 31 日 07:06，transferreview 设 STUDIO_TRANSFER_COUNT=160、STUDIO_TRANSFER_ESTIMATES=1、STUDIO_TRANSFER_STRIDE=1、STUDIO_TRANSFER_OUTSIDE=1500。全部待改派，481 步回放，07:02 版外项目依赖读取 966→6，CPU 中位数 1235→38 ms。sequences 种子 8301–8500，46 步，跨年、固定投入及延迟回执组合，逐步记录项目、草稿重放及拒绝，优化前后 11189 条输出一致。第二轮从 2028-02-25 起，种子 8501–8700，67 步，跨日和远端任务变更，8676 个步骤、3527 次无效输入、2385 次重放、184 次拦截，输出也一致。
+
+tripletabs 三页签同组不同项目并发写同一人，1 月 29 日起余量 .80/.63/1，工作量 .73/.68/.94。V2 同发三份，V3 再发两份，V4 发最后一份，状态依次 200/409/409/200/409/200。V5 余 .08。三引擎桌面和手机模拟基线 6 组，STUDIO_TRIPLE_EXTRA=1 加周六工作日且 STUDIO_TRIPLE_ORDER 六种排列 36 组，STUDIO_TRIPLE_LATE=1 延迟 V3 成功回执至 V5 后 18 组均通过。延迟组首个页签重开仍显示 [0,0,.08]。
+
+zoomsparseleap 从 2028-02-27 起六天全休，依次只开下标 [2]、[1,3]、[0,5]、[2,3,4]、[]、[2]。闰日外项目 .61，首个可用日余 .39。逐日点合并标签核对详情，阶段边缘、日期与余量列偏差小于 1px，手工空排期、调序撤回重做及 V9 回读通过，三引擎桌面和手机模拟共 42 状态。
+
+zoomghostpinch 手机连续操作先关详情再点击，排除详情遮挡。Chromium 触摸模拟在 Pacific/Chatham 跨版本、America/St_Johns 恢复草稿两组各 24 例通过。zoomtarget 沿用黑盒同事修订，月末、旋屏、55–57 行靠末端移动与删除，三引擎 30 组通过。
+
+12 月 31 日 07:14，mixedscope 覆盖特性内与根级任务混选。先单独分人，再划选一项待排与一项已排，最后调序。外项目由 .60 改为 .61 时，重算不挪已有的 [.4,.1,.5]，V4 回读核对完整计划。STUDIO_SCOPE_PURE=1 两项同人均有日期时保留新批次。STUDIO_SCOPE_SWAP=1 对调，STUDIO_SCOPE_PEER 取 extra、locked、freeze、skill、batch；batch 只在远端把已排项和相邻第三项成批。后四种在第 2 步分别说明原因，原计划维持 V3。Chromium 桌面和手机模拟共 20 组，STUDIO_SCOPE_RESTORE=before/after 重算前后保留退出并刷新，三引擎桌面与手机模拟另 24 组通过。
+
+12 月 31 日 06:51，zoomcursor 设 STUDIO_CURSOR_STEPS=500，桌面 STUDIO_CURSOR_UNDO=1、手机模拟 29，模式 pending、branch、boundary、remote、diverge。后者在保存失联后撤销并改做落位，刷新两次，迟到回执到达后须核对保留已保存步骤，只撤销新增落位。三引擎 30 组通过。原手机脚本切换行时被特性详情挡住，现点按后先关闭详情。
+
+39 个 studio-perf 脚本在隔离副本用 node --expose-gc 逐个执行。retrycache 第二次失联时旧警告可提前触发 Escape，撤销超时。改为等当次请求、等待关闭按钮启用、核对请求数与面板消失，完整重跑两次均通过。两次发送后存储 4,929,223 字符，撤销后 4,929,234。并行回归期间 selectionui 连续和隔行选 60 项首屏就绪中位 32、34 毫秒，仅作观察。
+
+sequences 增 STUDIO_PREVIEW_SESSION=1，STUDIO_SEQUENCE_FRIDAY=2028-02-25，种子 8001–8300 沿用 7001–7600 开关。逐步比对直接执行、预览、原列及另一列松手、项目签名和未保存状态。18,692 个生效操作，1,200 段回执，首次拦截 278、二次 1、两次通过 21 组。zoomlastpointer 使用 Chromium CDP 鼠标，最后移动事件在 2/3，抬起时在 1/31，1/30 补班、2/1 调休。1/29 起 [0.16,0,0.29]，抓第二格平移后起点为 1/30，手柄直落为 2/2，返回原格不写入，桌面与触屏视口 8 组通过。
+
+12 月 31 日 06:45，06:16 隔离副本 459 个 studio-wb 脚本全部通过（无跳过）。同版另跑新增 5 个、更新 5 个脚本通过。zoomcursor 在后续调整手机操作后另跑默认路径通过。zeroleap 中 2/25 起 [0,0,0,0.85]，3/1 外项目占用 0.61，提示按 0.39 + 0.46 改派。另一端把 2/29 调休后首个投入日移到 3/2，外项目占用 0.14，提示余 0.86。重算前后分别改派，撤销、重做并保存 V4，保留原起点和曲线，实际投入 3/2 的 0.85。三引擎桌面及手机模拟 12 组通过。zoomfoldmesh 设 STUDIO_EDGE_SIDE=20，重叠 400 条逐端核对末条并解除，保存回读 399 条，6 组通过。
+
+12 月 31 日 06:40，zoomdst 在 Chromium、Firefox、WebKit 的桌面和手机模拟中固定 America/Los_Angeles，实际核对 2028 年春秋两次 UTC 偏移 480→420、420→480 分钟。切换前暂存重载，切换后另一端更新外项目，重算得到周日 0.39、周一 0.46，后项顺延至周二，版本 4，12 组通过。早期探针把模拟时钟直接从北京时间午夜跳到当天下午触发正常登录过期，最终用例只跨切换点前后各 5 秒。另用 studio-zone-fixture 在 Chatham、St_Johns、Lord_Howe、Marquesas 四处时区运行 zoomrollover（开 RELOAD、REPEAT）、zoomfixedday、leaptabs，Chromium 桌面 1.375 倍与手机模拟 2.625 倍 24 次通过。
+
+sequences 增 STUDIO_SEQUENCE_FRIDAY 以等星期替换日期。TZ=America/Los_Angeles，沿用 7001–7600 开关，种子 7601–7800 从 2027-12-24、2028-02-25、2028-03-10 开始，每组 800 段回执，首次拦截 188，二次 1，两次均过 11。种子 7801–8000 改 75 步、开 CROSS_DAY 和 REMOTE_TASK，从 2000-01-07、2099-09-04、2028-11-03 开始，分别为 193、0、7，均通过。
+
+zoomhintmatrix 的 STUDIO_HINT_LEAP=zero 或 mixed 设闰年 1/29 与 3/4 补班，STUDIO_HINT_MATRIX=5、STUDIO_HINT_BASE=0 或 1，四组各 7,776 条含各 3,090 条压缩重算。zero 用 [0,0,0,1]，排期覆盖从 1/28 或 2/25 开始，首次正投入分别在 2/1 或 3/1。按整段覆盖判断建议月，直接查看、重开和重算一致。
+
+12 月 31 日 06:33，WebKit、Firefox 的 16 条补充浏览器验收路径通过。zoomfoldmesh 两批实际完成日落在 1 月 31 日、2 月 1 日，均为隐藏休息日。折叠两批，点击 36 条重叠线，解除末条、撤销重做，另一端修改首条间隔并恢复 2 月 1 日工作，重算保存后回读 35 条。STUDIO_EDGE_SIDE=10 STUDIO_EDGE_REMOTE=same 时 100 条线命中，另一端改末条，第 1 步拦截，整份版本 3 保留。三引擎桌面、手机模拟 12 组通过。Firefox 桌面 STUDIO_EDGE_IMMEDIATE=1 在折叠后立即取坐标，5 次诊断中 1 次按下命中 hit，抬起时留白 18→0，SVG 宽 886→904，x 从 830.36 到 839.59，点击落在网格。普通脚本等待留白归零再取坐标。
+
+efforttransfers 开 DOUBLE、BETWEEN、PREFIX，第二位原负责人 p2/p3，ROUND 开关分别核对，STUDIO_CHAIN_PARTIAL=b 或 ab，另一端只改 b 或同时改两项估算及对照，9,936 组通过。sequences 种子 7001–7600 沿用 6401–7000 开关，改用 106 步，2,400 段回执，首次拦截 563、二次 2、两次均通过 35 组。
+
+12 月 31 日 06:29，zoomfixedgap 在 a 和 b 之间插入 51、52 或 94 个固定投入项，1 月 29 日至 2 月 3 日每天 0.01 人日。全局下 Shift 加下、上、下，焦点和选区往返于 b、a、b。分给林晓后另一端把 1 月 30 日改为工作日，每项由 0.04 改成 0.05。重算、撤销、重做和保存后逐项检查固定投入、人员、日期、顺序和版本，三引擎桌面及手机模拟 18 组通过。
+
+efforttransfers 增加 STUDIO_CHAIN_SECOND_OWNER 和 STUDIO_CHAIN_DOUBLE。默认 544 组通过。设 SECOND_OWNER=p2/p3、DOUBLE=1、BETWEEN=1、PREFIX=1，分别开关 ROUND、REVERSE，覆盖两项分别改量、部分提交回执及另一端改变组内顺序，7,452 组通过。
+
+12 月 31 日 06:27，06:16 副本 21 条 Chromium 浏览器验收路径通过。zoomactual 设 STUDIO_ACTUAL_HIDDEN=1，2 月 1 日为隐藏休息日，开发准出、实际完成分别核对批次展开、折叠及再展开。三引擎桌面和手机模拟共 36 次起点均在左边缘内 4 像素，12 次点击或点按均打开 a → b 详情。
+
+zoomsequence 设 STUDIO_SEQUENCE_RESIZE=1、STUDIO_SEQUENCE_THRESHOLD=1，三引擎桌面 71 步种子 20271231，手机模拟 78 步种子 20271232 并开 STUDIO_SEQUENCE_PROJECT=1。每 7 步另一端增删末行，55 行无占位、56 行有占位，共 63 次切换，核对手填日期、撤销重做、保存后顺序与外项目。另在 WebKit 和 Firefox 关闭 THRESHOLD，开 PROJECT 和 RESIZE，INTERVAL=13、STEPS=171，桌面 199 行种子 202701010，手机模拟 200 行种子 202701011，四组均通过。
+
+12 月 31 日 06:19，lastcentrebase 将业务日设为 2099 年 12 月 27 日，29–31 日均可工作。外项目原占用 [0.84,0.66,0.99]，第二天改 0.67 后 0.5 人日恰可按 [0.16,0.33,0.01] 落位。改成 0.68 时第 1 步提示 2099-12-31 上限，版本仍为 3。改回 0.67 后用原草稿重算，重开、撤销、重做、确认保存，分别核对版本 4、5 及整份外项目。三引擎桌面和手机模拟 12 组通过。06:16 副本 863 项单测、类型、双构建及白盒脚本 ESLint 通过。先前 454 项回归 453 项通过，dragversion 的隔离 Chrome 启动卡住，终止该实例后在同版单跑 12 组通过，06:16 新版整套回归中该脚本也已通过。
+
+12 月 31 日 06:16，06:04 版另测 52 个改派、重算、保存和分组脚本全过。sequences 种子 6401–7000 沿用 1–1000 开关，加 STUDIO_EXISTING_FIXED=1 STUDIO_STEPS=92，2400 段回执首次拦截 569 组、二次 2 组、全过 29 组。06:11 版 6001–6400 的重算、报错和完整项目记录与 05:51 版逐字相同。
+
+studio-perf-transferreview 加 STUDIO_TRANSFER_ESTIMATES=1 STUDIO_TRANSFER_COUNT=160，已提交分人和改量，只剩调序时外项前置读取 326→6 次，单次和两次分人对应 CPU 中位约 496/521→19/19 毫秒。STUDIO_TRANSFER_PARTIAL=1 留 10 项实际改派，读取 356/384→36/66 次，521/585→55/103 毫秒。末项已锁定时停止。studio-perf-effortlinks 的 STUDIO_EDIT_COUNT=96 中途落位读取 197→7 次。effortprotectedmatch 三引擎两端共 42 例。工作量相同仍保护锁定、实际完成、冻结首个正投入日，STUDIO_MATCH_EXTRA=1 核对固定投入和日历改变导致的历史投入。冻结仅至首个暂停日、冻结末日改休两种对照都只保留调序。
+
+六个先前隔离版本写 499/500/501 步，06:11 版读取，按 transferhistory 核对 18 组通过。用 effortreceipt 的本地静态资源切换方法，在同一内存服务和同一标签页由 05:20 页面写入 assignroundgroup 草稿，再由 06:11 页面读回，另一端按 AB 或 BA 成批。三引擎两端共 12 组重算、撤销、重做和版本 4 回读均通过。
+
+12 月 31 日 06:08，SWB265 修后 assignroundgroup 三引擎桌面与手机模拟 36 组通过。AB、BA 均只保留调序，批次多出 C、异端选了临时负责人、已有日期、曲线变动均停下核对。efforttransfers 加 STUDIO_CHAIN_ROUND=1，在末尾或第一次分人后调序，含逆序、部分回执和 5 类保护共 5624 组通过。加 STUDIO_CHAIN_TWO_GROUPS=1 将 AB 和 EF 隔开，异端逆序为 FE、BA。STUDIO_CHAIN_PREFIX=1 分别开关 TWO_GROUPS、ROUND、REVERSE、BETWEEN 共 13344 组通过（含与前项重复的部分回执）。06:04 版 862 项单测、类型、双构建与白盒脚本 ESLint 通过。
+
+12 月 31 日 06:05，05:51 版 Chromium 的 21 条验收全部通过。zoomreleasecolumn 用 WB_MOBILE=1，在 Chromium 分别开关 STUDIO_COLUMN_TOUCH=1 和 STUDIO_COLUMN_HANDLE=1，鼠标、触摸及任务条、手柄 12 组全部通过。zoompausemove 把 [0,0.12,0,0.23,0.15] 与 [0.15,0.35] 成批，从暂停日 1 月 29 日或补班日 30 日向后拖一个工作日，显隐休息日各试，Chromium 桌面、横屏手机模拟 8 组移到 1 月 28、30 日。STUDIO_PAUSE_CALENDAR=1 另一端取消补班，三引擎两端 24 组重算后移到 1 月 28 日、2 月 2 日，撤销重做及保存重开完整项目均相符。
+
+zoomsequence 设 STUDIO_SEQUENCE_PROJECT=1 STUDIO_SEQUENCE_RESIZE=1 STUDIO_SEQUENCE_INTERVAL=9 STUDIO_SEQUENCE_STEPS=289，Chromium 桌面 60 行、手机模拟 61 行，种子 202612310、202612311。各 32 次移除恢复和更新日历、外部曲线、成员时段及里程碑，跨年连线、余量、草稿与最终版本正确。transferhistory 双项改派共 499、500 步恢复成功，501 步不残留上次草稿。两个长度各 9 个已提交前缀，分别核对另一端完成改派或仅存估算后的步骤及 30 步撤销上限。effortreturn 加 STUDIO_RETURN_GUARD=temporary、independent、scheduled、load、curve，Chromium 两端均在原第 2 步停下，回读无额外写入。
+
+12 月 31 日 05:57，studio-perf-transferreview 设 STUDIO_TRANSFER_COUNT=240。外项目 1500 项，另一端已分完，仅重算 1 次调序，本地 241/481 步，外项目同项的前置读取由 484 次降至 6 次，CPU 中位数约 666/703 → 15/17 毫秒。加 STUDIO_TRANSFER_PARTIAL=1 每 16 项留一项本地分人，15 项实际变更，读取由 499/544 次降至 51/94 次，约 687/704 → 73/163 毫秒。逐次核对操作及完整项目。05:51 版 861 项单测、类型、双构建及白盒脚本 ESLint 通过。种子 5001–6000 统计与 05:45 版逐文件相同。另测 6001–6400，每组 15 步，沿用 1–1000 开关，共 1600 段回执，首次拦截 289 组、二次拦截 2 组，109 组全过，错误、项目签名、重算操作记录逐字一致。
+
+dragversion 在 Firefox 手机模拟日视图拖到 x366，松手时 2 月 1 日列左界 345→331，宽 34，指针已移入下一日。四次试验按实际落点均正确。脚本避开右侧 32 像素自动滚动区，松手前再核对落点。STUDIO_DRAG_CROSS=1 STUDIO_DRAG_DAY=1 三引擎手机模拟鼠标各 12 组，Chromium 桌面默认、跨月午夜各 12 组均通过。另设 zoomreleasecolumn 在 390×844 直接记录松手时鼠标下的日期，三引擎窄屏及手机模拟共 18 组。右滚至 2 月 2 日，左滚至 1 月 27 日，项目 1 月 29 日开始时取 29 日，项目 1 月 4 日开始时取 27 日。
+
+12 月 31 日 05:48，SWB263 的调序穿插和末尾调序各 5488 组全过，三引擎依次验证 BETWEEN、PLAIN、TWICE+SAME+TRIM，手机模拟依据按钮 title 核对完整姓名。SWB264 effortreturn 三引擎桌面和手机模拟撤销、重做、保存全过。efforttransfers 增 STUDIO_CHAIN_REPEAT=1，两种调序位置配合 STUDIO_CHAIN_PREFIX=1，修前分别 88、120 组撤销有残余，修后 4448 组均通过，另 5168 组冲突保护通过。与 SWB251 原脚本名冲突已消除，effortchain 两条边、三条边 8 种顺序和新脚本 4448 组独立重跑通过。05:20 版白盒 452/452，05:18 版另测 WebKit、Firefox 每引擎 8 条验收通过，05:45 版单测 860/860、类型、两种构建及白盒脚本 ESLint 通过。
+
+sequences 同开固定投入与异端改任务时改用 fix 同步移动 F 和固定区间。沿用 3001–4000 的开关，加 STUDIO_EXISTING_FIXED=1 STUDIO_CROSS_DAY=1。4001–5000 每组 36 步，3000 段回执，999 组首次受阻，1 组两次重算通过。5001–6000 每组 6 步，2385 段回执，846 组首次受阻，1 组二次受阻，153 组两次通过，保留远端变更及落库校验断言均通过。
+
+12 月 31 日 05:41，SWB262 最短复现为 effortorder 单设 STUDIO_ORDER_PLAIN=1，B 连续分林晓、周宁，C 下移，另一端直接分周宁。STUDIO_ORDER_TWICE=1 再加 STUDIO_ORDER_SAME=1 测另一端同时保存人选与工作量。efforttransfers 覆盖单项、双项、1–4 次分人、不同改量顺序和曲线，默认 544 组修前误拦 328 组。STUDIO_CHAIN_REVERSE=1 批内倒序 136 组误拦 124 组，STUDIO_CHAIN_PREFIX=1 部分回执 2224 组误拦 616 组。05:40 版三组均通过，STUDIO_CHAIN_GUARD 分设 owner、date、middle、curve、load 共 2584 组均按预期停止。05:18 版 Chromium 的 21 个受影响浏览器验收脚本全部通过。
+
+12 月 31 日 05:35，sequences 种子 3001–4000 开启 ESTIMATES、MIXED、PROFILES、REPEAT、CALENDAR、RECEIPTS、SECOND、REMOTE_TASK、REMOTE_ORDER，STEPS=21（均加 STUDIO_ 前缀），关闭迟到回执，直接验证异端改序、工作量和曲线。3000 段回执首次拦截 948 组、二次拦截 2 组、全通过 50 组，均符合预期。临时扩展 tabwalk 正反各 370 步，三引擎桌面 740×480、手机模拟 320×480 均访问 62 行，无跳行遮挡。另测 7 种矮屏各 104 步通过。
+
+zoomsequence 增 STUDIO_SEQUENCE_RESIZE=1，宽高候选分别 13、7 种，日期格与余量格两端偏差均须 ≤1 像素。三引擎桌面 55 行与手机模拟 56 行各 146 步（种子 31202612/31202613，STUDIO_SEQUENCE_PROJECT=1 STUDIO_SEQUENCE_INTERVAL=17），Honolulu 与 Kiritimati 时区 199/200 行、2.625 倍各 152 步，均核对跨年阶段、里程碑、依赖端点、最低余量、项目恢复和保存。三引擎手机模拟 57 行各 104 步及 Chromium 48/118 步通过两端对齐断言。zoomfraction 洛杉矶时区 1.1、1.25、1.5、1.75、2.625 倍显示比例，周六补班 1 月 23 日列边界和边界右侧 1 像素共 10 组点击拖动保存一致。
+
+12 月 31 日 05:26，sequences 设 STUDIO_ESTIMATES=1 穿插工作量修改，原有种子默认行为不变。共同开启 MIXED、PROFILES、REPEAT、CALENDAR、RECEIPTS、SECOND、LATE、AFTER_ACK（均加 STUDIO_ 前缀）。1–1000 组 33 步加 TAIL_LOAD，1001–2000 组 25 步加 EXISTING_FIXED、CROSS_DAY，2001–3000 组 53 步加 TAIL_LOAD、REMOTE_ORDER。共核对 12000 段回执，首次冲突分别 873、835、929，二次冲突 5、7、1，所有断言通过。双任务两次估算、分人先后及异端部分保存共 1440 组，1104 组按预期保留调序和分组，其余 336 组为先改量再分人而异端已分人但仍保留原量，均按保护规则提示复核。
+
+zoomkeylimit 设 STUDIO_KEY_LOWER=1，三引擎桌面与手机模拟 24 组，2000-01-01 补班，外部占用 0.65。方向键向左被拒绝，焦点保留，向右移到 1/3，V3 调序保留。zoomrestswitch 旧脚本在 1480 宽调整视口后拿到 1280 的任务坐标，实测按到空白。改为等任务条可交互并核实已开始拖动，五种宽度连跑四轮通过。05:21 版本 855 项、类型、两种构建及脚本 ESLint 通过。
+
+12 月 31 日 05:20，SWB261 三引擎桌面提前和延后聚焦 6 例、时间轴菜单、草稿位置、桌面缩放通过。360 行列表中选择倒数第二行，重开后可见，Firefox 只挂载附近控件，改聚焦已渲染的调序按钮验证首个按键。SWB260 三引擎桌面和手机模拟 18 例通过，12 组真实变更触发保护。effortorder 设 STUDIO_ORDER_PLACE=base 或 more，外部占用为 0.85、0.35 或重算时加至 0.85、0.65。保留草稿刷新撤销重做，最终 V4 读回 0.15、0.65 或 0.15、0.35、0.30，C 的调序仍在。
+
+12 月 31 日 05:11，SWB259 三引擎桌面与手机模拟 18 组往返通过。中间打开休息日，往返再关闭共 9 组，另含手机双指后重开。zoompivot 4 个宽度和 16 个列边界宽度，各按 3 种节奏发出 36 组双指回程，共 720 组，未发现松手后持续错位。zoomghostpinch 增加列宽变动检查，3 列手机下限单独断言，24 组通过。853 项、类型、两种构建及脚本 ESLint 通过。21 条浏览器路径及其后调整的 3 条脚本通过。
+
+12 月 31 日 05:03，SWB258 修后三引擎桌面和手机模拟共 18 组日、周、月切换。独立按 UTC 计算 2000–2099 年 1200 个月首、中、末日对应的三个月，studioPreset 共 3600 个窗口均正确。SWB257 另测拖动前填 1999 年末、拖动中填 2100 年初，任务条、手柄、已排和待排，含正常落位对照 22 组通过。
+
+12 月 31 日 05:00，SWB257 修后 startrange 三引擎桌面和手机模拟 24 例全部通过。手机模拟在同一标签页先由旧版写草稿再由新版读，直接恢复和撤销固定投入共 24 例。分人改派 12 例。越界起点恢复为空，确认落位禁用，不预报余量。另测输入 2000-01-01、2099-12-31、2028-02-29 后重开落位共 9 例，V3 回读第一项依项目首日落在 2027-01-01，余两项与输入相同。修后 852 项、类型、构建两种和脚本 ESLint 通过。修前版本 103 项专项和 21 条仓库浏览器路径通过。
+
+12 月 31 日 04:54，zoomdeadlinearrow 在 Chromium 桌面和手机模拟设 WB_PIXEL_RATIO=1.25、2.625，70 种宽度、同日和异日依赖合计 560 组命中通过。zoomghostsave 以 2028-02-28 和 2029-12-31 为起始周一，手机模拟在拖动、第二指加入、缩放、抬起和落位时跨北京时间零点，对比本地与远端写入。默认时区及 Honolulu、Kiritimati 合计 60 组通过。
+
+12 月 31 日 04:44，zoomreleasecalendar 跨月逐日投入 0.15、0.65、0.2 并预留修复 0.2，1/30 调班，2/1 从休息变工作。开发准出由 2/2 提前到 2/1，完工由 2/4 提前到 2/3。折叠、展开及保存 V4 核对共 72 个箭头位置。zoomedgevirtual 设 STUDIO_WIRE_ROWS=360 与 STUDIO_WIRE_ROTATE=1，横竖屏切换前后 48 个箭头命中。zoomthinbar 里程碑位于 2000 年首日或 2099 年末，折叠和休息日开关共 96 次点按，均回到对应起止日期。以上均覆盖三引擎桌面和手机模拟。forecastcheck 另设 STUDIO_FORECAST_MIXED=1，加已排改派、固定投入和临时人力窗口，360 组 1,800 项全部通过。
+
+12 月 31 日 04:37，SWB256 修后三引擎桌面和手机模拟 36 例通过。effortorder 设 STUDIO_ORDER_TRIM=1 裁至 0.15 后补至 0.8，结合 STUDIO_ORDER_OWNER、STUDIO_ORDER_GUARD 的 24 例通过。04:35 副本通过 850 项单测、类型检查、两种构建和白盒脚本 ESLint。04:33 副本并发申请测试曾返回两个 503，同副本单独复跑 3 次均 5/5 通过。
+
+effortreceipt 同时设 STUDIO_RECEIPT_GROUP=1 与 STUDIO_RECEIPT_WEB 指向另一个隔离构建的 work/whitebox-web 目录，写入待核对草稿后切回本地构建读回。仅在同一内存测试库内替换静态页面。分人模块拆分前后双向各 18 例通过，包含三引擎桌面和手机模拟。同一版本另测 STUDIO_LEGACY_EVICT=1 的 zoomlegacy 三种格式、合批回执及先分人后改量共 54 例通过。
+
+zoomwheelmatrix 此前一次放大后翻月仍保留缩放，普通模式 30 点实际仅检查 1 点。每次先转全局再翻月复位，普通 30 点、STUDIO_WHEEL_GRID=1 的 1,176 个放大位置、STUDIO_WHEEL_NARROW=1 的 72 个窄屏缩小位置通过。zoomscrollpinch 左右方向、任务条与拖动手柄、中途加入第二指、回捏复位、自动滚动开关共 32 例通过。
+
+12 月 31 日 04:24，SWB255 修后三引擎桌面和手机模拟 36 例通过。effortreceipt 设 STUDIO_RECEIPT_FIXED=1，改到 2 后固定 1/29 至 2/3，每日 0.5，异端存 2 并将 2/1 改休时第 3 步拦截。本人 V3 后异端改休允许 V5 存 1.5，三引擎共 18 例通过。设 STUDIO_RECEIPT_GROUP=1，V3 后 V4 同时完成分人和改量只留调序，B 曲线或分组不同仍拦截。studio-perf-effortlinks 设 STUDIO_EDIT_COUNT=32，在两次改量间落位独立任务，外项目首项前置读取 193→69，线程 CPU 中位 197→85 毫秒。04:22 副本 847 项单测、类型检查、两种构建与白盒脚本 ESLint 通过。
+
+12 月 31 日 04:18，03:41 副本 436 个白盒脚本全过。SWB253、254 各自修后三引擎桌面和手机模拟各 36 例通过。04:09 副本对四项依赖链 36 例和二次重算 18 例全部通过。zoomresumeevent 设 STUDIO_EVENT_BOUNDS=1 并同时开启刷新与确认保存，Chromium 桌面和手机模拟，日视图及全局，事件和等待 24 例通过，含 2000 年首日、整月休息的闰日、2099 年末。
+
+12 月 31 日 04:11，SWB251 修后三引擎桌面和手机模拟 48 例通过，SWB252 同样覆盖 36 例。linkclosure 比较草稿增删依赖与完整重建，32,256 次结果一致。effortimpact 设 STUDIO_IMPACT_UNLINK=twice，刷新后再次重算，异端恢复依赖时 V5 落在 1/6，仍解除时按余量 0.38、0.62 跨年投入。04:09 隔离副本 840 项单测、类型检查、两种构建、白盒脚本 ESLint 通过。
+
+隔项选 60 项修后，selectionruns 同机线程 CPU 中位 407→22 毫秒，selectionui 手机模拟前 5 人结果齐全中位 693→44 毫秒。forecastcheck 跨年调休、外项目非均匀余量、双阶段和四类依赖等 360 组，1,800 项预估与逐批落位的开工、完工、投入曲线一致。
+
+12 月 31 日 04:05，effortchain 设 STUDIO_CHAIN_LONG=1，新增 A→B→C→D 三条边 6 种顺序，修前仅 1 种拦截。04:01 隔离副本 836 项单测、类型检查、两种构建和白盒脚本 ESLint 通过。Firefox 的 studio-zoom-wires.mjs:276 入口单次点击超时，原样 3 次复跑通过。
+
+12 月 31 日 04:02，SWB250 修后 effortbetween、effortimpact 三引擎桌面和手机模拟 54 例通过。STUDIO_IMPACT_REASSIGN=1 先改派再改量，Chromium 另 6 例通过。studio-perf-selectionruns 以 300 项选 60 项，对比连续选择与隔项选择，前 5 人预览均为 3/26 完成，试排分段 5→300，单机线程 CPU 中位 21→407 毫秒。
+
+12 月 31 日 03:53，SWB247、248 修后三引擎桌面和手机模拟均通过 effortequal、effortpeer、effortreceipt。A 终值一致允许继续，异端只存中间值 2 时拦截，本人 V3 回执和回执后 V4 可继续。SWB249 单项和 30 项混选共 12 组通过，Firefox 手机首次进入排期工具超时，原样重试两次通过。zoomtworebase 跨年与闰年 2 月两次重算、刷新恢复共 24 组通过。zoommarkedge 1/29、1/30、1/31，两种休息日开关共 36 例通过。03:51 隔离副本通过 832 项单元测试、类型检查、两种构建和白盒脚本 ESLint。
+
+03:45 版签名缓存修后，studio-perf-signatureheap 用 node --expose-gc，600 项 30 次改量撤销历史堆增 50.8→4.2 MB。29 个净变化、撤销、重做脚本及 effortclean 三类初始布局通过。studio-perf-preserveowners 120 位负责人同日 12 人日不可保期时逐人试排 120→0，keepcheck 288 种方案共 3456 次与单人预览比对一致。时间与内存均限同机参考。
+
+12 月 31 日 03:38，effortcalendar 两次重算，1/30 调班并被外部占用 0.64，当日超 0.14。再把 1/30、2/1 改休，外部占用降至 0.26，V5 回读 1/29、2/2、2/3 分别投入 0.5、0.5、0.2。含无效输入、取消、人员变化，三引擎桌面和手机模拟 24 例通过。03:28 隔离副本另通过 21 条浏览器验收路径。studio-perf-preserveui 对比额外技能各异时的保期筛选，Chromium 同机三次中位 703→46 毫秒，筛出 119 人。
+
+12 月 31 日 03:30，SWB246 修后三引擎桌面共 12 例通过。03:28 隔离副本通过 821 项单元测试、类型检查、两种构建及白盒脚本 ESLint。zoomfixedlate 设 STUDIO_FIXED_LATE_CALENDAR=1，分别测试等 V3 回执、STUDIO_FIXED_MISS_RECEIPT=1 直接看到 V4、STUDIO_FIXED_LATE_INPUT=rate 或 start 保留原输入，三引擎桌面和手机模拟 24 组通过。efforttail 同样六种环境下各 3 例通过，改量 1 → 0.15 → 1，直接和重算保存均为 1/29 投入 0.15、2/1 投入 0.85，远端仅改曲线尾部时保留 V3。zoomresumeevent 保存回读事件与自然日等待各两日期共 24 例通过，调序只改独立优先级。
+
+12 月 31 日 03:19，SWB245 修后三引擎各跑桌面 48 行和手机模拟 208 行刷新恢复，默认、日、全局共 36 例事件定位通过。SWB244 恢复测试后复跑 24 例通过。legacysolo 旧单项批次、外部非均匀余量与固定投入在三引擎桌面和手机模拟均通过直接保存和重算回读。
+
+12 月 31 日 00:32，SWB244 修前，三引擎减高和加宽均跳到 15 像素，跳过缩放和仅增高未跳。修后三引擎各 8 例通过，Chromium、WebKit 保持 1100 像素，Firefox 保持 401 像素。SWB243 版本另通过 765 项测试、类型检查、两种构建和 30 条仓库浏览器路径。
+
+12 月 31 日 00:26，SWB243 修后，任务条、日期箭头和连线按钮替换时，三引擎桌面 Ctrl 与 ⌘ 滚轮双向切换 24 例，转屏 3 例，Chromium 手机模拟双指 2 例通过。加 STUDIO_BAR_OTHER=1 先选 B 手填 1/29、只聚焦 A，再跑 29 例，缩放期间 B 的选中状态和起点不变。转屏分支先进入周视图再填日期，避免初始窗口不包含 1/5。
+
+12 月 31 日 00:23，SWB242 版本 zoomsplitoffset 设 STUDIO_SPLIT_REMOTE=1，在直接、保留重开、刷新重开三条路径中，拆批后外项目改为 0.15、0.4、0.05，1/30 补班，2/1 调休，重算后撤销拆批。36 组先填 1/29，保存后 A 为 1/29 投 0.85、1/30 投 0.15，B 为 1/30 投 0.45、2/2 投 0.55，外项目不变。另 36 组 STUDIO_SPLIT_EMPTY=1 保留空起点，禁用落位，V3 未新增写入。
+
+12 月 31 日 00:20，zoomrankjump 三引擎桌面和手机模拟，199、200、512 行共 36 例，展开与折叠时 B 分别越过整批再回退，调序焦点可见，保存未改原日期或批次。STUDIO_RANK_REBASE=1，199 和 200 行共 24 例，远端将 C、D 换序合批，调休后重算及撤销重做均保留本地跨批调序、远端 DC 批次和 A 的 1/29 日期。
+
+12 月 31 日 00:16，SWB242 三引擎验收。zoomsequence 设 STUDIO_SEQUENCE_PROJECT=1、STUDIO_SEQUENCE_INTERVAL=19、STUDIO_SEQUENCE_STEPS=201，桌面 199 行种子 20261231，手机模拟 200 行种子 20261232，共 1206 步、60 次恢复项目，跨年日期、余量、依赖、阶段和里程碑及最终保存通过。zoomwheelkeyfocus 设 STUDIO_WHEEL_SPACE=1，按住空格滚轮切换日与区间，9 组保留 1/18。zoomdragwheel 205 行纵滚超过 5000 像素、Ctrl 滚轮、横滚，分别从手柄和任务条拖到 1/29，原批次平移保留 0.75 人日并提示超出 0.36，STUDIO_DRAG_FIRST=1 首次落位读回 1/29 为 0.39、2/1 为 0.36，合计 36 例通过。另在 SWB241 版本跑完 30 条仓库浏览器路径。
+
+12 月 31 日 00:10，SWB242 修后，三引擎键盘 3 行和 264 行共 30 个宽度组合，手机模拟触摸 9 个组合通过。fixedrisk 设 STUDIO_FIXED_RISK_JUMP 为日、周、月、全局，1/29 到 2/3 固定投入，2/1 休息。直接设置和远端调曲线后重算，在保存前与刷新后均定位 2/2 缺口 0.1 人日，三引擎桌面、手机模拟共 96 次。隔离副本 765 项测试、类型检查及两种构建通过。
+
+12 月 31 日 00:04，SWB241 版本三引擎桌面、手机模拟固定投入跨月定位、仅应用、退回和改投入率 96 例均通过。SWB238 追加跨月保存 36 例通过，24 例 V5 为 0.92 人日，12 例补班 V6 为 1.15 人日，外部项目、日历和调序均保留。SWB242 键盘三引擎 15 组宽度均复现，Chromium 模拟触摸和 3 行键盘对照也复现。
+
+18:51，SWB236–238 三引擎桌面、手机模拟 18 组通过。SWB239 三引擎桌面 Ctrl 和 ⌘ 滚轮双向缩放 18 组通过。SWB240 修订后，桌面横滚、桌面与手机模拟横向滚动、固定表关闭和选人面板返焦合计 21 组通过。
+
+18:43，SWB235 版 27 条浏览器路径及 12 组新版本、联动返焦通过。zoomfixedretry STUDIO_RETRY_HOLD=1 首次重算失败后撤销冲突项，二次重算时长按回车转屏，含三位小数和远端改派，三引擎两端有无先前调序共 36 组通过。18:41 样式修订后 session、binding、description 通过。同一 studio-perf-style 三轮峰值从 5388、2938、5388 降到 187、187、187，记录的是元素数。
+
+18:34，SWB232、233 修后，三引擎桌面与手机模拟共 30 组通过，含跨年和闰日、单次及重复回车、Esc 和返回调整。SWB234 的横滚补例 zoomdayrotate STUDIO_DAY_JUMP=1，原先焦点在 1/5，横滚到 200px 后仅增 2px 高度就会自动返回 68px。首版修复后纵横滚、只减高度、转屏及详情重开 28 组通过，后续版本另验。
+
+18:29，SWB226 版 416 个脚本全过。SWB230 版 npm test 765 项、类型检查、两种构建通过。三引擎桌面和手机模拟 SWB229 重开与 SWB230 三种操作共 24 组通过。zoomscrollpinch 左右方向、手柄与任务条、滚动中途与到边、单向与逆向缩放，32 组触摸通过。SWB231 修后 320、390、430 宽，4 行和 224 行，三个引擎两端共 36 组可见 2099/12/31。
+
+18:20，SWB228 修后副本 npm test 765 项、类型检查、便携和常规构建、21 条浏览器路径通过。大包及路由分类提示仍在。SWB228 专项 22 组通过，手机触摸上滑仅 Chromium。SWB229 直接转屏、仅缩高度、横滚、截止合并共 30 组通过。批跑时发现 zsh 合并了部分环境变量，已单独重跑高度、上滑和 SWB221 清空后长按最低余量，核对原日期及键盘日志。
+
+18:11，SWB226 的日期与余量合并、概览切逐日共六组通过。SWB227 用 STUDIO_EDGE_SAME=1 STUDIO_EDGE_MATRIX=1 扫描 320–1366 共 70 种宽度，检查聚合标签中心与两条箭头的实际命中元素，再点 390 宽的标签读详情。Chromium 和 Firefox 手机模拟、WebKit 桌面均通过。
+
+18:07，SWB220–224 修后，三个引擎桌面与手机模拟共 42 组通过，含 18:20 补跑的 6 组。SWB225 的 320 和 600 宽共 12 组通过。zoomtworebase 追加 STUDIO_TWO_REOPEN=1，在首次远端核对后保留并退出、刷新重开，再核对第二次远端更新。纽约夏令时开始和结束、檀香山跨年、基里蒂马蒂闰日、悉尼夏令时结束、上海月末，桌面先变占用，手机模拟先变日历，落位前后共 24 组与直接落位对照一致。
+
+18:00，SWB214 修后副本 404 个脚本全部通过，无跳过。
+
+17:53，SWB218 修后三引擎 390、1024、1280 宽各两组通过。SWB217 版的 zoomsequence 加入屏幕坐标检查，用 SVG 圆点中心和箭头尖端的屏幕位置，对照日期列。STUDIO_SEQUENCE_ROWS=201 STUDIO_SEQUENCE_STEPS=148 STUDIO_SEQUENCE_INTERVAL=23 STUDIO_SEQUENCE_PROJECT=1 WB_PIXEL_RATIO=1.5，桌面种子 20281207，手机模拟 20281208。三个引擎共 888 步和 36 次项目恢复重算通过，未见箭头错列。
+
+17:48，SWB217 新版 WebKit 和 Firefox、首版修订 Chromium，均通过桌面及手机模拟的左右端、折叠与显示休息日检查。zoomthinmatrix 对每条取 17 个位置检查首尾、单调和边界，15001 条通过。SWB214 的 Firefox 501 行风险确认按钮限定在 .impactActions 后，点击用时 358ms，回读 A→K。此前 15078ms 包含整页按钮查找，不能当作业务保存耗时。
+
+17:46，zoomtworebase 支持 STUDIO_TWO_FRIDAY。桌面先变外项目占用，手机先改日历，各自比较确认落位前后重算与直接保存。纽约 2027-03-12、2027-11-05，檀香山 2027-12-31，基里蒂马蒂 2028-02-25，悉尼 2027-04-02，上海 2027-01-29，共 24 组直接保存 V3 与重算 V5 的固定投入、外部曲线和批次日期一致。
+
+17:43，SWB216 修后 Chromium 桌面、手机模拟和 WebKit 桌面两入口的取消与普通点击通过。SWB215 版另测 16 组拖动和触摸交接全部通过。SWB214 版在 Chromium、WebKit、Firefox 桌面分别测 199、200、201、501 行划选、调序和连线，35 组一次通过。Firefox 的 501 行连线在风险确认处超过 5 秒，放宽等待后回读正确，二次确认点击耗时 15078ms。Firefox 单次滚动实际为 401px，落点 K，其他两引擎为 5800px，落点 t83。
+
+17:42，SWB211 版 zoomsequence 在三个浏览器引擎的桌面、手机模拟均通过。STUDIO_SEQUENCE_PROJECT=1 STUDIO_SEQUENCE_INTERVAL=31 STUDIO_SEQUENCE_STEPS=386 STUDIO_SEQUENCE_ROWS=219 WB_PIXEL_RATIO=1.75，桌面种子 STUDIO_SEQUENCE_SEED=20280307，手机 20280308。共 2316 步、72 次项目删除恢复并重算，逐步核对跨年缩放、阶段、里程碑、依赖和人力余量。
+
+17:38，SWB215 修后 Chromium 256 行和 WebKit 200 行均在确认 D 按钮已经卸载后松手，回到顶部可继续拖动，隔离库回读 bcda。
+
+17:36，SWB205 版 397 脚本全部通过。SWB212 修后拖动中保持搜索焦点，桌面和手机模拟按住 Esc 后仍为 A 和林晓。SWB213 修后 Chromium 20 行及 256 行划选、调序、连线通过。SWB214 修后 WebKit 256 行依赖拖线重复 5 次，预览和回读都命中 t83。
+
+17:30，SWB211 短按 Esc 回归通过。studio-perf-dragpins.mjs 260 18 10 使用 WB_STRICT=1 检查顶边静止时重复计算的连线键。260 行、2545 条连线下，顶边停留 18 帧无滚动时由 43265 次降至 0，脚本累计耗时由 57.6ms 降至 2.2ms。静态连线分层后，模拟移动指针 18 次，预览路径变化 17 次，静态连线键重建 0 次。计数和耗时分开运行，时间只用于同机对比。
+
+17:28，SWB209、210 修后桌面与手机模拟折叠后均能继续调序，连续翻两个月后落位 B 实存 3/1。复查 SWB207 四种入口和 SWB208 任务条、手柄、待排虚线、有效日期两端共 16 组通过。SWB207 版 21 条仓库浏览器路径通过。
+
+17:23，SWB207 新版 Chromium 桌面和手机模拟四个入口共八组通过。原版桌面固定表单路径未复现，手机模拟会丢失 0.23 输入。SWB206 增测桌面 WebKit 和 Firefox 日期尺与空白轨道，第一次 Esc 冻结视窗，松手后第二次 Esc 正常退出或询问。zoomghostpinch 的 STUDIO_GHOST_ESCAPE=1 在任务条、手柄和划选切双指后按 Esc，390 和 1024 宽触摸模拟均保留起点且不新增改期。
+
+17:18，SWB206 修后 Chromium 桌面和手机模拟在日期尺、空白轨道都能止住视窗，手机双指也通过。SWB204 按下未拖动退出对照通过。SWB205 版 sequences 种子 15401–19800 加跨日、尾部占用、迟到回执，4400 组中 3355 组冲突，1030 组二次重算成功，15 组二次阻止，断言通过。
+
+17:13，SWB205 修后 Chromium 桌面、手机模拟与 WebKit 手机模拟 205 行通过。STUDIO_FIXED_INNER=1 选 BC 同批的 C，折叠后打开固定表。重算后关闭表单定位汇总行 B，应用后定位独立行 C，保存回读只固定 C 0.92 人日。Chromium 桌面 35 行、手机模拟 205 行各八组通过。zoomfixedleave 用 STUDIO_LEAVE_NATIVE=1 验证 Chromium 桌面取消和允许刷新，STUDIO_LEAVE_BACK=1 验证桌面和手机模拟取消或确认返回特性树。STUDIO_LEAVE_PENDING=1 模拟调序保存未送达。未应用的 0.237 不写入标签页记录，也不写入计划。
+
+17:07，zoomsequence 开 STUDIO_SEQUENCE_PROJECT=1，STUDIO_SEQUENCE_INTERVAL=23、STUDIO_SEQUENCE_STEPS=310、STUDIO_SEQUENCE_ROWS=267，WB_PIXEL_RATIO=1.25。桌面和手机模拟分别用 STUDIO_SEQUENCE_SEED=20280115、20280116。每次外部日历、容量和里程碑更新前先删除再恢复当前项目，交替测试先读取恢复版本或直接读取后续更新。三引擎共 1860 步、78 轮删除恢复，逐步核对手填日期和缩放内容，均保存到 V42。SWB204 隔离副本通过 756 项测试、类型检查、两种构建和 21 条浏览器路径。
+
+17:04，zoomfixedretry 先给 A 分人，再填 B 固定投入。另一端改派 A，重算失败后只撤销冲突操作，再补班并重算。STUDIO_RETRY_BOTH=1 同时改派 B，须拒绝套回输入。STUDIO_RETRY_INVALID=1 将每日投入改成 0.237。各测有无前序调序，三个引擎桌面和手机模拟共 48 组通过。zoomfixedroleflip 开 STUDIO_ROLE_ACCEPT=1、STUDIO_ROLE_SECOND=1，调序请求迟到写入 V5，另一端删除再恢复，V7 不重复调序也不能撤销已保存操作。组合 STUDIO_ROLE_LATER 和 STUDIO_ROLE_COMMIT，Chromium 桌面与 WebKit 手机模拟各四组通过。
+
+16:57，SWB203 修后任务条和手柄、拖动与不拖动的桌面和手机模拟合计八组通过。SWB204 加 STUDIO_PAN_ACTIVE=1 先横移 40 像素，STUDIO_PAN_RESTORE=1 恢复项目后再松手。两种设置和直接退出共 12 组通过。zoomfixedfocus 加 STUDIO_FOCUS_ROTATE=end，在结束日期仍有焦点时横竖屏切换，Chromium、WebKit 各四组通过。zoomfixedintervals 按 UTC 逐日枚举，六种日历合计 10410 个区间，覆盖跨月、闰日、全年无休、全部停工和投入上限。
+
+16:51，SWB202 修后 Chromium 桌面和手机模拟 STUDIO_ROLE_PENDING=1 STUDIO_ROLE_COMMIT=1，拦下调序的第一次保存后再填表，重算并提交 V7。单独收回再授予编辑权、移出并恢复 B、删除再恢复项目均通过。STUDIO_ROLE_SECOND=1 换到第二个项目，STUDIO_ROLE_PROMPT=cancel 或 wait 在缺失时按 Esc，分别在恢复前或恢复后选继续编辑。STUDIO_ROLE_LATER=1 在恢复后加 1/30 补班再回焦。Chromium 桌面、WebKit 手机模拟各六组通过，V7 或 V8 回读 0.92 或 1.15 人日，第一项目未变。
+
+16:49，SWB199 隔离副本 383 份白盒脚本通过。SWB200 隔离副本 753 项测试、类型检查、两种构建、15 条浏览器路径通过。SWB201 修后 Chromium、WebKit 手机模拟 568×320、667×375、844×390、390×844 均可见聚焦日期。Chromium 增测 STUDIO_FOCUS_DESKTOP=1 三种桌面尺寸和 STUDIO_FOCUS_EXISTING=1 已有固定投入，合计 14 组保存到 V4，回读 1.15 人日。
+
+16:43，SWB200 修后 Chromium 桌面、手机模拟和 WebKit 手机模拟各 20 组通过。zoomfixedlate 设置 STUDIO_FIXED_LATE_INPUT=start、end、rate、empty，依次清空开始、清空结束、输入 0.237 或清空投入，重算后保留原文且不可应用。默认有效值回读 V4 为 0.92 人日，补班为 1.15 人日。zoomfixedguard 外项目调到 0.87 后首日超出 0.1 人日，改派、固定和移出任务均未套回旧输入。zoomfixedday 从 2028/2/29 进入 3/1，过期输入禁用，修正后 3/1 至 3/3 为 0.69 人日。zoomfixedtwice 桌面连续重算、取消、远端改日投入及无效输入四组通过，V5 读回周宁 1.3 人日。
+
+16:33，zoomsequence 增加 STUDIO_SEQUENCE_INTERVAL=37，STUDIO_SEQUENCE_ROWS=273，STUDIO_SEQUENCE_STEPS=450。桌面起始种子 STUDIO_SEQUENCE_SEED=20280112，手机模拟为 20280123，均设置 WB_PIXEL_RATIO=1.25。每 37 步改变一次补班、外项目曲线、人员可用时段和隐藏日期标记。Chromium、WebKit、Firefox 各两轮，合计 2700 步，72 次重算，6 轮均撤销重做后保存至 V15。逐步检查依赖、阶段区间、里程碑日期、每日或分段余量及未确认的输入，保存后对照外部完整项目。
+
+16:32，zoomcursor 用 80 项同批、220 步真实命令生成 371781 字符的独立标签页记录。撤销 7 次后输入 A 的 2/16。STUDIO_CURSOR_MODE 可取 reload、keep、boundary、remote、pending、quota、missing、old。Chromium 桌面及 WebKit 手机模拟全过。刷新与保留退出只恢复第 213 步，继续撤销最早到 190，回执晚到与日历重算回读到 V4。临界配额回退完整记录，丢失位置或标识不匹配不恢复过期尾部。branch 改做分人再撤销，重开后未恢复已被替代的操作，桌面实存正确。
+
+16:28，zoomhistorymatrix 枚举 26 种三项批次布局，空起点、手填、未输入，以及任务脱离或加入批次、换序、已排或未指派，共 17784 组。zoomundooffsetmatrix 对照不同命令编号起点与 0 至 30 步撤销记录，102 组暂存后恢复，并核对超限清理。两个脚本均通过。
+
+16:25，zoomundotail 加 STUDIO_LIMIT_CAP=1，桌面 STUDIO_LIMIT_STEPS=497 共 500 步，可保留重开。手机模拟 STUDIO_LIMIT_PURE=1 STUDIO_LIMIT_STEPS=499 共 501 步，仅页面保留，撤销一步找回暂存，重做后再次清理。两端压缩、二次重算和重开后仍可撤销平移，不越过缺失输入的操作。
+
+16:22，SWB199 后 747 项测试、类型检查、两种构建和 15 条仓库浏览器路径通过。zoomrecompactmonth 加 STUDIO_RECOMPACT_EXTERNAL=1，桌面和手机模拟 24 组全过。外项目曲线调整前，B 三天实际投入 0.25、0.05、0.70，调整后为 0.60、0.20、0.20。其他项目回读未被覆盖。
+
+16:20，SWB199 后桌面、手机模拟四种提交与编辑组合，三条重算路径共 24 组，B 均实存 2/1。zoomcompactfixreceipt 压缩后固定 B 的原输入已过撤销范围，A 可撤销。提交后保留或撤销 A，再固定 E，刷新等待回执。核对后仅 E 的固定仍可撤销。桌面、手机模拟 V5 实存 A 2/4、E 2/16，固定仅 B。
+
+16:19，SWB198 后 746 项仓库测试、类型检查和两种构建通过。zoomundofix 单项、单项批次、AB 批次首项和末项，分别直接撤销、刷新撤销、改休重算撤销。加 STUDIO_UNFIX_BRANCH=1 时先撤销、改填或清空、再重做，共 96 组桌面和手机模拟通过。zoomundokinds 对拆批、合并、分人、释放、固定逐一检查。在原操作后增加 STUDIO_LIMIT_STEPS=27、28、29、30 次调序，最后平移 E。调序抵消、重算和重开后，均能撤销 E。前两组还能撤销原操作并找回起点，后两组不可越界，重做 E 再保存至 V4。手机模拟加 STUDIO_LIMIT_EMPTY=1 检查空值。
+
+16:12，zoomwiretap 使用 STUDIO_TAP_CENTURY=first、mid、last，里程碑为 2000/1/1 与 2099/12/31，按对应业务日测试全局极窄列。三种手机模拟显示和隐藏休息日、相邻行和跨行共 36 组点按正确。discard 组合 STUDIO_HISTORY_MULTI=1 跨两条历史返回原路径及 STUDIO_HISTORY_PENDING=1 保存待核对，Chromium 桌面和三种手机模拟 16 组验证继续编辑和放弃，服务端不变。SWB197 修订版 15 条仓库浏览器回归通过。
+
+16:09，zoomghostpinch 加 STUDIO_GHOST_STALE=1，手填 A 并重开，拖 B 条、手柄或划选 D 时外项目在 A 起点新增占用 0.65。松手或取消不应提交拖动，重算并保存后 V4 保持原调序、B 日期及外部占用，A 按实际日程投入 0.35、0.65。STUDIO_GHOST_RESTORE=1 STUDIO_GHOST_THIRD=1 在双指回原比例后落第三指，继续移动不应漂移。两类分别在 390 与 1024 宽度各 12 组通过。
+
+16:08，zoomsequence 加 STUDIO_SEQUENCE_YEAR=1，跨年周日补班、连续 12 天休息和外项目占用，328 行 240 步，种子 20280108。改用 STUDIO_SEQUENCE_REBASE=1，129 行 184 步，种子 20280103，中途将 1/2 补班换到 1/3，并改外部曲线。1/5 缺口 0.53，逐步对照依赖、阶段、里程碑、逐日余量或分段最低余量。Chromium 桌面、WebKit 和 Firefox 手机模拟均通过，重算后保存至 V4，未确认平移不落库。
+
+16:06，SWB197 后 745 项仓库测试、类型检查及两种构建通过。zoomundolimit 重算前后都重开，桌面及手机模拟 29 步可恢复，30 至 32 步不会跨过丢失原输入的步骤。zoomundotail 在清除后继续改期，重开和二次重算仍可撤销、重做后续改期。STUDIO_LIMIT_PURE=1 验证原本有完整信息的早期平移仍可撤销。较早的 SWB195 副本 371 个独立脚本全部通过。
+
+16:00，SWB196 后，zoomsideclean 在 Chromium 桌面和 Chromium、WebKit 手机模拟覆盖普通退出、直接重开、STUDIO_CLEAN_ESC=1、STUDIO_CLEAN_RELOAD=1。均无缓存和撤销残留，V3 存 1/4。taildates 加 STUDIO_TAIL_CANCEL=1，三次未确认请求分别在撤销落位并调序抵消后保留，三端共 18 组恢复草稿并保存至 V4。zoomsideswap 为浏览器故障注入，分别从完整、删除主记录、换成旧版本及同版分支出发。校验主记录前缀后两种手机模拟均刷新恢复 badc 和 2/16，服务端 V3 未变。
+
+15:58，zoomsequence 使用 STUDIO_SEQUENCE_ROWS=501 STUDIO_SEQUENCE_STEPS=350 STUDIO_SEQUENCE_SEED=20280229，Chromium、WebKit、Firefox 手机模拟均通过。zoompeerwindow 与 taildates 的 STUDIO_TAIL_HINTS=1 也在三种手机模拟通过。
+
+15:54，zoompeerwindow 同月分两次指派，D 分别与 A 或 B 同次分人。合并 AB，1/29 排入 0.4 和 1.75 人日，外项目 2/1 再占用 0.25。按原组分别建议 1/5、2/1，撤销重做和重算后 V4 实存 1/5、2/3。taildates 加 STUDIO_TAIL_HINTS=1，三次失败保存分别迟到，C 确认后手填或清空 B，翻月再保留退出。桌面和手机模拟各 6 组通过，核对到 V4。
+
+15:49，SWB195 后含日期分开暂存的副本通过 743 项测试、类型检查、两种构建和 15 条仓库浏览器回归。zoomghostpinch 加 STUDIO_GHOST_RESTORE=1 在 390、1024 宽度覆盖 24 组拖动转双指和取消。zoomrollover 加 STUDIO_ROLL_RELOAD=1，三个时区桌面和手机模拟跨年与闰日共 12 组通过。重算跨日后前项 0.4、0.45，后继顺延。
+
+15:46，zoomsidequota 用浏览器临时存储验证主记录与起点分开写入，写满时自动合并，释放空间后恢复分开保存。Chromium 桌面及 WebKit、Firefox 手机模拟均通过保存、放弃和保留退出。zoomlegacy 将本地真实请求分别编码为 1、2、3 三种旧格式，分两次刷新核对迟到提交及后续调序。STUDIO_LEGACY_EVICT=1 还模拟仅清理本测试的排期暂存，再次编辑后恢复。双端 V3 仅存 A，V4 存 B 2/16，保留 abdc。分开暂存修订后另通过双端 14 个草稿及回执脚本。
+
+15:44，zoomkeylimit 在 2099/12/31 外部固定占用 0.65，本批 0.35。按右键提示无效日期并保持焦点，按左键跳过休息日，保存到 12/29。桌面和手机模拟的已排、未排、手柄和任务条共 8 组通过。zoomsequence 设置 STUDIO_SEQUENCE_ROWS=251 STUDIO_SEQUENCE_STEPS=240 STUDIO_SEQUENCE_SEED=20270228，三引擎均通过。
+
+15:41，SWB189 副本 365 个白盒脚本通过，195 后 741 项仓库测试、类型检查、两种构建通过。estimatematrix 改为按整批实际投入首尾核对。STUDIO_ESTIMATE_MONTH=2027-02 或 2027-03，组合 STUDIO_BOUNDED=1 和 STUDIO_INDEPENDENT=1，共 65088 组预计交期或拦截原因一致。zoombatchspan 另加 STUDIO_SPAN_REBASE=1，远端 2/2 固定追加 0.4，重算并撤销重做后 D 投入 2/3 为 0.6，2/4 为 0.4，外部固定项不变。
+
+15:38，195 修订后，双端 32 组全部通过。外项目 1/29 和 2/1 固定投入分别 0.6 和 0.25，AB 回读三天 0.4、0.75、1，D 均 2/3。zoomhintlate 设 STUDIO_HINT_RULER=keyboard STUDIO_HINT_CLEAR=1 在 WebKit 手机模拟按回车选日再清空，8 组确认回执后仍禁用落位或平移。
+
+15:34，194 后续按任务判断抵消的版本通过 739 项测试、类型检查、两种构建及 15 条浏览器路径。zoomhintmatrix 设 STUDIO_HINT_MATRIX=5，遍历两个任务五次跨月平移，另设 STUDIO_HINT_BASE=1 增加已确认三月落位，两组各 7776 条，含各 3090 条重算压缩路径。按四个工作日的实际覆盖月份独立校验，原页、恢复与重算结果均一致。
+
+15:31，191、192 双端已通过原路径、单项一次撤销及清空。zoomgrouprestore 两个区间同时分给林晓，AB 平移后撤销重做，远端 2/1 改休，V4 回读 AB 在 2/4、5，DE 在 2/2、3。193、194 在修订副本首次布局、空布局、已有批次共 36 组含撤销重做，D 均为 1/5。zoomhintlate 增加 STUDIO_HINT_RULER=1，双端点击或点按日期尺，待排与已排各核对当日、跨日及额外调序。16 组 V3 仅存 A，确认后 V4 保存 B 2/16。
+
+15:26，190 修订后，双端保留重开及刷新重开分别通过两种删 A 路径。STUDIO_MIDDLE_TRANSFER=1 将 A 转至外项目 3/15，手机模拟中原项目 D 建议不受影响，外项目回读 3/15。191–193 均在桌面及手机模拟复现。
+
+15:22，SWB182 副本 356 项白盒脚本全过。SWB189 修订中间副本通过 735 项仓库测试、类型检查、两种构建；含撤销起点增量的后续副本通过 15 条浏览器路径，覆盖 studio-late-start、触摸与协作。zoomundoinput 双端 12 组撤销清除人选找回 2/16 或清空，zoomundolimit 在清除后增加 29 或 30 步调序，STUDIO_LIMIT_STEPS=30 验证不能越过 30 步历史。zoomshiftguard 远端改派、拆分、反序、改期会重置旧输入，其余日历和跨项目改动保留。12 组 V4 仅写调序。zoomquota 三引擎双端确认空间不足时不可保留退出，腾出空间重填后整份草稿恢复。
+
+性能脚本 studio-perf-monthretry.mjs 100 500 1,5,20 使用内存暂存与 Node 线程 CPU，100 项同批、500 步，5 次失联后重开翻月，序列化命令从 5000 次降至 1000 次，共 531 万字符，1、5、20 笔缓存与各自等价对照逐字一致。未包含浏览器渲染和存储耗时。
+
+15:15，183 的单项和划选入口在三引擎桌面及手机模拟验证 36 组，包含 12/31 改休。15:13 副本双端通过 184–187 原场景及 mergehint 的 STUDIO_MERGE_RESTORE=reopen、reload，核对同日、不同日期和一边清空三组。184 追加清空未排项也通过。188、189 单列。
+
+15:08，183–185 在 Chromium 桌面和手机模拟均复现。此前 zoomsequence 设 STUDIO_SEQUENCE_ROWS=264 STUDIO_SEQUENCE_STEPS=160 STUDIO_SEQUENCE_SEED=20261230，三引擎手机模拟通过混合滚动、转屏与缩放。Chromium 另通过 1000 行 120 步，种子 20280229。
+
+15:01，SWB182 修订副本通过 729 项单测、类型检查、两种构建和 5 条沉浸排期浏览器路径。zoomtarget 在移批重算前以 STUDIO_TARGET_ROTATE=568x320、667x375、844x390 转横屏，三引擎共 9 组回焦、命中与保存通过。zoomgutterdrag 设 STUDIO_GUTTER_PINCH=1，在余量行出现后加入第二指。11 种宽度下原日期列不动，退出后没有新命令。zoomghostpinch 设 STUDIO_GHOST_PICK=1，验证划选确实生效，第二指加入后撤销划选并恢复原虚线，正常松手和触摸取消共 8 组通过。
+
+14:56，SWB182 修后，移动到列表顶部和中段、三引擎桌面和手机模拟共 12 组均显示目标汇总行。STUDIO_TARGET_MONTHEND=1 显式清空再填 1/29，远端加 1/30 补班，结合调序、移批及选中批首或第二项，Chromium 两端另 8 组保存通过。
+
+14:52，SWB181 修后，三种桌面引擎各跑横滚、Shift 滚轮、普通纵滚和 Ctrl 或 ⌘ 指针缩放。STUDIO_WHEEL_WIDTH 分别用 320、390、780 宽，先横滚 55px 再平移，四处均到 1/5–2/2，原偏移不变。另验日期表头、弹窗和编辑连续性、人力焦点及项目资源。studio-zoom.mjs 的 14:48:09 版在回移前依赖已经移出屏幕，第 443 行定位超时。同一构建改用 14:48:38 版先检查往返平移，再偏移核对缩放，连续两次通过。
+
+14:48，补充跨项目和日期回归。
+
+- zoomtworebase 先后修改外项目占用和补班日，STUDIO_TWO_REVERSE=1 反序，STUDIO_TWO_PLACED=1 在远端更新前落位。按 0.23 固定投入、外项目 0.51、0.76、0.68，1/30 补班、2/1 休息。B 在 1/29、1/30、2/2 回读 0.26、0.01、0.04，C 接用 2/2 剩余 0.05，2/3 投入 0.13。Chromium 桌面与三引擎手机模拟共 16 组，重算两次后 V5 对照直接排期 V3，刷新后项目一致。
+- zoomtargetempty 远端清空项目，重算后再新增两项。旧起点清空，新任务明确重选后能落位，回读 2/1、2/2。Chromium 桌面、三引擎手机模拟通过。
+- STUDIO_ENTRY_WIDTH=780 的 zoomentryfocus 经三引擎各 12 组，长列表回焦后保留原横向偏移 108px。14:39 隔离副本的 729 项测试、类型检查、两种构建及 14 条浏览器路径通过。
+
+14:39，SWB179 和 SWB180 修后补测。
+
+- zoomtarget 的 STUDIO_TARGET=remove 模拟远端删除当前整批。桌面和手机模拟在 Chromium、WebKit、Firefox 均提示重新选择。撤销、重做原调序时仍不允许确认，明确重选首项填 1/22、落位再撤销重做，回读首项 1/22，调序保留、已删除项未恢复。move 将整批和前置移到第 3 行，两端跟到原任务并按原编号保存。reverse 颠倒批内顺序，220 和 221 分别回读 1/15、1/14。
+- zoomentryfocus 加入 200 行阈值，桌面 WebKit 的点击关闭最初在入口仍在时也退回对话框。zoomclosefocus 用 4 行无滚动的划选、分人入口对比 Esc、Enter、点按关闭。修后 WebKit 桌面与手机模拟共 12 次、桌面长列表 12 次都返回原入口。
+- zoomgutterdrag 模拟 320 至 1024 的 11 种触摸宽度。拖动 1/4 到 1/6 时显示余量行产生纵向滚动。按住时目标列位置不变，松手后预留 18px，每次仍落在 1/6。
+- studio-perf-fold.mjs 在 199、200、201 行相邻规模分别折叠、展开 5 次。原 200 行折叠后退出虚拟滚动，完整挂载 32→199 行。修后 200、201 两组均维持 32 行。200 行折叠的点击至同步布局中位数由 35 降到 11 毫秒，不含等待浏览器绘制。时间仅记录观察值。
+
+14:30，SWB178 修后，桌面和手机模拟各跑展开和折叠，打开详情前后试排风险保持为 0，虚线保留。SWB177 修前 WebKit 桌面 STUDIO_WIRE_WHEEL=1 真实滚轮和手机模拟滚到底后立即点失败，加 STUDIO_WIRE_DELAY=3000 通过。修后两端立即点均通过，10、260 行共 32 次边界依赖详情通过。zoomgutter 切换折叠、休息日，320 至 1280 宽度下核对末日条、余量和日期轴，Chromium、WebKit、Firefox 各 48 次通过。
+
+14:23，SWB177 在 WebKit 模拟中，右侧约 17px 命中滚动容器。箭头用例绕过命中断言直接点按仍超时，延后 1.6 秒同样失败。仅在隔离页临时隐藏滚动条，两端各 8 次点按均正常。zoomedgebar 在 Chromium、Firefox 两端的 4 行与 12 行对照通过。尚未检查实体手机。
+
+14:20，SWB176 修后 73 个缩放脚本通过。zoomedgevirtual 在 Chromium 桌面和手机模拟复核 199、200、2500 行，每组抽查 8 次依赖详情。测试入口按桌面按钮和手机「排期工具」弹窗分别定位，避免在数千行页面全局匹配所有按钮，保留 5 秒超时。
+
+14:12，SWB176 修后在 Chromium 桌面、手机及 WebKit、Firefox 手机模拟中，STUDIO_WIRE_POINT=tip、dot、middle 均能从首尾边界核对同一条依赖。触摸坐标先四舍五入并验证实际命中，避免驱动截断到相邻任务条。zoomports 按箭头外沿核对隐藏的首尾边界，内部隐藏日仍核对中心线。zoomwirecurve 在 17 种宽度每 0.5 像素检查可见曲线与透明点击区。
+
+zoomedgefold 让同批 A、B 的实际完成日 1/30 和 1/31 落在同一隐藏日期边界，折叠后点按交接到 C 的两条完成依赖。STUDIO_EDGE_PICK=tip、dot、middle，各自解除 A 或 B，经撤销、重做、保存和重开，另一条及 C→D 均保留。STUDIO_EDGE_REMOTE=same 让另一端改同一依赖的间隔，重算第 1 步拦截。设 other 改另一条，保存为 V4，间隔 2 个工作日及实际完成日期均保留。
+
+14:03，zoomghostsave 加 STUDIO_GHOST_MIDNIGHT=1，五个时间点改休时同时跨北京时间午夜，调序、起点和逐日投入不变。zoomsequence 加 STUDIO_SEQUENCE_SEED=20280229 或 20991231，STUDIO_SEQUENCE_STEPS=240，在 Chromium、WebKit 和 Firefox 各跑两组，共 1,440 步。模拟 1.25 和 3 倍像素密度各跑 zoompanedge、zoompanlimit、zoomghostpinch、zoomghostsave、zoomscrollpinch 和 zoomslidepinch，12 组通过。
+
+13:59，zoomextrema 以独立工作日序列对照 2000 年初和 2099 年末的缩小结果，14,820 组全部一致。zoomghostsave 手机 540 宽，拖 C 后加第二指缩回，再确认 AB。STUDIO_GHOST_REMOTE 分别设 drag、join、zoom、released、placed，另一端在对应时机将 2/1 改休。保存重开，C 保留 1/25，A 在 1/29、2/2 分别投入 0.39、0.06，B 在 2/2 接续。Honolulu 与 Kiritimati 两个浏览器时区各自通过 zoompanlimit、zoompanholiday、zoompanrebase、zoomghostpinch、zoomghostsave。13:53 副本通过 728 项测试、类型检查、两种构建、4 项排期浏览器验收及当时 69 个缩放专项脚本。
+
+13:54，SWB175 修后 390 和 1024 宽、任务条或手柄、原周期或虚线延长、正常松手或系统取消共 16 组通过，手填起点、指间日期和原调序均保留。STUDIO_GHOST_HANDLE=1 使用手柄，STUDIO_GHOST_CANCEL=1 模拟系统取消。
+
+13:50，SWB174 修后桌面与手机触摸各 4 组恢复节点和截止线。zoompanrebase 将 1/29 改休、1/30 补班，外项目 0.51、0.76、0.68，本项目固定 0.23。直接及平移中重算，桌面与手机保存重开，1/28 余 0.26、1/30 余 0.01，调序和 1/31 交接保留。
+
+13:47，SWB173 修后桌面方向键、手机单指横滑均恢复范围和节点。两个脚本共用 studio-pan-fixture，STUDIO_PAN_TOUCH=1 切换到 Chromium 触摸。zoompanmatrix 按 UTC 日期、周末与调休表独立生成工作日，逐步核对 27,216 条路径。26,323 条全程走足步数且还原首末自然日，893 条触及年份边界的路径也逐步核对了截断后的工作日序列。
+
+13:45，SWB172 修后桌面按键和手机横滑各 4 组通过。SWB173 在同一副本桌面及 390 宽手机模拟下用方向键复现。zoomslidepinch 单指横移后接双指放大并缩回，390、540、680 宽双向及显隐休息日 12 组通过。dragversion 设 STUDIO_DRAG_CROSS=1，另配 STUDIO_DRAG_DAY=1，分别在跨月、跨月叠加午夜下改变外项目投入和调休，24 组保存回读通过。
 
 13:37，修后以第二指按下时的日期为准，手机任务条与手柄、双向、手动预滚与自动横滚、到底放大与途中放大还原共 16 组通过。撤销只退原调序，库仍为 V2。
 
@@ -392,7 +972,7 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 - `dualrebase` 跨月变更外项目逐日占用、支持投入和工作日历。按准出或完整交付连线，比较直接落位与重算后的每日投入、准出、完成和后项开工，保存后刷新回读。
 
 - `packed` 三种暂存格式，含空草稿、同一分人步骤下的多条日期分支与不同调序分支。分别按两种负责人和两种外项目占用回读，1,008 次核对真实回执和外项目被改动后不得误认的对照。
-- `pauseday` 开工首日暂停，冻结至暂停日或不冻结。若跨日后已有实际投入，原改派受历史保护。仍未发生投入时跨年核对 0.4 与 0.6 人日。外项目分别占 0.6、0.61 人日，后者明确显示冲突日期。8 组通过。
+- `pauseday` 开工首日暂停，冻结至暂停日或不冻结。若跨日后已有实际投入，改派仍受历史保护。仍未发生投入时，外项目占 0.6 人日，保留原曲线 0.4 和 0.6。外项目占 0.61 人日，选择按余量改派，跨年逐日核对 0.39 和 0.61 人日。
 - `refitpeers` 两项各 0.47 人日，整批按余量重排。外项目在首日占用 0.06、0.07 或 0.63，比较直接落位与按最新占用重算，6 组一致。主动整批重排允许初次恰好日期未变的成员随余量增加而提前。
 - `fixedreceiptday` 第 3 版确认原固定投入，第 4 版外项目改名或增加周六补班。旧草稿中的退回操作遇工作量变化须先核对，撤销不能越过已保存的固定投入。按第 4 版重新退回后，第 5 版工作量保留 0.6 人日。共 4 组。
 - `twoperiods` 两项先后固定，A 退回后保持 0.4 人日，B 包含补班后为 1.35 人日。外项目在补班日占用 0.54 或 0.56，C 逐日为 0.55、0.01、0.01 或 0.55、0、0.02 人日。对照直接排期、异端改历和早晚退回，8 组保存刷新核对通过。
@@ -414,7 +994,7 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 - `fixcurve` 用另一端更改名称、工作量或每日曲线，核对转固定投入的重算预览和确认前的库内数据。
 
 - `impactrace` 在联动确认期间，另一端将后项固定、锁定或解除依赖。重新核对后保存，确认未误顺延。
-- `centassign` 跨项目占用、固定投入、前导暂停、开发准出和修复日叠加。刚好够用时改派仅改变负责人。分别在开发日、首修日和补班日少 0.01 人日时，整批禁止改派并标出对应日期。
+- `centassign` 跨项目占用、固定投入、前导暂停、开发准出和修复日叠加。刚好够用时改派仅改变负责人。分别在开发日、首修日和补班日少 0.01 人日时，核对按余量改派后的开发曲线、准出后的修复投入和后项日期，保存后不得超载。
 - `refitremote` 重算期间另一端新增固定投入、跨项目占用、调休和成员时段，首次落位与主动重排对照逐日试排和保存重开。
 - `race` 在保存发出和到达间插入另一端锁定、冻结、改名或调休，分别核对冲突拒绝和手动重算。
 - `tabwalk` 长表连续向前与向后进行 190 次键盘焦点移动，核对焦点中心无遮挡。WebKit 使用 Option 加 Tab 遍历按钮。
@@ -448,8 +1028,8 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 - `twocascades` 同一条移期命令两次提交，分别选择联动和保留风险。撤销移期并独立调序，分别让两笔迟到请求之一生效。核对实际保存的联动选择、第 3 步提示、后续调序以及刷新后的完整项目。
 - `sharedreceipt` 前两次移期抵消，第三步提交后迟到，跨项目顺延和保留风险两种选择在重开、刷新后均保留原步骤号，列出实际保存的联动。
 - `threerebases` 顺次更新外项目占用、成员时段、工作日历，每次重算都撤销再重做。分别在原页面操作和保留后刷新恢复，最终回读 0.23、0.09、0.68、0.12 人日和下游补班日落位。
-- `estimatematrix` 逐一组合 5 项中非空选区、已排期掩码、外项目跨月前置、余量不足、调休与休息日显示。选人预计与逐批重建看板后默认落位比较，另测首个或末个待排项手填周日，合计 8,136 组，其中 1,044 组应拒绝。使用 `STUDIO_INDEPENDENT=1` 另跑 8,136 组，比较多项分别手填与未手填的混合选择。
-- `mixedcapacity` 外部项目首日占 0.60 人日，混选已有日期项 0.15、0.40、0.41 和另一项 0.25。比较选人前、改派后、确认落位后的逐日余量和日期，检查差 0.01 时拒绝改派。
+- `estimatematrix` 逐一组合 5 项中非空选区、已排期掩码、外项目跨月前置、余量不足、调休与休息日显示。选人预计与逐批重建看板后默认落位比较，另测首个或末个待排项手填周日，合计 8,136 组。先尝试保留原排期，其中 1,044 组需要按余量改派。使用 `STUDIO_BOUNDED=1` 叠加冻结或项目起点时有 1,188 组需要按余量改派。使用 `STUDIO_INDEPENDENT=1` 另测多项分别手填与未手填的混合选择。每组核对交期、工作量、跨项目占用及是否超载。
+- `mixedcapacity` 外部项目首日占 0.60 人日，混选已有日期项 0.15、0.40、0.41 和另一项 0.25。比较选人前、改派后、确认落位后的逐日余量和日期。0.41 人日按 0.4 和 0.01 分配。将该项排在待排项前面时，待排项的预计完成日和实际落位日都应从 1/5 调整到 1/6。
 - `carrymatrix` 五项的所有初始分组与目标排列分组共 122,880 个对照。只保留成员集合相同且尚未落位的批次起点，区分空值与未填写，不因批内换序串批。
 - `inheritmonth` 本端确认落位，另一端把固定投入拆为唯一子项并将 1 月末周末改为补班、2 月 1 日改休。对照再合并并恢复日历。固定总量随之从 0.6 到 1.8 再回到 0.6 人日。有外部前置时开工从 2 月 2 日回到 1 日，仅共享成员时首日使用 0.4 人日。4 组保存后刷新通过。
 - `refixed` 另一端改变月末补班、次月休息及冻结范围，原固定投入从 1.20 重算至 1.80 人日，跨项目待排项分别于 1 月 30 日、2 月 1 日和 2 月 2 日落位，保存刷新核对。
@@ -489,6 +1069,12 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 
 | 维护范围 | 代码职责与建议 | 重点复测 |
 |---|---|---|
+| 分人结果与重算顺序 | `assignmentResult.ts` 核对分组、人员和已保存结果，`draft.ts` 管原步骤号、跳过范围与撤销。当前对 `Command` 的反向引用仅用于类型，没有引入运行时循环。后续扩展命令可将纯类型移至共同模块，分人结果比较仍要保留“负责人相同但新成批”的情形。 | 262–267、efforttransfers、transferhistory、assignroundgroup |
+| 分人时的余量检查 | `assignmentResult.ts` 和 `studioCapacity.ts` 共用 `needsAssignmentCapacity`。只有核过当前预约且没有带日期的任务转入时，重放才能跳过跨项目范围提取。单项仍须经过完整批次、固定投入、成员及技能检查，后续步骤须使用修改后的分组。 | transferreview、tripletabs、efforttransfers |
+| 调序冲突定位 | `studioOrder.ts` 的 `priorityShift` 仅投影已核对的移动范围，不负责验证成员和依赖。正式编辑走 `moveStudioPriority`，在更新布局前检查成员与跨项目路径。`draft.ts` 的 `rankStep` 仅用投影定位原步骤，遇到连线须按原计划重放，防止漏掉连线带动的其他执行项。 | priorityshift、ranktrace、studio-perf-rankconflict |
+| 调序和跨项目依赖 | `studioOrder.ts` 负责比较相互越过的执行项，复制顺序后再移动，避免改写撤销记录。`draft.ts` 在一次重放中复用依赖图，只查询可到达的后项。增删依赖后必须重新建图，不能用旧图判断当前优先级或读取工作量。 | rankbridgeguard、assignorderlinks、studio-perf-pairrank |
+| 重算中的布局缓存 | `replaySteps` 只在本次重算内复用当前计划的布局与任务树，调序后沿用任务树，布局使用调序后的结果，其他操作按实际改动重建。`studioCapacity.ts` 的 `changeStudioEffort` 仍执行锁定、完成、冻结、历史投入和固定区间校验。新增调用方只有在项目和日历与计算时一致时才适合传入布局，未能确认时沿用默认重新计算。 | effortprotectedmatch、studio-perf-transferreview、studio-perf-effortlinks |
+| 撤销范围与输入恢复 | `assignmentHistory` 决定哪些原操作具有足够信息供撤销，`storage.ts` 在重开时沿用这个范围。应区分未记录月份、明确没有分人月份和已记录月份。缺少原快照的平移、调序、连线不能把“未记录”改写成“明确为空”。固定投入使用独立日期区间，撤销时需恢复未使用的批次起点。 | 196–199、zoomundotail、zoomundokinds、zoomcompactfixreceipt |
 | 起点、分人月份与重算历史 | 手填日期属于指定的批次成员，分人月份随任务保留，预计完成日应由最新余量计算。建议由 `assignment.ts` 管理三者的适用条件，重算时用 `replayWithSteps` 返回的原步骤匹配每次编辑前的会话信息。暂存或正式写入不应把试排建议当成任务日期。 | 74–75、77–96、103–105、windowhistory、windowreceipt |
 | 同步、重开与迟到回执 | `App.tsx` 管请求和当前版本，`storage.ts` 存本标签页的命令与待核对记录，`planSave.ts` 还原联动选择并比对实际回执。建议将 `PlanningStudio.tsx` 内散落的提交、暂存、恢复和退出判断集中到一个会话模块。分别记录是否有本地修改、是否有请求尚未确认、是否已收到与当前草稿分叉的回执。 | 05、11、19、26、27、35、47、55–59、impactrace、packed、taildates、twocascades |
 | 重算与撤销 | `draft.ts` 的 `captureIntent`、`recordResult`、`replay`、`rebaseActions` 共同决定哪些命令可以在新版重放。可与展示标签、风险文案及月份选择分开维护。新增命令时同时核对选中的成员、执行前日期、是否已达目标、可抵消条件和冲突时的原草稿。 | 01–03、16–17、29、39、41、44、53、54、100–102、106–110、sequences |
@@ -504,6 +1090,11 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 | 迟到确认与建议月份 | 已确认的多步操作是撤销的下限。先用最新日期还原已确认步骤的建议月份，再按剩余命令依次推算。同一项重复移动时，保留已被覆盖的中间日期。当前版本清空任务日期时，暂时跳过该行，不能改写此前的快照。 | 158–160、170 |
 | 风险定位与日期标记 | 依赖连线和风险面板应根据同一约束端点定位，允许实际完成日与计划条分属两个月份。旋转合并标记时按节点编号恢复详情焦点。 | 143、161、164、168、zoomriskfold |
 | 余量与焦点 | `studioRemaining` 核算跨项目逐日剩余，`lowestBalance` 从工作日选出最低值。分段复用结果时须同时考虑日期、成员投入和日历变化。概览下钻后，原余量按钮可能被移除，键盘焦点应移到同一天且不被固定栏遮挡。 | 153–156、zoomcache、zoomsummary、zoomwalk |
+| 虚线与依赖详情 | `PlanningStudio.tsx` 的 `view` 包含尚未确认的试排日期，`ctx` 只含已确认的草稿操作。连线、风险列表和依赖详情应读取同一个 `view`。解除关系时只向草稿提交解除命令。可让详情组件仅接收待展示的关系和解除回调，减少在多份计划中选错数据的机会。 | 178、zoomghostwire、studio-preview-dependencies |
+| 选中任务与可见行 | `PlanningStudio.tsx` 保存选中任务编号，`StudioBoard.tsx` 判断该任务由哪行表示。重算后按可见行回焦，折叠时仍按原任务编号落位。任务消失时清空起点并提示重选。虚拟滚动须保留选中行和选人面板入口行，两者可能不同。 | 179、180、182、zoomtargetempty、zoomentryfocus、zoomclosefocus |
+| 可用宽度与滚轮 | `StudioAxis.tsx` 计算日期区域宽度，`StudioBoard.tsx` 用同一宽度处理拖动、键盘回焦和日期定位。纵向滚动条出现时延后本次拖动的宽度调整。依赖和余量都借用日期尺换算横向滚动量，普通纵滚交给浏览器。共用的 `Timeline.tsx` 改动后还要验证项目人力和日期表头。 | 176、177、181、zoomgutter、zoomgutterdrag、zoomwheelpan、zoomwheelscroll |
+| 草稿暂存与历史 | 由 assignment.ts 计算建议月份，storage.ts 保存同次分人的分组、历史差异及已确认的跨月落位。撤销快照按绝对步号匹配。区分明确的空日期、未填写及旧版未记录状态。已确认任务暂时移出时保留编号并仅从当前项目读取日期。 | 185–188、190–192 |
+| 保存与输入 | 回执确认只针对对应请求。新手填或清空起点后保留会话，平移提议只在成员、顺序、负责人和原日期一致时复用。首次布局的撤销历史可以保留已经抵消的操作，后续建议日期使用实际排期变化。 | 184、189、193、194 |
 
 ## 性能对照
 
@@ -517,7 +1108,22 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 
 对密集连线做后续优化时，把跨越视口、两端均在屏外的连线也列入检查。仅保留可见端点会导致滚动时中间段消失。
 
+### 固定表单输入与日历扫描
+
+- 17:10，`studio-perf-fixedoverlap.mjs` 用 100 个不同起点、各 1000 个工作日的固定项对照重叠区间。3652 天显式日历下，日期属性读取从 279998 次降到 3152 次，固定投入预览命令单次约 6.47 毫秒。每隔 56 日将周五调至周六，改 60 对日期，只记 120 项时约 2.00 毫秒，全部显式记录约 6.20 毫秒。单进程 Node 计时与读取次数分开，先用逐日枚举校验每项工作日和服务端校验结果。
+
+- 16:56，按显式日期排序再查区间后，STUDIO_FIXED_WINDOWS=100 错开的 100 个区间也降至有效输入 4 次、清空 1 次。显式日历改日期本轮 3 毫秒，重算 46 毫秒。补班也会增加跨过 1/9 的原固定项总量，逐项核对通过。
+
+- 16:54，运行 `node --experimental-strip-types tests/qa/studio-perf-fixedpreview.mjs` 比较空日历和显式写入 3652 个相同默认日期。100 项同人每天各 0.01，另给 A 选择周宁。输入后检查工作日、逐日投入、预览和版本。1/4 至 1/29 每日 0.24，补班前后分别 4.8 和 5.04 人日。计数与浏览器计时分开，时间仅供对照。
+- 100 项共用 1/4 至 1/8 时，优化后有效输入扫描日历从 202 次降至 4 次，清空日期从 100 次降至 1 次。显式日历下改日期一轮从 28 至 33 毫秒降到 2 至 5 毫秒。STUDIO_FIXED_WINDOWS=100 将各项依次错开一个工作日，仍为 202 次和 100 次，改日期为 29 至 36 毫秒。
+
 ### 长草稿恢复与重算
+
+- 16:29 版隔离 Chromium，500 步记录首次撤销转为格式 4 用时 56 毫秒，随后 29 次中位 24 毫秒。存储只剩 8 个字符时首次回退格式 1，第二次转入格式 4。两轮刷新后均停在第 470 步，未恢复重做。zoomcursor 的 branch 分支在 WebKit 手机模拟中也通过，220 步后撤销 7 次，改填日期、分人再撤销重做，保存 V3 读回 2/2。
+
+- 16:28，`studio-perf-undohistory.mjs` 对照 2500 个单项批次，操作 30、31 步，重建最近 30 个快照。默认在开头附近输入，`STUDIO_UNDO_TAIL=1` 放到末尾。校验真实恢复结果，另计批次元素读取次数、任务表遍历次数和线程 CPU 时间中位数。1 处手填由原来 225000 次读取降至 75090 次，末尾输入约 150030 次。31 步时单次重建一轮实测分别 6.58 和 9.46 毫秒。机器负载影响时间，复测时优先比较读取次数与恢复内容。
+- 16:19 版隔离 Chromium，500 步约 503 万字符的命令记录，手填起点仅写约 44927 字符，主记录未变。手填中位 16 至 23 毫秒，放大和缩小约 10 毫秒，缩放没有存储读写。连续撤销 30 次的单步中位为 65 毫秒，30 步对照为 24 毫秒。单步重写日志中序列化约 21 毫秒、写入约 17 毫秒。刷新后 500 步历史只可退到第 470 步。
+
 
 在隔离副本中单独运行 `node tests/qa/studio-perf-replay.mjs`。以下是 Node 内存存储的三次中位数，未计入生成草稿的时间。每组都是 500 项、500 步，另一端仅修改项目名。逐组核对重算后的完整项目、名称及最近 30 步撤销历史。
 
@@ -576,9 +1182,12 @@ WB_ZONE=Pacific/Honolulu WB_PLAYWRIGHT="$PLAYWRIGHT_MODULE" PLAYWRIGHT_MODULE="$
 
 - studio-perf-zoomwires 以 10 年工作日、940px、800 行和 1600 条依赖测量。日期分散时原中位数 60.38 毫秒，读取中间行横坐标 65434 次。修订后一次复测 15.04 毫秒、2003 次。仅关注该行四条依赖时为 0.51 毫秒。不含 DOM 绘制。
 
+- WB_MOBILE=1 node tests/qa/studio-perf-style.mjs，在 Chromium 的 844×840 视口创建 360 项、24 项折叠批次和 40 个里程碑。全量、仅相关、恢复全量三轮分别显示 356、6、356 条依赖。各滚 3 次，每次 8 行，从 UpdateLayoutTree 采集受影响元素数及微秒耗时，2026/12/30 18:35 测量元素数峰值 5388、2938、5388。只核对版本未变，耗时作为观察值，不设固定性能门槛。
 - studio-perf-zoomscale 以 400 行含外项目占用的合成数据，按中点放大两档再缩小两档。四次投影、刻度和余量计算的 CPU 中位数，1 年 5.49 毫秒、10 年 41.28 毫秒、10 年另有 300 个过期时段 74.14 毫秒，周期外里程碑扩到百年 443.63 毫秒。百年未变窗口重复计算日期判断为 30.42 毫秒，复用工作日投影对照 0.12 毫秒。纯函数对照，不计 React、SVG 或布局。组件随后增加缓存，脚本不代表缓存命中后的渲染时间。
 
 - studio-perf-zoomreview 在合成工作组中分开测量迟到回执核对、筛选剩余命令和重放。在 200 项、已确认 101 步的对照里，三段耗时分别约为 50、50、0.36 毫秒。40 项各 1000 人日重复推算已确认月份，读日历 55920 次，约 82 毫秒。非中间位置可优先复用最新模型已有的日期。仅为内存样本，未含浏览器渲染。
 - studio-perf-zoomscale 的重复检查计时模拟旧实现。另对当前 StudioBalanceCells 用内存 React 组件验证，百年窗口首次读日历 26089 次，输入不变的后续四帧均为零，更新余量后重新计算并正确显示缺口 0.3 人日。
 
 - 13:23，studio-perf-zoomreview 新增复用最新模型的对照。40 项各 1000 人日的后续重算，单独算日期耗时 75.61 毫秒，读日历 55920 次。传入已计算的 items 后为 0.01 毫秒，零次日历读取，逐项日期和确认状态与独立计算一致。计时不含构建模型的开销。
+
+- 13:54，studio-perf-touchrestore 用合成日历核对同一手势下重复计算的范围。36,525 天显式日历，8 次双指缩小传入已算列数后零次整表扫描，线程 CPU 约 0.30 毫秒。2000 年初和 2099 年末各 8 次平移，分别从 15、8 次整表扫描降到 0 次，耗时由 84.86、46.11 毫秒降至 0.34、0.24 毫秒。计时不含渲染，代理计数单独执行。

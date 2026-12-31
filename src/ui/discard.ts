@@ -38,6 +38,16 @@ export function confirmDiscard(message = "关闭后，本次未保存的内容�
       // Only the dialog whose draft was explicitly discarded may clear its
       // own tab cache. Ordinary unmounts and cancelled navigation keep it.
       if (confirmed) host?.dispatchEvent(new Event("discarddraft"));
+      else if (
+        !ok &&
+        host?.isConnected &&
+        (document.activeElement === document.body ||
+          document.activeElement === host)
+      ) {
+        // A live refresh may have replaced the control that opened the
+        // prompt. Let the original dialog choose its current focus target.
+        host.dispatchEvent(new Event("resumedraft"));
+      }
       resolve(confirmed);
     }
     stay.onclick = () => finish();

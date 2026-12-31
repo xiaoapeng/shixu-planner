@@ -65,7 +65,7 @@ for (const transfer of [false, true])
       );
       assert.deepEqual(p.studio, {
         ...before.studio,
-        batches: [["a"], ["c"], transfer ? ["e", "f"] : ["f"], ["g", "h"]],
+        batches: transfer ? [["e", "f"], ["g", "h"]] : [["g", "h"]],
       });
     },
   );

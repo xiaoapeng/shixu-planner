@@ -1,9 +1,13 @@
-import type { Mark, Task } from "../domain/plan.ts";
-import type { Graph } from "../domain/relations.ts";
+import type { Mark, Project, Task } from "../domain/plan.ts";
+import type { Graph, Source } from "../domain/relations.ts";
 import {
   distinctLabels,
   duplicateNames,
   hasIdSuffix,
+  labelKey,
+  labelLookup,
+  milestoneCaptions,
+  type pathLabeler,
   visibleText,
 } from "../domain/names.ts";
 
@@ -13,75 +17,91 @@ export function conflictItemLabels(
   const repeated = duplicateNames(items);
   // A literal title can look like another row with the completed badge.
   for (const { name } of items)
-    if (visibleText(name).endsWith(" · 已完成")) repeated.add(name);
+    if (labelKey(name).endsWith(" · 已完成")) repeated.add(name);
   return distinctLabels(items, repeated);
 }
 
-function quoteLabel(label: string) {
+// The two project pickers use different shortcuts. Keep the same project
+// identifiable in both lists and in the filtered results.
+export function dependencyProjectLabels(
+  projects: readonly Pick<Project, "name" | "id">[],
+) {
+  const repeated = duplicateNames([
+    ...projects,
+    { name: "全组项目" },
+    { name: "当前项目" },
+  ]);
+  return distinctLabels(projects, repeated);
+}
+
+export function quoteLabel(label: string) {
   return "「" + label.replace(/[「」]/gu, "$&$&") + "」";
+}
+
+// A literal task name or person name may contain the separator itself.
+export function singleTaskLabel(task: string, owner = "未指派") {
+  const part = (label: string) =>
+    /[·「」]/u.test(label) ? quoteLabel(label) : label;
+  // The task labeler has already delimited literal names ending in an ID.
+  return (hasIdSuffix(task) ? task : part(task)) + " · " + part(owner);
 }
 
 // Keep literal names separate from list, batch and truncation markers.
 export function batchTaskLabel(label: string) {
-  return label === "无" || /[、/「」…]/u.test(label)
+  return labelKey(label) === "无" || /[、/「」…]/u.test(label)
     ? quoteLabel(label)
     : label;
 }
 
-function duplicates(labels: Iterable<string>) {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const label of labels) {
-    if (seen.has(label)) repeated.add(label);
-    seen.add(label);
-  }
-  return repeated;
+// A dependency path includes ordinary slashes. Quote only text that could
+// be mistaken for the arrow, a list separator or the release annotation.
+export function dependencyTaskLabel(label: string) {
+  return /[→、，「」]|·\s*开发准出$/u.test(labelKey(label))
+    ? quoteLabel(label)
+    : label;
+}
+
+// Use both project paths across projects, otherwise keep unique names short.
+// A literal name ending in another task's ID may still need its own ID.
+export function distinguishSources(label: ReturnType<typeof pathLabeler>) {
+  return (node: Source, crossProject = false) => {
+    const name = label(node);
+    return crossProject || name.repeated || name.name !== node.name
+      ? name.path
+      : undefined;
+  };
+}
+
+export { milestoneCaptions };
+
+export function milestoneLabels(marks: readonly Mark[]) {
+  const titles = milestoneCaptions(marks);
+  return (id: string, short = false) =>
+    titles.get(id)?.[short ? "short" : "full"] ?? "里程碑已移除（" + id + "）";
 }
 
 // Compare against all choices, including items hidden by filtering or selection.
 export function dependencyLabels(sources: Graph["sources"], marks: Mark[]) {
-  const paths = new Map<string, string>();
-  for (const [id, source] of sources) paths.set(id, visibleText(source.path));
-  const repeatedPaths = duplicates(paths.values());
+  const paths = labelLookup();
+  for (const [id, source] of sources) paths.add(id, source.path);
   const resolved = new Map<string, { name: string; path: string }>();
-  // A literal "交付（a）" can collide with the label for "交付", and
-  // appending its own id may in turn collide with another literal name.
-  function needsId(path: string) {
-    while (!repeatedPaths.has(path)) {
-      if (!path.endsWith("）")) return false;
-      const suffix = /（([\w-]+)）$/u.exec(path);
-      if (!suffix) return false;
-      const prefix = paths.get(suffix[1]);
-      if (prefix === undefined || prefix + suffix[0] !== path) return false;
-      path = prefix;
-    }
-    return true;
-  }
-  const dates = new Map(
-    marks.map((m) => [m.id, visibleText(m.name) + " · " + m.date]),
-  );
-  const repeatedMarks = duplicates(dates.values());
   return {
     path(id: string, short = false) {
       let label = resolved.get(id);
       if (!label) {
-        const path = paths.get(id);
+        const path = paths.labels.get(id);
         const source = sources.get(id);
         if (path === undefined || !source) return "前置项已移除（" + id + "）";
-        const suffix = needsId(path) ? "（" + id + "）" : "";
+        const suffix = paths.needsId(path.key) ? "（" + id + "）" : "";
         label = {
           name: visibleText(source.name) + suffix,
-          path: path + suffix,
+          path: path.text + suffix,
         };
         resolved.set(id, label);
       }
       return short ? label.name : label.path;
     },
-    mark(id: string) {
-      const label = dates.get(id);
-      if (!label) return "里程碑已移除（" + id + "）";
-      return repeatedMarks.has(label) ? label + "（" + id + "）" : label;
-    },
+    mark: milestoneLabels(marks),
   };
 }
 

@@ -11,13 +11,11 @@ for (const mode of ["control", "split", "undo", "remote"])
         fixed: [],
       };
     },
-    async ({ row, read, dialog, btn, save, rebase, order }) => {
+    async ({ row, read, btn, save, rebase, order }) => {
       if (mode === "undo") {
         await row("a").locator(".studioName").click();
-        await btn("管理批次").click();
-        await dialog
-          .getByRole("button", { name: /与相邻的 .* 批合并/ })
-          .click();
+        await btn("单项操作").click();
+        await btn("和下方任务合并，共 2 项").click();
       }
       if (mode !== "control") await btn("折叠A批").click();
       if (mode === "remote") {
@@ -29,7 +27,7 @@ for (const mode of ["control", "split", "undo", "remote"])
       else {
         await row("a").locator(".studioName").click();
         await btn("管理批次").click();
-        await btn("全部拆为单项").click();
+        await btn("解散").click();
       }
       assert.deepEqual(await order(), ["a", "b", "c", "d"]);
       const name = await row("a").locator(".studioName").innerText();

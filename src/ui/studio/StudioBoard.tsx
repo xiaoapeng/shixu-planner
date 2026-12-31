@@ -18,18 +18,25 @@ import {
 import { hitStudioDay, type StudioAxis } from "./StudioAxis";
 import { scaleTicks } from "./scale";
 import { intervalDay, rowGeometry, rowInterval } from "./studioWindow";
-import { StudioCalendar, StudioBalanceCells, studioMarks } from "./StudioScale";
+import {
+  StudioDeadlines,
+  StudioCalendar,
+  StudioBalanceCells,
+  studioMarks,
+} from "./StudioScale";
 import { studioRemaining } from "../../domain/studioCapacity";
 import { releasedCapacityLabels } from "../taskLabels";
 import { Avatar } from "../common";
 import { suppressClick } from "../drag";
 import { code, type Command, type Studio } from "./draft";
-import { StudioLines, type Box, type LineDrag } from "./StudioLines";
+import { studioWires, deadlinePorts } from "./studioWires";
+import { StudioLines, traceLink, type Box } from "./StudioLines";
 
 export type BoardActions = {
   hasMoveStart: (first: string) => boolean;
   nudgeStart: (ids: string[]) => string;
   select: (id: string) => void;
+  details: (id: string, keyboard: boolean) => void;
   seek: (id: string, day: string) => void;
   pick: (
     start: string,
@@ -37,6 +44,7 @@ export type BoardActions = {
     extend: boolean,
     add: boolean,
     final: boolean,
+    tap?: boolean,
   ) => void;
   assign: (id: string) => void;
   apply: (cmd: Command, origin?: string) => void;
@@ -46,17 +54,19 @@ export type BoardActions = {
   arm: (id: string) => void;
   link: (id: string, target: string) => void;
   preview: (cmd: Command | null) => void;
-  dismiss: () => void;
+  cancelPick: () => void;
 };
 type Props = {
   ctx: Studio;
   view: Studio;
   focus: string;
+  pickEntry?: string;
   selected: string[];
   collapsed: string[];
   toggleBatch: (id: string) => void;
   axis: StudioAxis;
   destination?: { day: string; row?: string };
+  inert: boolean;
   enabled: boolean;
   connecting: boolean;
   source: string;
@@ -86,8 +96,18 @@ type Drag = {
   id: string;
   target: string;
   day: string;
-  line: LineDrag | null;
 };
+
+// On the first move the arrows can still be above the rows until React
+// commits the active gesture. Look through only the overlaid wire layer.
+function dragHit(x: number, y: number) {
+  const el = document.elementFromPoint(x, y);
+  return el?.closest("[data-studio-edge]")
+    ? document
+        .elementsFromPoint(x, y)
+        .find((hit) => !hit.closest(".studioWires"))
+    : el;
+}
 
 function geometry(box: Pick<Box, "x" | "right">) {
   return { left: box.x, width: box.right - box.x };
@@ -95,72 +115,69 @@ function geometry(box: Pick<Box, "x" | "right">) {
 
 // Native tab navigation can consider a control visible when only a few
 // pixels peek out from behind the sticky task labels.
-function revealColumn(viewport: HTMLElement, target: Element, label: number) {
-  const left = viewport.getBoundingClientRect().left + label;
-  const width = viewport.clientWidth - label;
+function revealColumn(
+  viewport: HTMLElement,
+  target: Element,
+  size: StudioAxis["size"],
+  keepVisibleBar = false,
+) {
+  const left = viewport.getBoundingClientRect().left + size.left;
+  const width = size.width - size.left;
   const box = target.getBoundingClientRect();
+  // A drill-down may place the end of a long bar under the pointer. When
+  // the capacity row appears, don't reset that view to the bar's start.
+  const centre = left + width / 2;
+  if (
+    keepVisibleBar &&
+    box.width > width &&
+    box.left <= centre &&
+    box.right >= centre
+  )
+    return;
   if (box.left < left || box.width > width)
     viewport.scrollLeft += Math.floor(box.left - left);
   else if (box.right > left + width)
     viewport.scrollLeft += Math.ceil(box.right - left - width);
 }
 
+function rowBounds(el: HTMLElement) {
+  const top =
+    el.querySelector(".studioHead")!.getBoundingClientRect().bottom + 1;
+  const bottom =
+    (el.querySelector(".studioBalance")?.getBoundingClientRect().top ??
+      el.getBoundingClientRect().bottom) - 1;
+  return { top, bottom };
+}
+
 // Native focus scrolling does not account for the sticky date header
 // and capacity row. Preserve both scroll axes when already visible.
-export function focusStudioControl(button: HTMLElement) {
+export function focusStudioControl(
+  button: HTMLElement,
+  size?: StudioAxis["size"],
+) {
   if (document.activeElement !== button) button.focus({ preventScroll: true });
   const el = button.closest<HTMLElement>(".studioView");
-  if (!el) return;
-  const top = el.querySelector(".studioHead")!.getBoundingClientRect().bottom;
-  const bottom =
-    el.querySelector(".studioBalance")?.getBoundingClientRect().top ??
-    el.getBoundingClientRect().bottom;
+  if (!el || document.activeElement !== button) return;
+  if (
+    size &&
+    button.closest(".studioCalendar, .studioTimeline, .studioBalance")
+  )
+    revealColumn(el, button, size, button.matches(".studioBar"));
+  if (!button.closest(".studioRow")) return;
+  const { top, bottom } = rowBounds(el);
   const rect = button.getBoundingClientRect();
   if (rect.top < top) el.scrollTop -= Math.ceil(top - rect.top);
   else if (rect.bottom > bottom)
     el.scrollTop += Math.ceil(rect.bottom - bottom);
 }
 
-// A hidden deadline belongs at the end of the last visible day before it,
-// not the end of the following working day. Folded rows can share a boundary.
-function deadlineMarkers(
-  dates: string[],
-  win: StudioAxis["win"],
-  cell: number,
-) {
-  if (!dates.length) return null;
-  const days = win.dates;
-  const markers = new Map<number, string[]>();
-  for (const date of dates) {
-    if (date < win.first || date > win.last) continue;
-    const boundary = win.position(date) + Number(win.visible(date));
-    const group = markers.get(boundary) ?? [];
-    group.push(date);
-    markers.set(boundary, group);
-  }
-  return Array.from(markers, ([boundary, group]) => {
-    const hidden = group.filter((date) => date !== days[boundary - 1]);
-    const left = Math.max(
-      0,
-      Math.min(boundary * cell - 1, days.length * cell - 2),
-    );
-    return (
-      <i
-        key={boundary}
-        className="studioDeadline"
-        style={{ left }}
-        title={"阶段截止 " + group.join("、")}
-      >
-        {hidden.length > 0 && (
-          <span style={left > 86 ? { right: 2 } : { left: 1 }}>
-            {md(hidden[0])} 截止
-            {hidden.length > 1 ? " +" + (hidden.length - 1) : ""}
-          </span>
-        )}
-      </i>
-    );
-  });
+function revealFocusedButton(viewport: HTMLElement, size: StudioAxis["size"]) {
+  const button = document.activeElement;
+  if (!(button instanceof HTMLButtonElement) || !viewport.contains(button))
+    return;
+  focusStudioControl(button, size);
 }
+
 function taskLabel(ctx: Studio, id: string, releaseNote: string) {
   const t = ctx.task(id),
     item = ctx.model.items.get(id)!;
@@ -180,11 +197,13 @@ export function StudioBoard({
   ctx,
   view,
   focus,
+  pickEntry,
   selected,
   collapsed,
   toggleBatch,
   axis,
   destination,
+  inert,
   enabled,
   connecting,
   source,
@@ -197,23 +216,79 @@ export function StudioBoard({
   const { viewport, size, cell, width, win, overview } = axis;
   const { dates: days, first, last } = win;
   const grid = useRef<HTMLDivElement>(null);
+  const previewPath = useRef<SVGPathElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const gesture = useRef<AbortController | null>(null);
+  // WebKit reports a synthetic mouse click after a touch pointer-up.
+  const tappedPick = useRef("");
+  const pressRef = useRef<{
+    holder: HTMLElement;
+    takeOver: () => void;
+  } | null>(null);
   useLayoutEffect(() => {
-    if (!enabled) cancelRef.current?.();
-  }, [enabled, cancelRef]);
+    // A wheel scroll can unmount a pressed button before the drag threshold.
+    // Detached buttons receive neither pointerup nor lostpointercapture.
+    const active = pressRef.current;
+    if (active && (!enabled || !active.holder.isConnected))
+      cancelRef.current?.();
+  });
   // Toggling rest days can change which date is under the pointer even
   // when the month and the minimum width of each column stay the same.
   useLayoutEffect(() => {
     cancelRef.current?.();
   }, [cancelRef, size, cell, first, last, days.length]);
-  useLayoutEffect(
-    () => () => {
-      gesture.current?.abort();
-      cancelRef.current = null;
-    },
-    [cancelRef],
-  );
+  // The month keeps its minimum column width in portrait. Follow the
+  // focused date, task or label even if Escape just closed its detail.
+  const scrolledAway = useRef(false);
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    let height = el.clientHeight;
+    // Don't drag the reader back to an old focus after they have deliberately
+    // scrolled past it. Ignore scrolls from a resize still being measured.
+    const scroll = () => {
+      const button = document.activeElement;
+      if (
+        !(button instanceof HTMLButtonElement) ||
+        !el.contains(button) ||
+        el.clientWidth !== size.width + size.gutter
+      )
+        return;
+      const rect = button.getBoundingClientRect();
+      const x = el.getBoundingClientRect().left;
+      const row = button.closest(".studioRow") && rowBounds(el);
+      scrolledAway.current =
+        (!!row &&
+          (rect.bottom <= row.top ||
+            rect.top >= row.bottom + Math.max(0, height - el.clientHeight))) ||
+        (!!button.closest(".studioCalendar, .studioTimeline, .studioBalance") &&
+          (rect.right <= x + size.left || rect.left >= x + size.width));
+    };
+    if (!scrolledAway.current) revealFocusedButton(el, size);
+    // A shorter viewport can hide a deadline behind the sticky capacity
+    // row without changing the measured width or the number of columns.
+    const observer = new ResizeObserver(() => {
+      const shorter = el.clientHeight < height;
+      height = el.clientHeight;
+      const button = document.activeElement;
+      if (
+        shorter &&
+        !scrolledAway.current &&
+        button instanceof HTMLButtonElement &&
+        el.contains(button) &&
+        button.closest(".studioRow")
+      )
+        focusStudioControl(button);
+    });
+    observer.observe(el);
+    el.addEventListener("scroll", scroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", scroll);
+    };
+  }, [viewport, size]);
+  // The workspace can outlive the grid when a project temporarily vanishes.
+  // Drop the preview and release the global time range as on pointer cancel.
+  useLayoutEffect(() => () => cancelRef.current?.(), [cancelRef]);
   const { layout, batches, ranks, fixed } = ctx;
   const rows = useMemo(
     () =>
@@ -253,15 +328,16 @@ export function StudioBoard({
       }
     }
     el.scrollTo({
-      left:
-        index < 0 ? 0 : (index + 0.5) * cell - (el.clientWidth - size.left) / 2,
+      left: index < 0 ? 0 : (index + 0.5) * cell - (size.width - size.left) / 2,
     });
     reached.current = destination;
-  }, [destination, days, cell, size.left, rows, viewport]);
-  const positions = new Map(rows.map((id, i) => [id, i]));
-  // Keep the full grid geometry for wires and hit testing. Only mount the
-  // expensive controls near the viewport, the keyboard cursor and the drag.
-  const large = rows.length >= 200;
+  }, [destination, days, cell, size, rows, viewport]);
+  const positions = useMemo(
+    () => new Map(rows.map((id, i) => [id, i])),
+    [rows],
+  );
+  // Folding a batch should not switch the entire board out of virtualization.
+  const large = layout.order.length >= 56;
   const [windowRows, setWindowRows] = useState({ first: 0, last: 32 });
   const [cursor, setCursor] = useState("");
   const cursorIndex = positions.get(cursor) ?? -10;
@@ -285,7 +361,9 @@ export function StudioBoard({
     };
   }, [large, viewport]);
   const active = ctx.batches.get(focus) ?? [focus];
-  const person = view.model.people.get(view.task(focus)?.owner);
+  const person = focus
+    ? view.model.people.get(view.task(focus).owner)
+    : undefined;
   const selectedSet = new Set(selected);
   const chosen = new Set(active);
   const available = useMemo(
@@ -324,12 +402,31 @@ export function StudioBoard({
     toggleBatch(id);
     if (!connecting) actions.select(id);
   }
+  // Viewport scrolling changes the mounted rows, never the wire geometry.
+  const boxes = useMemo(() => {
+    const map = new Map<string, Box>();
+    rows.forEach((id, index) => {
+      const batch = batches.get(id);
+      const group = batch && collapsed.includes(batch[0]) ? batch : undefined;
+      const item = group ? view.batchSummary(group) : view.model.items.get(id)!;
+      const box = rowGeometry(
+        win,
+        item.start,
+        item.end,
+        cell,
+        (index + 0.5) * H,
+      );
+      if (group) for (const member of group) map.set(member, box);
+      else map.set(id, box);
+    });
+    return map;
+  }, [rows, batches, collapsed, view, win, cell]);
   function press(
     e: React.PointerEvent<HTMLButtonElement>,
     kind: Gesture,
     id: string,
   ) {
-    if (!enabled || e.button !== 0 || !e.isPrimary || gesture.current) return;
+    if (!enabled || e.button !== 0 || !e.isPrimary || pressRef.current) return;
     const el: HTMLButtonElement = e.currentTarget,
       viewportEl = viewport.current!,
       plane = grid.current!,
@@ -361,48 +458,76 @@ export function StudioBoard({
     // capture to the stable grid as soon as an actual drag starts.
     const listener: HTMLElement =
       kind === "move" || kind === "handle" ? plane : el;
-    let holder: HTMLElement = el;
+    const pointer = { holder: el as HTMLElement, takeOver };
     let moved = false,
       last = "",
       scrollFrame = 0,
+      previewLeft = 0,
+      previewTop = 0,
+      pendingRow: Element | null = null,
       latest: PointerEvent | undefined;
-    gesture.current = ctl;
-    axis.holdFit();
+    function takeOver() {
+      stop();
+      // Restore the selection from pointer-down. Its pending placement
+      // can extend the global date range beneath the two fingers.
+      if (
+        moved &&
+        focus &&
+        focus !== id &&
+        (kind === "move" || kind === "handle")
+      )
+        actions.select(focus);
+    }
+    pressRef.current = pointer;
     el.setPointerCapture(pid);
-    const locate = (ev: PointerEvent): Drag => {
+    const from = kind === "link" && boxes.get(id);
+    let aimed: Element | null = null;
+    const locate = (ev: PointerEvent, draw = false): Drag => {
       const r = plane.getBoundingClientRect(),
         v = viewportEl.getBoundingClientRect(),
         x = ev.clientX - r.left - size.left,
         y = ev.clientY - r.top;
       let target = "",
-        day = "",
-        line: LineDrag | null = null;
+        day = "";
       if (kind === "rank" || kind === "pick") {
         // Keep edge scrolling available, but never commit outside a task row.
-        const hit = document
-          .elementFromPoint(ev.clientX, ev.clientY)
-          ?.closest<HTMLElement>("[data-studio-task]");
+        const hit = dragHit(ev.clientX, ev.clientY)?.closest<HTMLElement>(
+          "[data-studio-task]",
+        );
         if (hit && plane.contains(hit)) target = hit.dataset.studioTask ?? "";
       } else if (kind === "link") {
-        const hit = document
-          .elementFromPoint(ev.clientX, ev.clientY)
-          ?.closest<HTMLElement>("[data-studio-end]");
+        const under = dragHit(ev.clientX, ev.clientY);
+        // After a large scroll the virtual row may still be a placeholder.
+        // Only its mounted name and task bar accept a dependency.
+        pendingRow = under?.matches(".studioPlaceholder") ? under : null;
+        const hit = under?.closest<HTMLElement>("[data-studio-end]");
         target = hit?.dataset.studioEnd ?? "";
         if (target === id) target = "";
-        line = {
-          id,
-          target,
-          point: {
-            x: Math.max(0, Math.min(x, width)),
-            y: Math.max(0, Math.min(y, rows.length * H)),
-          },
-        };
+        if (draw) {
+          // The native gesture owns just this highlight and the provisional
+          // SVG d. React still owns task identity, virtualization and commits.
+          const row = target && hit ? hit.closest(".studioRow") : null;
+          if (aimed !== row) {
+            aimed?.classList.remove("aim");
+            aimed = row;
+            aimed?.classList.add("aim");
+          }
+          if (from)
+            previewPath.current?.setAttribute(
+              "d",
+              traceLink(
+                from,
+                Math.max(0, Math.min(x, width)),
+                Math.max(0, Math.min(y, rows.length * H)),
+              ),
+            );
+        }
       } else if (kind === "handle" || kind === "move") {
         if (
           ev.clientY >= v.top &&
           ev.clientY <= v.bottom &&
           ev.clientX >= v.left + size.left &&
-          ev.clientX <= v.right
+          ev.clientX < v.left + size.width
         ) {
           const pointerDay = dateAt(ev.clientX);
           if (pointerDay) {
@@ -419,12 +544,19 @@ export function StudioBoard({
           }
         }
       }
-      return { kind, id, target, day, line };
+      return { kind, id, target, day };
     };
     function preview(ev: PointerEvent) {
-      const d = locate(ev),
-        key = kind === "move" || kind === "handle" ? d.day : d.target;
-      if (last === key && !d.line) return;
+      previewLeft = viewportEl.scrollLeft;
+      previewTop = viewportEl.scrollTop;
+      const d = locate(ev, true),
+        key =
+          kind === "link"
+            ? id
+            : kind === "move" || kind === "handle"
+              ? d.day
+              : d.target;
+      if (last === key) return;
       setDrag(d);
       if (kind === "pick" && d.target)
         actions.pick(id, d.target, e.shiftKey, e.metaKey || e.ctrlKey, false);
@@ -439,7 +571,7 @@ export function StudioBoard({
       const dx =
         kind === "pick" || kind === "rank"
           ? 0
-          : x > bounds.right - 32
+          : x > bounds.left + size.width - 32
             ? 14
             : x < bounds.left + size.left + 12
               ? -14
@@ -452,31 +584,42 @@ export function StudioBoard({
             : y < bounds.top + 90
               ? -12
               : 0;
-      if (dx || dy) {
-        viewportEl.scrollBy(dx, dy);
+      if (dx || dy) viewportEl.scrollBy(dx, dy);
+      // A wheel or trackpad can scroll the board between frames without
+      // moving the pointer. Recheck when the viewport or link target changes.
+      if (
+        viewportEl.scrollLeft !== previewLeft ||
+        viewportEl.scrollTop !== previewTop ||
+        (pendingRow &&
+          (!pendingRow.isConnected ||
+            !pendingRow.matches(".studioPlaceholder")))
+      )
         preview(latest);
-      }
       scrollFrame = requestAnimationFrame(autoScroll);
     }
-    function finish() {
+    function finish(reason: "cancel" | "release") {
       ctl.abort();
-      gesture.current = null;
+      pressRef.current = null;
+      if (kind === "link") {
+        aimed?.classList.remove("aim");
+        previewPath.current?.removeAttribute("d");
+      }
       axis.releaseFit();
       cancelRef.current = null;
       cancelAnimationFrame(scrollFrame);
-      if (moved) suppressClick(holder);
+      const { holder } = pointer;
+      // Esc can cancel a press before it crosses the drag threshold.
+      // The browser may still dispatch a click when the pointer is released.
+      if (moved || reason === "cancel") suppressClick(holder);
       if (holder.hasPointerCapture(pid)) holder.releasePointerCapture(pid);
       setDrag(null);
       actions.preview(null);
     }
     function stop() {
-      finish();
-      if (moved && kind === "pick") actions.dismiss();
+      finish("cancel");
+      if (moved && kind === "pick") actions.cancelPick();
     }
     cancelRef.current = stop;
-    ctl.signal.addEventListener("abort", () =>
-      cancelAnimationFrame(scrollFrame),
-    );
     listener.addEventListener(
       "pointermove",
       (ev) => {
@@ -489,9 +632,10 @@ export function StudioBoard({
               : Math.hypot(dx, ev.clientY - startY);
           if (distance < 5) return;
           moved = true;
+          axis.holdFit();
           if (kind === "handle" || kind === "move") {
-            holder = plane;
-            holder.setPointerCapture(pid);
+            pointer.holder = plane;
+            plane.setPointerCapture(pid);
             actions.select(id);
           }
           scrollFrame = requestAnimationFrame(autoScroll);
@@ -506,10 +650,10 @@ export function StudioBoard({
       (ev) => {
         if (ev.pointerId !== pid) return;
         const d = locate(ev);
-        finish();
+        finish("release");
         if (!moved) return;
         if ((kind === "pick" || kind === "rank") && !d.target) {
-          if (kind === "pick") actions.dismiss();
+          if (kind === "pick") actions.cancelPick();
           return;
         }
         if (kind === "pick")
@@ -533,7 +677,7 @@ export function StudioBoard({
       "lostpointercapture",
       (ev) => {
         // Transferring capture also bubbles a loss event from the old button.
-        if (ev.pointerId === pid && ev.target === holder) stop();
+        if (ev.pointerId === pid && ev.target === pointer.holder) stop();
       },
       opts,
     );
@@ -548,7 +692,7 @@ export function StudioBoard({
     if (overview && (target.kind === "handle" || target.kind === "move")) {
       const start = ctx.model.items.get(target.id)?.start;
       if (start) {
-        axis.drill(start);
+        axis.keepEditing(start);
         return;
       }
     }
@@ -570,7 +714,7 @@ export function StudioBoard({
     focusStudioControl(button);
     if (target.kind === "handle" || target.kind === "move") {
       const bar = row.querySelector(".studioBar");
-      if (bar) revealColumn(el, bar, size.left);
+      if (bar) revealColumn(el, bar, size);
     }
   });
   function keys(e: React.KeyboardEvent, id: string, kind: Gesture) {
@@ -627,25 +771,43 @@ export function StudioBoard({
     }
   }
   const cellStyle = { width };
-  // Viewport scrolling changes the mounted rows, never the wire geometry.
-  const boxes = useMemo(() => {
-    const map = new Map<string, Box>();
-    rows.forEach((id, index) => {
-      const batch = batches.get(id);
-      const group = batch && collapsed.includes(batch[0]) ? batch : undefined;
-      const item = group ? view.batchSummary(group) : view.model.items.get(id)!;
-      const box = rowGeometry(
-        win,
-        item.start,
-        item.end,
-        cell,
-        (index + 0.5) * H,
-      );
-      if (group) for (const member of group) map.set(member, box);
-      else map.set(id, box);
+  const wireFocus = source || focus;
+  const wires = useMemo(
+    () =>
+      studioWires({
+        edges: view.edges,
+        boxes,
+        days,
+        first,
+        last,
+        position: win.position,
+        width,
+        focus: wireFocus,
+        onlyFocus,
+      }),
+    [
+      view.edges,
+      boxes,
+      days,
+      first,
+      last,
+      win.position,
+      width,
+      wireFocus,
+      onlyFocus,
+    ],
+  );
+  const deadlineRows = useMemo(() => {
+    if (!view.edges.length) return [];
+    return layout.order.filter((id) => {
+      const date = view.risks.get(id)?.deadlines[0]?.date;
+      return date && date >= first && date <= last && !win.visible(date);
     });
-    return map;
-  }, [rows, batches, collapsed, view, win, cell]);
+  }, [view, layout, win, first, last]);
+  const ports = useMemo(
+    () => deadlinePorts(wires, boxes, deadlineRows),
+    [wires, boxes, deadlineRows],
+  );
   const marks = useMemo(
     () => studioMarks(ctx.project.marks, days, first, last),
     [ctx.project.marks, days, first, last],
@@ -680,25 +842,36 @@ export function StudioBoard({
   }, [cell, ctx.data.calendar, days, marks, overview, size.left]);
   const folded = (id: string) =>
     batches.has(id) && collapsed.includes(batches.get(id)![0]);
+  // Preserve searchable row names outside the viewport without creating
+  // the same placeholder nodes on every pointermove.
+  const placeholders = useMemo(
+    () =>
+      large
+        ? rows.map((id) => (
+            <div
+              key={id}
+              data-studio-task={id}
+              className="studioRow studioPlaceholder"
+            >
+              {ctx.task(id).name}
+            </div>
+          ))
+        : [],
+    [large, rows, ctx],
+  );
   const renderRow = (id: string, index: number) => {
-    const task = view.task(id),
-      item = view.model.items.get(id)!,
-      parent = view.tree.byId.get(id)!.parentId;
-    const owner = view.model.people.get(task.owner),
-      batch = batches.get(id),
-      fix = fixed.get(id),
-      no = ctx.numbers.get(id),
+    const batch = batches.get(id),
       folding = folded(id);
-    const members = folding ? batch! : [id];
-    const summary = folding ? view.batchSummary(members) : undefined;
-    const { start: from, end: to } = summary ?? item;
-    const box = boxes.get(id)!;
-    const b = box.outside ? null : box;
+    // The current task can be hidden inside a folded batch. Keep its
+    // representative row mounted even if a rebase moves it off screen.
+    const current = id === focus || (folding && chosen.has(id));
     if (
       large &&
       index > 0 &&
       index < rows.length - 1 &&
-      id !== focus &&
+      !current &&
+      // Multi-select can leave both the active task and cursor elsewhere.
+      id !== pickEntry &&
       id !== drag?.id &&
       Math.abs(index - cursorIndex) > 1 &&
       (index < windowRows.first || index > windowRows.last) &&
@@ -709,16 +882,19 @@ export function StudioBoard({
         index + batch.length > windowRows.first
       )
     ) {
-      return (
-        <div
-          key={id}
-          data-studio-task={id}
-          className="studioRow studioPlaceholder"
-        >
-          {task.name}
-        </div>
-      );
+      return placeholders[index];
     }
+    const task = view.task(id),
+      item = view.model.items.get(id)!,
+      parent = view.tree.byId.get(id)!.parentId;
+    const owner = view.model.people.get(task.owner),
+      fix = fixed.get(id),
+      no = ctx.numbers.get(id);
+    const members = folding ? batch! : [id];
+    const summary = folding ? view.batchSummary(members) : undefined;
+    const { start: from, end: to } = summary ?? item;
+    const box = boxes.get(id)!;
+    const b = box.outside ? null : box;
     const failure = members.flatMap((i) => view.issues.get(i) ?? [])[0],
       blocked = folding
         ? members.map((k) => ctx.blocked.get(k)).find(Boolean)
@@ -759,7 +935,14 @@ export function StudioBoard({
     const pick = (e: React.MouseEvent) =>
       connecting
         ? actions.arm(id)
-        : actions.pick(id, id, e.shiftKey, e.ctrlKey || e.metaKey, true);
+        : actions.pick(
+            id,
+            id,
+            e.shiftKey,
+            e.ctrlKey || e.metaKey,
+            true,
+            e.detail > 0 && tappedPick.current === id,
+          );
     const name = folding
       ? code(no!) + " 批 · " + members.length + " 项"
       : ctx.label(id, true);
@@ -805,11 +988,11 @@ export function StudioBoard({
       <div
         key={id}
         data-studio-task={id}
+        inert={inert}
         style={styleFor(no, !!fix)}
         className={[
           "studioRow",
           spot && "chosen",
-          target && drag?.kind === "link" && "aim",
           target &&
             drag?.kind === "rank" &&
             (positions.get(drag.id)! < index ? "after" : "before"),
@@ -916,19 +1099,40 @@ export function StudioBoard({
                 受限
               </span>
             ) : (
-              <button
-                className="studioPick"
-                disabled={!enabled}
-                aria-label={"划选 " + name}
-                aria-pressed={selectedSet.has(id)}
-                onPointerDown={(e) =>
-                  press(e, connecting ? "link" : "pick", id)
-                }
-                onClick={pick}
-                onKeyDown={(e) => keys(e, id, "pick")}
-              >
-                <span>{selectedSet.has(id) ? "✓" : ""}</span>划选
-              </button>
+              <div className={owner ? "studioSolo" : "studioPickOnly"}>
+                <button
+                  className="studioPick"
+                  disabled={!enabled}
+                  aria-label={"划选 " + name}
+                  aria-pressed={selectedSet.has(id)}
+                  onPointerDown={(e) => {
+                    tappedPick.current = e.pointerType === "touch" ? id : "";
+                    press(e, connecting ? "link" : "pick", id);
+                  }}
+                  onClick={pick}
+                  onKeyDown={(e) => keys(e, id, "pick")}
+                >
+                  <span>{selectedSet.has(id) ? "✓" : ""}</span>
+                  {!owner && "划选"}
+                </button>
+                {owner && (
+                  <button
+                    className={"studioHandle" + (draggable ? " canMove" : "")}
+                    title={draggable ? "拖到日期上排期" : "选择任务"}
+                    aria-label={(draggable ? "拖动 " : "选择 ") + name}
+                    disabled={!enabled || connecting}
+                    onPointerDown={(e) => {
+                      if (draggable) press(e, "handle", id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (draggable) keys(e, id, "handle");
+                    }}
+                    onClick={select}
+                  >
+                    <GripVertical size={15} />
+                  </button>
+                )}
+              </div>
             )}
           </div>
           <button
@@ -945,9 +1149,13 @@ export function StudioBoard({
           </button>
           <button
             className="studioName"
+            aria-current={current || undefined}
             data-studio-end={id}
             title={text}
-            onClick={select}
+            onClick={(e) => {
+              if (connecting || folding) select();
+              else actions.details(id, e.detail === 0);
+            }}
             onPointerDown={(e) => {
               if (connecting && !folding) press(e, "link", id);
             }}
@@ -998,6 +1206,18 @@ export function StudioBoard({
                   .join(" ")}
                 title={text}
                 aria-label={text}
+                onDoubleClick={(e) => {
+                  if (
+                    !connecting &&
+                    !folding &&
+                    !overview &&
+                    !fix &&
+                    (from || task.owner)
+                  ) {
+                    e.stopPropagation();
+                    actions.details(id, false);
+                  }
+                }}
                 onClick={(e) => {
                   if (connecting) return actions.arm(id);
                   if (overview && from) {
@@ -1106,7 +1326,16 @@ export function StudioBoard({
               {to < days[0] ? "← " + md(to) : md(from) + " →"}
             </button>
           )}
-          {deadlineMarkers(deadlines, win, cell)}
+          {deadlines.length > 0 && (
+            <StudioDeadlines
+              dates={deadlines}
+              ports={ports.get(box)}
+              days={days}
+              cell={cell}
+              first={first}
+              last={last}
+            />
+          )}
         </div>
       </div>
     );
@@ -1124,7 +1353,7 @@ export function StudioBoard({
         const el = e.target as Element;
         if (e.pointerType === "touch") {
           if (
-            gesture.current ||
+            pressRef.current ||
             el.closest(
               ".studioTimeline,.studioBalance,.studioWires,.studioCalendar",
             )
@@ -1132,23 +1361,37 @@ export function StudioBoard({
             axis.touch(
               e,
               undefined,
-              gesture.current ? () => cancelRef.current?.() : undefined,
+              pressRef.current ? () => pressRef.current?.takeOver() : undefined,
             );
         } else if (el.matches(".studioTimeline")) axis.grab(e, width);
       }}
       ref={viewport}
+      tabIndex={inert ? -1 : undefined}
+      style={{ "--studio-gutter": size.gutter + "px" } as React.CSSProperties}
       data-slim-days={(!overview && cell < 40) || undefined}
+      onClickCapture={(e) => {
+        // A keyboard click can reach a button scrolled out of view without
+        // a new focus event. Leave pointer clicks and manual scrolling alone.
+        if (e.detail === 0 && e.target === document.activeElement)
+          revealFocusedButton(e.currentTarget, size);
+      }}
       onFocusCapture={(e) => {
+        // Zoom can replace a focused bar with a date link while the reader
+        // is scrolling through other rows. Only new navigation should
+        // bring that task back into view on the next resize.
+        if (scrolledAway.current && axis.replacingFocus.current === e.target)
+          return;
+        scrolledAway.current = false;
         if (
           e.target.matches(
             ":is(.studioCalendar, .studioTimeline) button:focus-visible",
           )
         )
-          revealColumn(e.currentTarget, e.target, size.left);
+          revealColumn(e.currentTarget, e.target, size);
         const id =
           e.target.closest<HTMLElement>("[data-studio-task]")?.dataset
             .studioTask;
-        if (id) setCursor(id);
+        if (large && id) setCursor(id);
       }}
       data-gesture-active={drag ? "true" : undefined}
     >
@@ -1162,7 +1405,7 @@ export function StudioBoard({
           } as React.CSSProperties
         }
       >
-        <div className="studioHead">
+        <div className="studioHead" inert={inert}>
           <div className="studioLabelHead">
             <span>划选 / 批次</span>
             <span>优先级 · 执行项</span>
@@ -1233,27 +1476,24 @@ export function StudioBoard({
           )}
           {rendered}
           <div
-            className="studioWires"
+            className="studioWires studioEdges"
+            aria-hidden="true"
             data-axis-overlay=""
             style={{ left: size.left, width }}
           >
             <StudioLines
               ctx={view}
-              boxes={boxes}
-              days={days}
-              first={first}
-              last={last}
-              position={win.position}
-              focus={source || focus}
-              onlyFocus={onlyFocus}
+              lines={wires}
+              folded={collapsed.length > 0}
+              cell={cell}
               width={width}
-              link={drag?.line ?? null}
+              preview={previewPath}
               inspect={actions.inspect}
             />
           </div>
         </div>
         {person && (
-          <div className="studioBalance">
+          <div className="studioBalance" inert={inert}>
             <div className="studioLabelHead">
               <b>
                 {view.person(person.id)} · {ghost ? "试排后余量" : "剩余人力"}

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { studio } from "./studio-wb-fixture.mjs";
-const start = "2027-01-04",
-  to = "2027-01-06";
+const jump = process.env.STUDIO_FIXED_RISK_JUMP;
+const start = jump ? "2027-01-29" : "2027-01-04",
+  to = jump ? "2027-02-03" : "2027-01-06",
+  peak = jump ? "2027-02-02" : "2027-01-05";
 for (const remote of [false, true])
   await studio(
     (p, data) => {
       p.from = start;
+      if (jump) data.calendar["2027-02-01"] = false;
       data.projects.push({
         ...p,
         id: "q",
@@ -53,17 +56,51 @@ for (const remote of [false, true])
       const risk = dialog.getByRole("button", { name: /^\d+ 项需核对$/ });
       const check = async () => {
         assert.equal(await risk.innerText(), "1 项需核对");
+        if (jump) {
+          await row("b").locator(".studioName").click();
+          await btn(jump).click();
+        }
         await risk.click();
         const text = await dialog.locator(".studioPanelBody").innerText();
         console.log({ remote, text });
-        assert.match(text, /2027-01-05 超出 0\.1 人日/);
-        await page.keyboard.press("Escape");
+        assert.match(text, new RegExp(peak + " 超出 0[.]1 人日"));
+        if (!jump) return page.keyboard.press("Escape");
+        await dialog.locator(".studioListBtn").press("Enter");
+        await page.waitForTimeout(150);
+        const state = await dialog.evaluate((root, peak) => {
+          const head = root
+            .querySelector(".studioLabelHead")
+            .getBoundingClientRect();
+          const right = root
+            .querySelector(".studioView")
+            .getBoundingClientRect().right;
+          const cell = root.querySelector(
+            '.studioBalance [title^="' +
+              peak +
+              ' 剩余"],[data-studio-balance="' +
+              peak +
+              '"]',
+          );
+          const box = cell?.getBoundingClientRect();
+          return {
+            focus:
+              document.activeElement.closest("[data-studio-task]")?.dataset
+                .studioTask,
+            title: cell?.title,
+            x: box?.x,
+            visible: !!box && box.right > head.right && box.left < right,
+          };
+        }, peak);
+        console.log({ jump, state });
+        assert.equal(state.focus, "a");
+        assert.match(state.title, /(-0\.1|缺口 0\.1)/);
+        assert.ok(state.visible);
       };
       await check();
       await btn("预览更改").click();
       assert.match(
         await dialog.locator(".studioPanelBody").innerText(),
-        /2027-01-05 超出 0\.1 人日/,
+        new RegExp(peak + " 超出 0[.]1 人日"),
       );
       await btn("确认保存").click();
       await dialog.waitFor({ state: "hidden" });

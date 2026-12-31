@@ -80,7 +80,8 @@ try {
     assert.match(await row("at1").innerText(), /已完成/);
     const risk = p.locator(".toolbar .warning");
     if (conflicts) {
-      assert.equal(await risk.locator("b").innerText(), String(conflicts));
+      assert.equal(await risk.locator("b").innerText(), conflicts + " 项");
+      assert.equal(await risk.getAttribute("aria-label"), "本项目冲突 " + conflicts + " 项");
       await risk.click();
       await p.locator("dialog .conflict").first().waitFor();
       assert.doesNotMatch(await p.locator("dialog").innerText(), /登录与鉴权/);

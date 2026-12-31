@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   batchTaskLabel,
+  dependencyTaskLabel,
   dependencyLabels,
+  milestoneCaptions,
+  singleTaskLabel,
   taskOwner,
 } from "../src/ui/taskLabels.ts";
 import { memberLabels } from "../src/domain/names.ts";
@@ -75,6 +78,60 @@ test("提交回读规范化名称、类别与岗位后，后续本地编辑不�
     ),
     ["description"],
   );
+});
+
+test("旧版交付和技能字段换序不打断本地改期，真实修复曲线和要求变化仍须核对", () => {
+  const delivery = {
+    repair: 0.2,
+    testDays: 2,
+    strategy: "custom",
+    unit: "work",
+    profile: [0.12, 0.08],
+  };
+  const base = {
+    ...task,
+    delivery: Object.fromEntries(Object.entries(delivery).reverse()),
+    skills: [{ level: 2, name: "集成" }],
+  };
+  const local = {
+    ...base,
+    start: "2027-01-04",
+    skills: [{ name: "集成", level: 3 }],
+  };
+  const remote = { ...task, delivery, skills: [{ name: "集成", level: 2 }] };
+  assert.deepEqual(draftChanges(base, remote), []);
+  assert.deepEqual(mergeDraft(base, local, remote), {
+    draft: local,
+    conflicts: [],
+  });
+  const changed = {
+    ...remote,
+    delivery: { ...delivery, profile: [0.08, 0.12] },
+    skills: [{ name: "测试", level: 2 }],
+  };
+  assert.deepEqual(mergeDraft(base, local, changed).conflicts, [
+    "skills",
+    "schedule",
+  ]);
+});
+
+test("前置和阶段依赖按关系合并，保留本地间隔，避免字段换序误报", () => {
+  for (const phases of [undefined, new Set(), new Set(["b"])]) {
+    const base = { ...task, predecessors: [{ lag: 0, id: "b" }] };
+    const local = { ...task, predecessors: [{ lag: 1, id: "b" }] };
+    const merge = (edge) =>
+      mergeDraft(base, local, { ...task, predecessors: [edge] }, [], phases);
+    for (const lag of [0, 1]) {
+      const merged = merge({ id: "b", lag, type: "FS" });
+      assert.deepEqual(merged.conflicts, []);
+      assert.equal(merged.draft.predecessors[0].lag, 1);
+    }
+    for (const change of [{ lag: 2 }, { type: "SS" }, { gate: "release" }]) {
+      assert.deepEqual(merge({ id: "b", lag: 0, ...change }).conflicts, [
+        phases?.has("b") ? "phaseDeadline" : "constraints",
+      ]);
+    }
+  }
 });
 
 test("冲突核对按实际冻结投入判定，允许冻结期外的调整与非工作日规范化", () => {
@@ -172,6 +229,23 @@ test("远端锁定时只有本地受保护的排期修改需要核对，基础�
     );
 });
 
+test("里程碑短名和完整日期共用编号，同日原名不能冒充带编号的另一项", () => {
+  const marks = [
+    { id: "ma", name: "上线", date: "2027-01-05" },
+    { id: "mb", name: "上\u200b线", date: "2027-01-05" },
+    { id: "mc", name: "上线（ma）", date: "2027-01-05" },
+    { id: "md", name: "上线", date: "2027-01-06" },
+  ];
+  const labels = milestoneCaptions(marks);
+  const risk = dependencyLabels(new Map(), marks);
+  for (const { id, name, date } of marks) {
+    const suffix = id === "md" ? "" : "（" + id + "）";
+    assert.equal(labels.get(id).short, name + suffix);
+    assert.equal(labels.get(id).full, name + " · " + date + suffix);
+    assert.equal(labels.get(id).full, risk.mark(id));
+  }
+});
+
 test("前置项按完整路径区分，重名同路径和同日同名里程碑补充编号", () => {
   const { projects } = sample();
   const p = projects[0];
@@ -207,6 +281,29 @@ test("前置项路径和同日里程碑的可见名称相同时补充编号", ()
     assert.ok(labels.mark(id).endsWith("（" + id + "）"));
 });
 
+test("前置路径和同日里程碑识别零宽空格及等价重音，手写编号不能冒充另一项", () => {
+  const sources = new Map([
+    ["a", { name: "开发", path: "Café / 开发" }],
+    ["b", { name: "开\u200b发", path: "Cafe\u0301 / 开\u200b发" }],
+    ["c", { name: "开发（a）", path: "Cafe\u0301 / 开发（a）" }],
+    ["d", { name: "开发", path: "Cafe / 开发" }],
+  ]);
+  const labels = dependencyLabels(sources, [
+    { id: "m1", name: "Café", date: "2027-01-08" },
+    { id: "m2", name: "Cafe\u0301", date: "2027-01-08" },
+    { id: "m3", name: "Café", date: "2027-01-09" },
+  ]);
+  for (const id of ["a", "b", "c"]) {
+    const item = sources.get(id);
+    assert.equal(labels.path(id), item.path + "（" + id + "）");
+    assert.equal(labels.path(id, true), item.name + "（" + id + "）");
+  }
+  assert.equal(labels.path("d"), "Cafe / 开发");
+  assert.equal(labels.mark("m1"), "Café · 2027-01-08（m1）");
+  assert.equal(labels.mark("m2"), "Cafe\u0301 · 2027-01-08（m2）");
+  assert.equal(labels.mark("m3"), "Café · 2027-01-09");
+});
+
 test("带编号的岗位不能与待分配同名成员混淆", () => {
   const names = memberLabels([{ id: "p2", name: "待分配 · 研发" }]);
   const assigned = taskOwner({ ...task, owner: "p2" }, names.get("p2"));
@@ -217,14 +314,60 @@ test("带编号的岗位不能与待分配同名成员混淆", () => {
   assert.equal(pending("研发"), "待分配 · 研发");
 });
 
+test("单项排期区分任务原名、未指派状态和带分隔符的负责人", () => {
+  assert.equal(singleTaskLabel("开发"), "开发 · 未指派");
+  assert.equal(
+    singleTaskLabel("开发 · 未指派", "陈宇"),
+    "「开发 · 未指派」 · 陈宇",
+  );
+  assert.notEqual(
+    singleTaskLabel("开发 · 前端", "陈宇"),
+    singleTaskLabel("开发", "前端 · 陈宇"),
+  );
+  assert.notEqual(singleTaskLabel("「开发」"), singleTaskLabel("开发"));
+  const names = memberLabels([{ name: "未指派", id: "p1" }]);
+  assert.notEqual(
+    singleTaskLabel("开发", names.get("p1")),
+    singleTaskLabel("开发"),
+  );
+});
+
 test("批次摘要区分任务名称、列表分隔符与空批次", () => {
   const list = (...names) => names.map(batchTaskLabel).join("、");
   assert.equal(list("开发", "测试"), "开发、测试");
   assert.notEqual(list("开发、联调", "测试"), list("开发", "联调、测试"));
   assert.notEqual(list("开发 / 联调"), list("开发") + " / " + list("联调"));
   assert.notEqual(list("无"), "无");
+  assert.equal(list("无\u200b"), "「无\u200b」");
   assert.notEqual(list("「无」"), list("无"));
   assert.notEqual(list("测试…"), list("测试") + "…");
+});
+
+test("依赖两端的箭头、引号和顿号属于原名，普通路径保持简洁", () => {
+  const pair = (a, b) => [a, b].map(dependencyTaskLabel).join(" → ");
+  const a = "项目 / 前",
+    b = "项目 / 后",
+    middle = "项目 / 中";
+  assert.equal(pair(a, b), "项目 / 前 → 项目 / 后");
+  assert.equal(
+    pair(a, middle + " → " + b),
+    "项目 / 前 → 「项目 / 中 → 项目 / 后」",
+  );
+  assert.equal(
+    pair(a + " → " + middle, b),
+    "「项目 / 前 → 项目 / 中」 → 项目 / 后",
+  );
+  assert.notEqual(dependencyTaskLabel("开发、联调"), "开发、联调");
+  assert.equal(
+    dependencyTaskLabel("开发，后续任务 联调"),
+    "「开发，后续任务 联调」",
+  );
+  assert.notEqual(dependencyTaskLabel("开发 · 开发准出"), "开发 · 开发准出");
+  assert.equal(
+    dependencyTaskLabel("开发 · 开发\u200b准出"),
+    "「开发 · 开发\u200b准出」",
+  );
+  assert.equal(dependencyTaskLabel("「原名」"), "「「「原名」」」");
 });
 
 test("同一前置项被多条依赖引用时复用路径，重新建图仍读取最新名称", () => {

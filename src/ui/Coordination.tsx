@@ -40,8 +40,10 @@ import {
   type Strategy,
 } from "../domain/scenarios";
 import { Dialog, Select, usePlan } from "./common";
+import { milestoneLabels } from "./taskLabels";
 import { useDraftUndo } from "./useDraftUndo";
 import { compareAsync } from "./recommendAsync";
+import { ConflictDayReview } from "./ConflictDayReview";
 import "./Coordination.css";
 
 function commitment(s: State, item: Item) {
@@ -55,7 +57,12 @@ const strategyLabels: Record<Strategy, string> = {
 function strategyName(strategy?: Strategy) {
   return strategy ? strategyLabels[strategy] : "自定义";
 }
-type Choice = { linked?: boolean; ids: string[]; strategy?: Strategy };
+type Choice = {
+  linked?: boolean;
+  ids: string[];
+  strategy?: Strategy;
+  rowOrder?: string[];
+};
 type Suggestions = Awaited<ReturnType<typeof compareAsync>>;
 type Suggestion = Suggestions[number];
 
@@ -99,6 +106,9 @@ function useSuggestions(
     : null;
 }
 const letter = (i: number) => String.fromCharCode(i + 65);
+function sameOrder(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
 function aboveViewport(panel: HTMLElement, dialog: HTMLDialogElement) {
   return panel.getBoundingClientRect().top < dialog.getBoundingClientRect().top;
 }
@@ -114,6 +124,19 @@ function difference(row: Suggestion, current: ReturnType<typeof trial>) {
   ]
     .filter(Boolean)
     .join("，");
+}
+
+function changedLoads(original: Item, proposed: Item) {
+  const from = new Map(original.slots.map((s) => [s.day, s.load]));
+  const to = new Map(proposed.slots.map((s) => [s.day, s.load]));
+  return [...new Set([...from.keys(), ...to.keys()])]
+    .sort()
+    .map((day) => ({
+      day,
+      before: from.get(day) ?? 0,
+      after: to.get(day) ?? 0,
+    }))
+    .filter((s) => s.before !== s.after);
 }
 
 function Plot({
@@ -172,13 +195,17 @@ export function Coordination({ owner }: { owner: string }) {
     text: string;
   }>();
   const [busy, wait] = useState(false),
-    [review, confirm] = useState(false),
+    [reviewIndex, reviewAs] = useState<number>(),
     [error, fail] = useState(""),
     [notice, inform] = useState("");
   const [target, aim] = useState(""),
     [selectedDate, due] = useState<string>();
 
   const risks = useMemo(() => groupRisks(base.data), [base]);
+  const markLabel = useMemo(
+    () => milestoneLabels(base.data.projects.flatMap((p) => p.marks)),
+    [base.data.projects],
+  );
   const m = useMemo(() => analyze(base.data), [base]);
   const priority = m.items.get(target);
   const defaultDate = useMemo(() => {
@@ -189,8 +216,11 @@ export function Coordination({ owner }: { owner: string }) {
   }, [base, m, target]);
   const date = selectedDate ?? defaultDate;
   const [now, setDay] = useState(today),
-    choice = choices[active],
-    ids = choice.ids;
+    review = reviewIndex !== undefined,
+    current = reviewIndex ?? active,
+    choice = choices[current],
+    ids = choice.ids,
+    editing = choices[active];
   // Each edit (including a rebase) replaces the immutable choice. Merely
   // leaving review keeps the reason for the very same proposal.
   const reason =
@@ -241,10 +271,13 @@ export function Coordination({ owner }: { owner: string }) {
           ?.some((c) => c.day >= now && c.day > (i.project.freezeUntil ?? "")),
     )
     .map((i) => i.task.id);
+  // Changing a checkbox should not move any other checkbox under the finger.
+  // Sort only for an explicit priority change or when loading a suggestion.
+  const rowOrder = choice.rowOrder ?? ids;
   const rows = [
-    ...ids.map((id) => m.items.get(id)!),
+    ...rowOrder.map((id) => m.items.get(id)!),
     ...items
-      .filter((i) => !ids.includes(i.task.id))
+      .filter((i) => !rowOrder.includes(i.task.id))
       .sort(
         (a, b) =>
           Number(m.errors.has(b.task.id)) - Number(m.errors.has(a.task.id)),
@@ -257,7 +290,10 @@ export function Coordination({ owner }: { owner: string }) {
   });
   const [attempt, retry] = useState(0);
   const canCompare =
-    !stale && !!s.planning && !!ids.length && (!target || validDate(date));
+    !stale &&
+    !!s.planning &&
+    !!editing.ids.length &&
+    (!target || validDate(date));
   const compare = useMemo(
     () =>
       canCompare
@@ -266,7 +302,7 @@ export function Coordination({ owner }: { owner: string }) {
               base.data,
               m,
               owner,
-              ids,
+              editing.ids,
               now,
               linked,
               target,
@@ -275,13 +311,14 @@ export function Coordination({ owner }: { owner: string }) {
               signal,
             )
         : null,
-    [base, m, owner, ids, now, linked, target, date, canCompare],
+    [base, m, owner, editing.ids, now, linked, target, date, canCompare],
   );
   const answer = useSuggestions(compare, attempt);
   const suggestions = answer?.rows.filter(
     (row) => row.mode !== "保交期" || target || hasGoals,
   );
   const best = suggestions?.find((row) => !row.error);
+  const recommended = suggestions?.find((row) => !row.error && row.changes);
   const problem = !best && suggestions?.[0]?.error;
 
   // Keep one full model resident. Other scenario cards only need totals.
@@ -304,7 +341,7 @@ export function Coordination({ owner }: { owner: string }) {
     () =>
       choices.map((x, i) => {
         const v =
-          i === active
+          i === current
             ? result
             : trial(
                 base.data,
@@ -331,27 +368,47 @@ export function Coordination({ owner }: { owner: string }) {
           delay: v.delay,
         };
       }),
-    [choices, active, result, base, m, owner, now, target, date],
+    [choices, current, result, base, m, owner, now, target, date],
   );
   const cards = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLElement>(null);
   const comparisons = useRef<HTMLElement>(null);
-  // The dialog disables scroll anchoring to restore the review position.
-  // Keep the task list still when async results above the viewport arrive.
+  const list = useRef<HTMLDivElement>(null);
+  const pinned = useRef<number | null>(null);
+  const pendingPanel = useRef<{
+    input: typeof compare;
+    top: number;
+    scroll: number;
+  } | null>(null);
+  // The original tap and the worker response are two separate layout changes.
+  // Anchor the list for both, without undoing any deliberate scrolling.
   useLayoutEffect(() => {
+    const dialog = list.current?.closest("dialog");
+    const before = pinned.current;
+    pinned.current = null;
+    const previous = pendingPanel.current;
+    pendingPanel.current = null;
+    if (!dialog || !list.current || review) return;
+    const top = list.current.getBoundingClientRect().top + dialog.scrollTop;
     const panel = comparisons.current;
-    const dialog = panel?.closest("dialog");
-    if (!panel || !dialog || review || !canCompare) return;
-    let height = panel.offsetHeight;
-    const observer = new ResizeObserver(() => {
-      if (aboveViewport(panel, dialog))
-        dialog.scrollTop += panel.offsetHeight - height;
-      height = panel.offsetHeight;
-    });
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [review, canCompare]);
+    if (before !== null) dialog.scrollTop += top - before;
+    else if (
+      answer &&
+      previous?.input === compare &&
+      panel &&
+      (previous.scroll === dialog.scrollTop || aboveViewport(panel, dialog))
+    )
+      dialog.scrollTop += top - previous.top;
+    if (compare && !answer)
+      pendingPanel.current = {
+        input: compare,
+        top,
+        scroll: before !== null ? dialog.scrollTop : -1,
+      };
+  }, [review, choice, answer, compare]);
   function showPreview() {
+    pinned.current = null;
+    pendingPanel.current = null;
     const dialog = root.current?.closest("dialog");
     if (dialog) dialog.scrollTop = 0;
     preview.current?.focus({ preventScroll: true });
@@ -359,9 +416,11 @@ export function Coordination({ owner }: { owner: string }) {
   const summary = useRef<HTMLDivElement>(null);
   const reasonField = useRef<HTMLInputElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
+  const quickButton = useRef<HTMLButtonElement>(null);
   const compareScroll = useRef<{
     top: number;
-    panelHeight?: number;
+    listTop?: number;
+    quick: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     const button = reviewButton.current;
@@ -372,17 +431,18 @@ export function Coordination({ owner }: { owner: string }) {
       dialog.scrollTop = 0;
       summary.current?.focus({ preventScroll: true });
     } else {
-      // The comparison unmounts for review. Account for results that arrived
-      // while the resize observer was disconnected.
-      const { top, panelHeight } = compareScroll.current;
-      const panel = comparisons.current;
+      // Results can arrive during review, and a new draft can add a tab.
+      const { top, listTop, quick } = compareScroll.current;
       dialog.scrollTop =
-        top +
-        (panel && panelHeight !== undefined
-          ? panel.offsetHeight - panelHeight
-          : 0);
+        list.current && listTop !== undefined
+          ? dialog.scrollTop +
+            list.current.getBoundingClientRect().top -
+            listTop
+          : top;
       compareScroll.current = null;
-      button.focus({ preventScroll: true });
+      (quick && quickButton.current ? quickButton.current : button).focus({
+        preventScroll: true,
+      });
     }
   }, [review]);
   useEffect(() => {
@@ -410,17 +470,23 @@ export function Coordination({ owner }: { owner: string }) {
       }
     return { dates: axis, from, to };
   }, [plans, m, owner, base, result]);
-  function update(v: string[], strategy?: Strategy) {
-    if (
-      strategy === choice.strategy &&
-      v.length === ids.length &&
-      v.every((id, i) => id === ids[i])
-    )
-      return;
+  function update(v: string[], keepRows = false) {
+    if (!choice.strategy && sameOrder(v, ids)) return;
+    if (keepRows && list.current) {
+      const dialog = list.current.closest("dialog")!;
+      pinned.current =
+        list.current.getBoundingClientRect().top + dialog.scrollTop;
+    }
     history.record(true);
     set(
       choices.map((x, i) =>
-        i === active ? { ids: v, strategy, linked: x.linked } : x,
+        i === active
+          ? {
+              ids: v,
+              linked: x.linked,
+              rowOrder: keepRows ? rowOrder : undefined,
+            }
+          : x,
       ),
     );
     fail("");
@@ -467,7 +533,7 @@ export function Coordination({ owner }: { owner: string }) {
     );
     setBase(s);
     setDay(day);
-    confirm(false);
+    reviewAs(undefined);
     explain(undefined);
     fail("");
     const goal = latest.items.get(target);
@@ -482,15 +548,31 @@ export function Coordination({ owner }: { owner: string }) {
       due(undefined);
     }
   }
-  function suggest(row: Suggestion) {
-    if (!row.changes || row.error || choices.length >= 6 || now !== today())
+  function existing(row: Suggestion) {
+    return choices.findIndex(
+      (c) =>
+        c.strategy === row.mode &&
+        !!c.linked === !!editing.linked &&
+        sameOrder(c.ids, row.ids),
+    );
+  }
+  function suggest(row: Suggestion, button?: HTMLButtonElement) {
+    if (!row.changes || row.error || stale || now !== today()) return;
+    let index = existing(row);
+    if (index < 0) {
+      if (choices.length >= 6) return;
+      history.record(true);
+      index = choices.length;
+      set([
+        ...choices,
+        { ids: row.ids, strategy: row.mode, linked: editing.linked },
+      ]);
+    }
+    if (button) {
+      proceed(button, index);
       return;
-    history.record(true);
-    set([
-      ...choices,
-      { ids: row.ids, strategy: row.mode, linked: choice.linked },
-    ]);
-    select(choices.length);
+    }
+    select(index);
     showPreview();
   }
   const blocked =
@@ -502,18 +584,19 @@ export function Coordination({ owner }: { owner: string }) {
     !!ids.length ||
     !!choice.linked;
   const needsReason = review && !reason.trim();
-  function proceed(button: HTMLButtonElement) {
+  function proceed(button: HTMLButtonElement, index = active) {
     if (!review) {
       const dialog = button.closest("dialog")!;
       const panel = comparisons.current;
       compareScroll.current = {
         top: dialog.scrollTop,
-        panelHeight:
+        quick: button === quickButton.current,
+        listTop:
           panel && aboveViewport(panel, dialog)
-            ? panel.offsetHeight
+            ? list.current?.getBoundingClientRect().top
             : undefined,
       };
-      confirm(true);
+      reviewAs(index);
     } else if (needsReason) {
       reasonField.current?.focus();
     } else {
@@ -546,8 +629,23 @@ export function Coordination({ owner }: { owner: string }) {
   const changes = [...result.changes.values()];
   const canLink = [...risks.values()].some((r) => r.rules.length);
   const warning = problem || result.error;
-  const rescued =
-    !!result.error && !!suggestions?.some((row) => !row.error && row.changes);
+  const rescued = !!result.error && !!recommended;
+  const quickReview =
+    !review && recommended && (choices.length < 6 || existing(recommended) >= 0)
+      ? recommended
+      : undefined;
+  const rescueReview = blocked && quickReview;
+  const highlight = rescued && !review ? recommended : undefined;
+  const loadChanges = useMemo(() => {
+    const rows = new Map<string, ReturnType<typeof changedLoads>>();
+    if (review)
+      for (const id of result.changes.keys())
+        rows.set(
+          id,
+          changedLoads(m.items.get(id)!, result.model.items.get(id)!),
+        );
+    return rows;
+  }, [review, m, result]);
   const onlyOverheads =
     conflicts.length > 0 &&
     conflicts.every((c) => c.items.every((x) => x.item.overhead));
@@ -557,7 +655,7 @@ export function Coordination({ owner }: { owner: string }) {
       pending={busy}
       close={() => {
         if (!busy) {
-          if (review) confirm(false);
+          if (review) reviewAs(undefined);
           else open();
         }
       }}
@@ -583,7 +681,7 @@ export function Coordination({ owner }: { owner: string }) {
                   : choice.strategy
                     ? "推荐草稿 "
                     : "手动草稿 "}
-                {letter(active)}
+                {letter(current)}
               </strong>
               <span className="coordVersion">V{base.revision}</span>
               {!review && (
@@ -638,7 +736,10 @@ export function Coordination({ owner }: { owner: string }) {
                 ref={summary}
                 tabIndex={-1}
               >
-                <strong>即将发布 {result.changes.size} 项调整</strong>
+                <strong>
+                  {reviewIndex !== active ? "推荐方案 · " : ""}本次调整{" "}
+                  {result.changes.size} 项
+                </strong>
                 <p>
                   涉及 {new Set(visible.map((i) => i.project.id)).size} 个项目、
                   {
@@ -656,6 +757,13 @@ export function Coordination({ owner }: { owner: string }) {
                   仅调整以下任务的日期或逐日投入，原负责人、工作量和基线不变。其他成员将看到新排期。
                 </p>
               </div>
+            )}
+            {review && (
+              <ConflictDayReview
+                before={m}
+                after={result.model}
+                owner={owner}
+              />
             )}
             {!review && (
               <>
@@ -688,29 +796,44 @@ export function Coordination({ owner }: { owner: string }) {
                   ref={preview}
                   aria-live="polite"
                 >
+                  {highlight && (
+                    <strong className="coordRecommendation">
+                      推荐方案 · 调整 {highlight.changes} 项
+                    </strong>
+                  )}
                   <div className="coordMetrics">
                     <div>
                       本人超载
                       <strong>
-                        {conflicts.length} → {result.remaining} 天
+                        {conflicts.length} →{" "}
+                        {highlight?.remaining ?? result.remaining} 天
                       </strong>
                     </div>
                     <div>
                       全组超载
                       <strong>
-                        {m.conflicts.length} → {result.model.conflicts.length}{" "}
-                        人次
+                        {m.conflicts.length} →{" "}
+                        {highlight?.group ?? result.model.conflicts.length} 人次
                       </strong>
                     </div>
                     <div>
-                      合计延期<strong>{result.delay} 工作日</strong>
+                      合计延期
+                      <strong>{highlight?.delay ?? result.delay} 工作日</strong>
                     </div>
                   </div>
-                  {changes.length > 0 && (
+                  {highlight ? (
                     <p className="coordChanges">
-                      调整 {changes.length} 项 ·{" "}
-                      {changes.map((v) => v.name).join("、")}
+                      {highlight.changedIds
+                        .map((id) => m.items.get(id)?.task.name)
+                        .join("、")}
                     </p>
+                  ) : (
+                    changes.length > 0 && (
+                      <p className="coordChanges">
+                        调整 {changes.length} 项 ·{" "}
+                        {changes.map((v) => v.name).join("、")}
+                      </p>
+                    )
                   )}
                 </section>
                 {rescued ? (
@@ -801,21 +924,36 @@ export function Coordination({ owner }: { owner: string }) {
                       <>
                         <div className="coordCaption">
                           <strong>自动比较 · 已选 {ids.length} 项</strong>
-                          <small>
-                            {choices.length >= 6
-                              ? "已满 6 个方案，请先移除"
-                              : "点选另存为草稿"}
-                          </small>
+                          {quickReview && !blocked ? (
+                            <button
+                              className="btn coordQuick"
+                              ref={quickButton}
+                              onClick={(e) =>
+                                suggest(quickReview, e.currentTarget)
+                              }
+                            >
+                              核对推荐 · {quickReview.changes} 项
+                            </button>
+                          ) : (
+                            <small>
+                              {choices.length >= 6 && !quickReview
+                                ? "已满 6 个方案，请先移除"
+                                : "点选另存为草稿"}
+                            </small>
+                          )}
                         </div>
                         <div className="coordCandidates">
                           {suggestions?.map((row, i) => {
-                            const same = suggestions
-                              .slice(0, i)
-                              .find(
-                                (other) =>
-                                  other.ids.length === row.ids.length &&
-                                  other.ids.every((id, j) => id === row.ids[j]),
-                              );
+                            if (
+                              suggestions.findIndex(
+                                (other) => other.variant === row.variant,
+                              ) !== i
+                            )
+                              return null;
+                            const shared = suggestions.filter(
+                              (other) =>
+                                other !== row && other.variant === row.variant,
+                            );
                             const trade = difference(row, result);
                             const title = row.changedIds
                               .map((id) => m.items.get(id)?.task.name)
@@ -824,24 +962,35 @@ export function Coordination({ owner }: { owner: string }) {
                               <button
                                 key={row.mode}
                                 className="coordOption"
+                                data-recommended={
+                                  quickReview === row || undefined
+                                }
                                 aria-label={strategyLabels[row.mode]}
                                 aria-describedby={"comparison-" + row.mode}
                                 disabled={
                                   !!row.error ||
                                   !row.changes ||
-                                  choices.length >= 6
+                                  (choices.length >= 6 && existing(row) < 0)
                                 }
                                 onClick={() => suggest(row)}
                                 title={title}
                               >
-                                <span>{strategyLabels[row.mode]}</span>
+                                <span>
+                                  {quickReview === row && (
+                                    <small className="coordPick">推荐</small>
+                                  )}
+                                  {strategyLabels[row.mode]}
+                                  {shared.map((other) => (
+                                    <small key={other.mode}>
+                                      {strategyLabels[other.mode]}
+                                    </small>
+                                  ))}
+                                </span>
                                 <span id={"comparison-" + row.mode}>
                                   {row.error ? (
                                     "暂无方案"
                                   ) : !row.changes ? (
                                     "无需改动"
-                                  ) : same ? (
-                                    "同「" + strategyLabels[same.mode] + "」"
                                   ) : (
                                     <>
                                       超载 {row.remaining} 天 · 改 {row.changes}{" "}
@@ -1049,6 +1198,7 @@ export function Coordination({ owner }: { owner: string }) {
                 <ImpactList
                   rows={[...result.cascade.values()]}
                   data={base.data}
+                  markLabel={markLabel}
                 />
               </div>
             )}
@@ -1083,7 +1233,7 @@ export function Coordination({ owner }: { owner: string }) {
                 </small>
               </details>
             )}
-            <div className="trialRows">
+            <div className="trialRows" ref={list}>
               {visible.map((i) => {
                 const { task: t, project: p } = i,
                   id = t.id,
@@ -1112,18 +1262,19 @@ export function Coordination({ owner }: { owner: string }) {
                               e.target.checked
                                 ? [...ids, id]
                                 : ids.filter((x) => x !== id),
+                              true,
                             )
                           }
                         />
                       )}
                       <span>
                         <strong>
-                          {index >= 0 ? index + 1 + ". " : ""}
+                          {!review && index >= 0 ? index + 1 + ". " : ""}
                           {t.name}
                         </strong>
                         <small>
                           {p.name} · {m.memberNames.get(t.owner) || "待分配"} ·{" "}
-                          {t.days} 人日
+                          <span className="coordAmount">{t.days} 人日</span>
                         </small>
                         {!!risks.get(id)?.rules.length && (
                           <small>
@@ -1167,15 +1318,26 @@ export function Coordination({ owner }: { owner: string }) {
                         {t.delivery && "交付 "}
                         {t.actual
                           ? "实际 " + end
-                          : initial.slice(0, 4) === end.slice(0, 4)
-                            ? md(initial) + " → " + md(end)
-                            : initial + " → " + end}{" "}
+                          : review && initial === end
+                            ? end
+                            : initial.slice(0, 4) === end.slice(0, 4)
+                              ? md(initial) + " → " + md(end)
+                              : initial + " → " + end}{" "}
                         <span
                           className={(diff.delta ?? 0) > 0 ? "red" : "blue"}
                         >
-                          {initial === end ? "不变" : varianceLabel(diff)}
+                          {initial === end
+                            ? review
+                              ? "交期不变"
+                              : "不变"
+                            : varianceLabel(diff)}
                         </span>
                       </b>
+                      {review && (
+                        <small>
+                          {loadChanges.get(id)?.length} 天的投入有变化
+                        </small>
+                      )}
                       {!i.overhead &&
                         (bases.length ? (
                           bases.map(({ text, late }) => (
@@ -1197,12 +1359,12 @@ export function Coordination({ owner }: { owner: string }) {
                       )}
                       {deadline && (
                         <small className={end > deadline.date ? "red" : ""}>
-                          阶段截止「{deadline.name}」{deadline.date}
+                          阶段截止「{deadline.path}」{deadline.date}
                         </small>
                       )}
                       {mark && end > mark.date && (
                         <small className="red">
-                          晚于{mark.name} {mark.date}
+                          晚于{markLabel(mark.id)}
                         </small>
                       )}
                     </div>
@@ -1243,7 +1405,7 @@ export function Coordination({ owner }: { owner: string }) {
                 );
               })}
             </div>
-            {!!pending.length && (
+            {!review && !!pending.length && (
               <small>
                 仍有超载 ·{" "}
                 {pending
@@ -1259,23 +1421,17 @@ export function Coordination({ owner }: { owner: string }) {
               <details className="trialDaily">
                 <summary>核对每日投入变化（人日）</summary>
                 {visible.map((i) => {
-                  const j = result.model.items.get(i.task.id)!;
-                  const original = new Map(i.slots.map((x) => [x.day, x.load]));
-                  const next = new Map(j.slots.map((x) => [x.day, x.load]));
                   return (
                     <div key={i.task.id}>
-                      <b>{i.task.name}</b>
+                      <b>
+                        {i.project.name} / {i.task.name}
+                      </b>
                       <div>
-                        {[...new Set([...original.keys(), ...next.keys()])]
-                          .sort()
-                          .filter(
-                            (day) =>
-                              (original.get(day) ?? 0) !== (next.get(day) ?? 0),
-                          )
-                          .map((day) => (
+                        {loadChanges
+                          .get(i.task.id)
+                          ?.map(({ day, before, after }) => (
                             <span key={day}>
-                              {day}　{original.get(day) ?? 0} →{" "}
-                              {next.get(day) ?? 0}
+                              {day}　{before} → {after}
                             </span>
                           ))}
                       </div>
@@ -1311,7 +1467,7 @@ export function Coordination({ owner }: { owner: string }) {
         <button
           className="btn"
           disabled={busy}
-          onClick={() => (review ? confirm(false) : open())}
+          onClick={() => (review ? reviewAs(undefined) : open())}
         >
           {review ? "返回调整" : "取消"}
         </button>
@@ -1328,18 +1484,26 @@ export function Coordination({ owner }: { owner: string }) {
         <button
           className="primary push"
           ref={reviewButton}
-          disabled={blocked}
+          disabled={blocked && !rescueReview}
           aria-label={
-            !review ? "核对变更 · " + result.changes.size + " 项" : undefined
+            !review && !rescueReview
+              ? "核对变更 · " + result.changes.size + " 项"
+              : undefined
           }
-          onClick={(event) => proceed(event.currentTarget)}
+          onClick={(event) =>
+            rescueReview
+              ? suggest(rescueReview, event.currentTarget)
+              : proceed(event.currentTarget)
+          }
         >
-          {needsReason
-            ? "填写发布原因"
-            : (review ? "确认发布" : "核对 " + letter(active)) +
-              " · " +
-              result.changes.size +
-              " 项"}
+          {rescueReview
+            ? "核对推荐 · " + rescueReview.changes + " 项"
+            : needsReason
+              ? "填写发布原因"
+              : (review ? "确认发布" : "核对 " + letter(active)) +
+                " · " +
+                result.changes.size +
+                " 项"}
         </button>
       </footer>
     </Dialog>

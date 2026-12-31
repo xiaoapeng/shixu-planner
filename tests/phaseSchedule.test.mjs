@@ -8,6 +8,8 @@ import {
   coordinate,
   fitCapacity,
   nextAvailable,
+  phaseLimitLabel,
+  savedPhaseLimit,
   schedule,
 } from "../src/domain/plan.ts";
 import {
@@ -59,6 +61,42 @@ function setup(...tasks) {
   };
   return { p, q, data };
 }
+
+test("同名协作项目的阶段截止在自动排期、推荐和已存排期中指向原阶段", () => {
+  const t = task("执行项", { days: 4 });
+  const { p, q, data } = setup(t);
+  const parent = { id: "group", name: "交付", color: 0, tasks: [t] };
+  p.rootTasks = [];
+  p.features = [parent];
+  q.phases[0].id = "sa";
+  data.projects.push({
+    ...q,
+    id: "qb",
+    phases: q.phases.map((phase, i) => ({ ...phase, id: i ? "next" : "sb" })),
+  });
+  for (const id of ["sa", "sb"]) {
+    parent.phaseDeadline = { id, advance: 1 };
+    const original = structuredClone(data);
+    const m = analyze(data);
+    const risk = draftRisk(data, p, t);
+    const [limit] = risk.deadlines;
+    const expected = "阶段截止「整机 / 集成 · 编号 " + id + "」" + d(5);
+    assert.equal(limit.name, "集成");
+    assert.equal(phaseLimitLabel(limit), expected);
+    assert.equal(
+      phaseLimitLabel(savedPhaseLimit(t, m, data.calendar)),
+      expected,
+    );
+    const late = recommend(data, m, p, t, {
+      ...options,
+      from: d(6),
+      target: d(22),
+    });
+    assert.ok(late.blocked.includes(expected), late.blocked);
+    assert.ok(proposeDate(data, p, t, options).blocked.includes(expected));
+    assert.deepEqual(data, original);
+  }
+});
 
 test("日期试排按最早的继承截止检查完整交付，跨项目阶段和工作日历同时生效", () => {
   const dual = task("双阶段", {

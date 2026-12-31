@@ -121,9 +121,27 @@ try {
     errors.push("更换任务后仍能以旧原因发布");
   await btn(dialog, "返回调整").click();
 
-  // The first task ends on Jan 18, the second on Jan 12.
+  const revision = async () =>
+    (await db.one("SELECT revision FROM teams WHERE id='demo'")).revision;
+  const before = await revision();
+  const copy = btn(dialog, "复制方案");
+  await copy.click();
+  await dialog
+    .getByRole("button", { name: /^方案 B ·/, pressed: true })
+    .waitFor();
+  for (const name of second) assert.ok(await task(name).isChecked());
+
+  // Simulate returning to the tab after Jan 12, when only the first task
+  // (ending Jan 18) can still be adjusted in either draft.
   await a.clock.setFixedTime(new Date("2027-01-13T03:00:00Z"));
-  await btn(dialog, "复制方案").click();
+  await a.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await dialog
+    .getByRole("alert")
+    .filter({
+      hasText: `计划版本或日期已更新（V${before} → V${before}）`,
+    })
+    .waitFor();
+  assert.equal(await copy.count(), 0);
   await btn(dialog, "重新计算").click();
   if (!(await dialog.innerText()).includes("移除 1 项无法调整的任务"))
     errors.push("没有说明两个方案共同移除的一项任务");
@@ -141,6 +159,7 @@ try {
     )
       errors.push("方案 " + letter + " 跨日后仍保留不可调整的历史任务");
   }
+  assert.equal(await revision(), before);
   assert.deepEqual(errors, []);
   console.log("双窗口冲突撤回、发布原因与跨日预演 OK");
 } finally {

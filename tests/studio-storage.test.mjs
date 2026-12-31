@@ -133,6 +133,30 @@ async function setup(t, hosted = false, seed = legacy()) {
 for (const hosted of [false, true]) {
   test(
     (hosted ? "D1" : "独立版") +
+      " 组内改工作量检查权限、版本和数值，保留其余成员",
+    async (t) => {
+      const { call, save, placed } = await setup(t, hosted);
+      assert.equal((await save()).status, 200);
+      const updated = structuredClone(placed);
+      const a = updated.projects[0].features[0].tasks[0];
+      a.days = 1.25;
+      assert.equal((await save(updated, 8, {}, viewer)).status, 403);
+      assert.equal((await save(updated, 7)).status, 409);
+      for (const invalid of [0, -1, 0.001, 3000.01, null, "2"]) {
+        a.days = invalid;
+        assert.equal((await save(updated, 8)).status, 400, String(invalid));
+      }
+      assert.deepEqual((await call()).data, placed);
+      a.days = 1.25;
+      const result = await save(updated, 8);
+      assert.equal(result.status, 200, result.error);
+      assert.equal(result.revision, 9);
+      assert.deepEqual((await call()).data, updated);
+    },
+  );
+
+  test(
+    (hosted ? "D1" : "独立版") +
       " 旧计划按需扩展，重启、快照与撤销保留编号和授权",
     async (t) => {
       const { call, initial, save, placed } = await setup(t, hosted);
@@ -221,7 +245,9 @@ test("普通编辑同步维护已保存的批次，删除、改派和改期不�
   assert.equal(changed.status, 200, changed.error);
   const { studio } = changed.data.projects[0];
   assert.deepEqual(studio.fixed, []);
-  assert.ok(studio.batches.every((a) => a.length === 1));
+  assert.deepEqual(studio.batches, []);
+  assert.deepEqual(studio.order, layout.order);
+  assert.equal(changed.data.projects[0].features[0].tasks[1].owner, "v");
   const deleted = await call({
     ...features,
     op: "batch",
@@ -236,7 +262,7 @@ test("普通编辑同步维护已保存的批次，删除、改派和改期不�
   assert.equal(deleted.status, 200, deleted.error);
   const remaining = (await call()).data.projects[0].studio;
   assert.deepEqual(remaining.order, ["a", "c"]);
-  assert.ok(!remaining.batches.flat().includes("b"));
+  assert.deepEqual(remaining.batches, []);
 });
 
 test("改日历时固定投入按区间自动重算，无工作日时回滚，修复后可重试", async (t) => {
@@ -329,9 +355,72 @@ test("真实拆分人日或更改原工作时，子项不自动继承批次或�
       else splitNode(p, id, id + "1").tasks[0].owner = "v";
     }
     reconcileStudio(placed, draft);
-    assert.deepEqual(p.studio.batches, [["b"]]);
+    assert.deepEqual(p.studio.batches, []);
+    assert.deepEqual(
+      p.studio.order.slice().sort(),
+      split ? ["a1", "a2", "b", "c1", "c2"] : ["a1", "b", "c1"],
+    );
     assert.deepEqual(p.studio.fixed, []);
     assert.ok(!p.studio.order.includes("a") && !p.studio.order.includes("c"));
+  }
+});
+
+test("旧客户端批修改整项目时忽略对象字段顺序，仍禁止改写沉浸排期", async (t) => {
+  const { order, batches, fixed } = layout;
+  const { id, from, to, rate } = fixed[0];
+  for (const [name, studio, status] of [
+    ["保持字段顺序", layout, 200],
+    ["调换布局字段顺序", { fixed, batches, order }, 200],
+    [
+      "调换固定投入字段顺序",
+      { order, batches, fixed: [{ rate, to, from, id }] },
+      200,
+    ],
+    ["调整优先级", { ...layout, order: ["c", "a", "b"] }, 409],
+    ["解散分组", { ...layout, batches: [] }, 409],
+    [
+      "缩短固定区间至周六",
+      { ...layout, fixed: [{ id, from, to: "2027-01-09", rate }] },
+      409,
+    ],
+    ["遗漏整个布局", undefined, 409],
+  ]) {
+    await t.test(name, async (t) => {
+      const db = connect(":memory:");
+      t.after(() => db.close());
+      const seed = legacy();
+      seed.projects[0].studio = structuredClone(layout);
+      await db.write(
+        "INSERT INTO teams(id,name,revision,data,members,history) VALUES('t','测试组',7,?,?,'[]')",
+        JSON.stringify(seed),
+        JSON.stringify([manager, editor]),
+      );
+      const value = { ...seed.projects[0], name: "项目改名", studio };
+      if (!studio) delete value.studio;
+      const request = {
+        ...features,
+        group: "t",
+        revision: 7,
+        ops: [{ op: "set", path: ["projects", "p"], value }],
+      };
+      const call = (op) =>
+        handle(db, editor, { ...structuredClone(request), op }, "");
+      const read = async () =>
+        (await handle(db, editor, { op: "read", group: "t" }, "")).json();
+      const preview = await call("preview");
+      const before = await read();
+      assert.equal(before.revision, 7);
+      assert.deepEqual(before.data, seed);
+      const saved = await call("batch");
+      assert.deepEqual([preview.status, saved.status], [status, status]);
+      if (status === 409)
+        for (const result of [preview, saved])
+          assert.match((await result.json()).error, /批修改不能覆盖沉浸排期/);
+      const after = await read();
+      assert.equal(after.revision, status === 200 ? 8 : 7);
+      if (status === 200) seed.projects[0].name = value.name;
+      assert.deepEqual(after.data, seed);
+    });
   }
 });
 

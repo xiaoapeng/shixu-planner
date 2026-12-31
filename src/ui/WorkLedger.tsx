@@ -1,6 +1,6 @@
 import { DecimalInput, validDecimal } from "./DecimalInput";
 import { composing } from "./shortcuts";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { usePlan, Select } from "./common";
 import { fmt, validDate, type Item } from "../domain/plan";
 import {
@@ -53,6 +53,8 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
   const { task, project, overhead } = item;
   const [selectedStage, select] = useState<EffortStage>();
   const [selectedDay, setDay] = useState<string>();
+  const [receipt, setReceipt] = useState<string>();
+  const detailId = useId();
   const [entry, edit] = useState<{
     value: string;
     revision: number;
@@ -65,7 +67,14 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
     entry?.stage ??
     selectedStage ??
     (overhead ? "overhead" : task.delivery?.actual ? "repair" : "development");
-  const day = entry?.day ?? selectedDay ?? task.actual ?? currentDay;
+  const fromDay = modal.at && validDate(modal.at) ? modal.at : undefined;
+  // A future selection must never silently become an entry for today.
+  const day =
+    entry?.day ??
+    selectedDay ??
+    (fromDay && fromDay > currentDay
+      ? ""
+      : (fromDay ?? task.actual ?? currentDay));
   const [saving, wait] = useState(false);
   const [failed, fail] = useState(false);
   const own = !!task.owner && task.owner === s.work?.person;
@@ -87,8 +96,10 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
     .reduce((sum, r) => sum + r.days, 0);
   const value = entry?.value ?? previous?.days.toString() ?? "";
   const quantity = Number(value);
-  const valid =
-    validDate(day) && day <= currentDay && validDecimal(value, 0, 3000);
+  const validDay = validDate(day) && day <= currentDay;
+  const valid = validDay && validDecimal(value, 0, 3000);
+  const action = previous ? "更新实际投入" : "确认实际投入";
+  const detail = valid ? day + " · " + quantity + " 人日" : undefined;
   const stale = !!entry && entry.revision !== s.revision;
   const planned = (stage === "repair" ? item.repairSlots : item.slots).find(
     (r) =>
@@ -98,6 +109,7 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
   )?.load;
   const name = m.memberNames.get(task.owner) ?? "未分配";
   function update(text: string, revision = entry?.revision ?? s.revision) {
+    setReceipt(undefined);
     const changed = text !== (previous?.days.toString() ?? "");
     edit(changed ? { value: text, revision, day, stage } : undefined);
     onDirty?.(changed);
@@ -123,7 +135,12 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
           revision: entry.revision,
         })
       ) {
+        // Midnight can change the default while an entry is being edited.
+        // Keep the confirmed record and its receipt together.
+        setDay(entry.day);
+        select(entry.stage);
         clear();
+        setReceipt(detail);
         onSaved?.(entry.revision + 1);
       } else fail(true);
     } finally {
@@ -190,7 +207,10 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
                   min="2000-01-01"
                   max={currentDay}
                   disabled={!!entry}
-                  onChange={(e) => setDay(e.target.value)}
+                  onChange={(e) => {
+                    setReceipt(undefined);
+                    setDay(e.target.value);
+                  }}
                 />
               </label>
               {task.delivery && (
@@ -199,7 +219,10 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
                   <Select
                     value={stage}
                     disabled={!!entry}
-                    onChange={(e) => select(e.target.value as EffortStage)}
+                    onChange={(e) => {
+                      setReceipt(undefined);
+                      select(e.target.value as EffortStage);
+                    }}
                   >
                     <option value="development">开发与联调</option>
                     <option value="repair">修复与回归</option>
@@ -211,6 +234,7 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
                 <DecimalInput
                   optional
                   keepInvalid
+                  readOnly={!validDay}
                   value={value}
                   min={0}
                   max={3000}
@@ -219,7 +243,7 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
                 />
               </label>
             </div>
-            {planned !== undefined && (
+            {validDay && planned !== undefined && (
               <button
                 type="button"
                 className="plain blue"
@@ -228,6 +252,14 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
               >
                 填入当日计划 {planned} 人日
               </button>
+            )}
+            {!validDay && (
+              <small role="alert">
+                {selectedDay === undefined && fromDay && fromDay > currentDay
+                  ? fromDay + " 晚于今天，暂不能登记。"
+                  : ""}
+                请选择今天或更早的投入日期。
+              </small>
             )}
             {stale ? (
               <small role="alert">
@@ -279,13 +311,19 @@ function LedgerBody({ item, disabled, onDirty, onSaved }: Props) {
                 <button
                   type="button"
                   className="primary"
+                  aria-label={action}
+                  aria-describedby={entry && detail ? detailId : undefined}
                   disabled={!entry || !valid}
                   onClick={() => void save()}
                 >
-                  {previous ? "更新实际投入" : "确认实际投入"}
+                  {action}
+                  {entry && detail && <span id={detailId}>{detail}</span>}
                 </button>
               )}
             </div>
+            {receipt && receipt === detail && (
+              <small role="status">已确认 {receipt}</small>
+            )}
             {failed && (
               <small role="alert">
                 {saveError || "未能保存，请核对最新数据。"}

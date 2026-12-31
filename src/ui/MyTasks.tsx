@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -7,10 +7,13 @@ import {
 } from "lucide-react";
 import {
   add,
+  fmt,
   md,
   forecastDue,
   validDate,
   week,
+  type Cell,
+  type Item,
   type Person,
 } from "../domain/plan";
 import { executionLabel, planLabel } from "../domain/execution";
@@ -27,18 +30,63 @@ import { useWorkLabels } from "./useWorkLabels";
 import { LoadWave } from "./Workload";
 import "./MyTasks.css";
 
+function useOpenWork() {
+  const { open, s } = usePlan();
+  return ({ task, project, overhead }: Item, date?: string) =>
+    open(
+      overhead &&
+        (!s.dualDelivery || s.me.manager || s.me.projects.includes(project.id))
+        ? "overhead"
+        : "execution",
+      task.id,
+      project.id,
+      date,
+    );
+}
+
+function OtherDays({
+  cells,
+  choose,
+}: {
+  cells: Cell[];
+  choose: (day: string) => void;
+}) {
+  const [limit, show] = useState(0);
+  return (
+    <details
+      className="mineOtherDays"
+      onToggle={(e) => show(e.currentTarget.open ? 6 : 0)}
+    >
+      <summary>其他 {cells.length} 天超载</summary>
+      {cells.slice(0, limit).map(({ day, used, limit }) => (
+        <button key={day} className="plain blue" onClick={() => choose(day)}>
+          {day} · 超载 {fmt(used - limit)} 人日 <ChevronRight size={14} />
+        </button>
+      ))}
+      {limit > 0 && cells.length > limit && (
+        <button className="plain blue" onClick={() => show(limit + 6)}>
+          查看更多日期
+        </button>
+      )}
+    </details>
+  );
+}
+
 function WorkList({
   labels,
   rows,
   now,
+  daily,
   team = false,
 }: {
   labels: ReturnType<typeof useWorkLabels>;
   rows: (WorkRow & { load?: number })[];
   now: string;
+  daily?: { date?: string; choose: (day: string) => void };
   team?: boolean;
 }) {
-  const { m, open, s, manager } = usePlan();
+  const { m, s, manager } = usePlan();
+  const openWork = useOpenWork();
   if (!rows.length)
     return (
       <p className="mineEmpty">
@@ -50,6 +98,18 @@ function WorkList({
       {rows.map(({ item, progress, risks, load }) => {
         const { task, project, overhead, start, end } = item;
         const label = labels.get(task.id)!;
+        const day = daily?.date ?? now;
+        const conflicts = daily && m.errors.get(task.id);
+        const other = conflicts?.filter((cell) => cell.day !== day);
+        const warnings = conflicts
+          ? risks.flatMap((r) =>
+              r !== "人力超载"
+                ? [r]
+                : conflicts.some((c) => c.day === day)
+                  ? ["当日超载"]
+                  : [],
+            )
+          : risks;
         const readOnly =
           s.mobile === "read" ||
           (overhead &&
@@ -57,75 +117,70 @@ function WorkList({
             !manager &&
             !s.me.projects.includes(project.id));
         return (
-          <button
-            key={task.id}
-            className="mineEntry"
-            onClick={() =>
-              open(
-                overhead &&
-                  (!s.dualDelivery ||
-                    s.me.manager ||
-                    s.me.projects.includes(project.id))
-                  ? "overhead"
-                  : "execution",
-                task.id,
-                project.id,
-              )
-            }
-          >
-            <span className="mineItem">
-              <small>
-                {team && (m.memberNames.get(task.owner) ?? "未指派") + " · "}
-                {label.parent}
-              </small>
-              <strong>{label.name}</strong>
-              <span className="mineDates">
-                {planLabel(item, now)}
-                {start && " · " + start + (start !== end ? " 至 " + end : "")}
-              </span>
-              {task.delivery && (
+          <Fragment key={task.id}>
+            <button
+              className="mineEntry"
+              onClick={() => openWork(item, daily?.date)}
+            >
+              <span className="mineItem">
                 <small>
-                  开发准出 {task.delivery.actual || item.release || "待排"}
-                  {task.delivery.actual && " ✓"} · 完整交付{" "}
-                  {forecastDue(task, item.end) || "待排"}
+                  {team && (m.memberNames.get(task.owner) ?? "未指派") + " · "}
+                  {label.parent}
                 </small>
-              )}
-              {item.slots.length > 0 && item.slots[0].day !== start && (
-                <small>首次投入 {item.slots[0].day}</small>
-              )}
-              {risks.length > 0 && (
-                <span className="mineRisk">{risks.join(" · ")}</span>
-              )}
-              {progress?.note && (
-                <span className="mineNote">{progress.note}</span>
-              )}
-            </span>
-            <span className="mineFacts">
-              <span data-state={task.actual ? "done" : progress?.status}>
-                {overhead
-                  ? "公共投入"
-                  : "执行 · " + executionLabel(task, progress)}
+                <strong>{label.name}</strong>
+                <span className="mineDates">
+                  {planLabel(item, now)}
+                  {start && " · " + start + (start !== end ? " 至 " + end : "")}
+                </span>
+                {task.delivery && (
+                  <small>
+                    开发准出 {task.delivery.actual || item.release || "待排"}
+                    {task.delivery.actual && " ✓"} · 完整交付{" "}
+                    {forecastDue(task, item.end) || "待排"}
+                  </small>
+                )}
+                {item.slots.length > 0 && item.slots[0].day !== start && (
+                  <small>首次投入 {item.slots[0].day}</small>
+                )}
+                {warnings.length > 0 && (
+                  <span className="mineRisk">{warnings.join(" · ")}</span>
+                )}
+                {progress?.note && (
+                  <span className="mineNote">{progress.note}</span>
+                )}
               </span>
-              <span>{load ? "当日 " + load + " 人日" : taskMeasure(task)}</span>
-              {task.actual ? (
-                <small>完成于 {task.actual}</small>
-              ) : (
-                progress?.remaining != null && (
-                  <small>剩余 {progress.remaining} 人日</small>
-                )
-              )}
-              <small className="blue">
-                {readOnly
-                  ? "只读详情"
-                  : overhead || task.actual
-                    ? "查看详情"
-                    : team
-                      ? "查看反馈"
-                      : "详情与反馈"}{" "}
-                ›
-              </small>
-            </span>
-          </button>
+              <span className="mineFacts">
+                <span data-state={task.actual ? "done" : progress?.status}>
+                  {overhead
+                    ? "公共投入"
+                    : "执行 · " + executionLabel(task, progress)}
+                </span>
+                <span>
+                  {load ? "当日 " + load + " 人日" : taskMeasure(task)}
+                </span>
+                {task.actual ? (
+                  <small>完成于 {task.actual}</small>
+                ) : (
+                  progress?.remaining != null && (
+                    <small>剩余 {progress.remaining} 人日</small>
+                  )
+                )}
+                <small className="blue">
+                  {readOnly
+                    ? "只读详情"
+                    : overhead || task.actual
+                      ? "查看详情"
+                      : team
+                        ? "查看反馈"
+                        : "详情与反馈"}{" "}
+                  ›
+                </small>
+              </span>
+            </button>
+            {daily && !!other?.length && (
+              <OtherDays key={day} cells={other} choose={daily.choose} />
+            )}
+          </Fragment>
         );
       })}
     </div>
@@ -141,7 +196,9 @@ function PersonalSchedule({
   now: string;
   labels: ReturnType<typeof useWorkLabels>;
 }) {
-  const { s, m, open } = usePlan();
+  const { s, m } = usePlan();
+  const openWork = useOpenWork();
+  const dateInput = useRef<HTMLInputElement>(null);
   const { data, work } = s;
   const groups = useMemo(
     () =>
@@ -203,6 +260,7 @@ function PersonalSchedule({
           </button>
           <input
             type="date"
+            ref={dateInput}
             aria-label="个人时间轴日期"
             value={day}
             min="2000-01-01"
@@ -299,19 +357,13 @@ function PersonalSchedule({
           个人时间轴 · {tracks.length} 项
         </strong>
         <div className="mineTracks">
-          {tracks.map(({ item: { task, project, overhead } }) => (
+          {tracks.map(({ item, item: { task } }) => (
             <button
               key={task.id}
-              onClick={() =>
-                open(
-                  overhead &&
-                    (!s.dualDelivery ||
-                      s.me.manager ||
-                      s.me.projects.includes(project.id))
-                    ? "overhead"
-                    : "execution",
-                  task.id,
-                  project.id,
+              onClick={(e) =>
+                openWork(
+                  item,
+                  (e.target as HTMLElement).dataset.date ?? selection?.date,
                 )
               }
             >
@@ -325,6 +377,7 @@ function PersonalSchedule({
                   return (
                     <span
                       key={cells[i].d}
+                      data-date={cells[i].d}
                       title={
                         cells[i].d +
                         (row?.load ? " · " + row.load + " 人日" : "")
@@ -374,7 +427,25 @@ function PersonalSchedule({
           })}
         </div>
         <p className="mineHint">{hint}</p>
-        <WorkList labels={labels} rows={tabs[tab]} now={now} />
+        <WorkList
+          labels={labels}
+          rows={tabs[tab]}
+          now={now}
+          daily={
+            tab === "按日"
+              ? {
+                  date: selection?.date,
+                  choose(date) {
+                    focus(
+                      date,
+                      cells.some((c) => c.d === date) ? span.first : date,
+                    );
+                    dateInput.current?.focus();
+                  },
+                }
+              : undefined
+          }
+        />
         {tab === "按日" && !entries.length && groups.全部.length > 0 && (
           <button className="btn mineAll" onClick={() => choose("全部")}>
             查看全部 {groups.全部.length} 项

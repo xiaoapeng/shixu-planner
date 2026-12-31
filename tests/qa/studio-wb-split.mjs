@@ -15,7 +15,7 @@ await studio(
   async ({ row, save, read, rebase, btn, dialog }) => {
     await row("a").locator(".studioName").click();
     await btn("管理批次").click();
-    await btn("全部拆为单项").click();
+    await btn("解散").click();
     const latest = await read();
     latest.data.projects[0].studio.batches = [["a", "b", "c", "d"]];
     await save(latest.data);

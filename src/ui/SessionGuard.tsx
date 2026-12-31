@@ -46,8 +46,15 @@ function Lock({
     [error, report] = useState("");
   useLayoutEffect(() => {
     const el = ref.current!;
+    const body = el.ownerDocument.body;
     el.showModal();
-    return () => el.close();
+    // Keep portals and the editor hidden for the lifetime of this modal.
+    // Restore visibility before close() returns focus to the previous dialog.
+    body.setAttribute("data-session-locked", "");
+    return () => {
+      body.removeAttribute("data-session-locked");
+      el.close();
+    };
   }, []);
   return createPortal(
     <dialog

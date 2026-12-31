@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
+import { analyze } from "../../src/domain/plan.ts";
 import { studio } from "./studio-wb-fixture.mjs";
-for (const load of [0.15, 0.4, 0.41])
+for (const [load, datedFirst] of [
+  [0.15, false],
+  [0.4, false],
+  [0.41, false],
+  [0.41, true],
+])
   await studio(
     (p, data) => {
       p.from = "2027-01-04";
-      p.rootTasks[0].days = 0.25;
-      Object.assign(p.rootTasks[1], { start: p.from, days: load, rate: load });
+      p.rootTasks[datedFirst ? 1 : 0].days = 0.25;
+      Object.assign(p.rootTasks[datedFirst ? 0 : 1], {
+        start: p.from,
+        days: load,
+        rate: load,
+      });
       data.projects.push({
         ...p,
         id: "q",
@@ -29,17 +39,18 @@ for (const load of [0.15, 0.4, 0.41])
         .locator(".studioPick")
         .click({ modifiers: ["Shift"] });
       const person = btn("分给周宁");
-      await person.getByText(/预计|无法分配/).waitFor();
+      await person.getByText(/待排项预计/).waitFor();
       const text = await person.innerText();
       console.log(load, text);
-      if (load > 0.4) {
-        assert.ok(await person.isDisabled());
-        assert.equal((await read()).revision, before.revision);
-        return;
-      }
-      assert.match(text, load === 0.15 ? /预计 1\/4 完成/ : /预计 1\/5 完成/);
+      assert.ok(await person.isEnabled());
+      const pending = datedFirst ? "b" : "a",
+        dated = datedFirst ? "a" : "b";
+      const expected = datedFirst ? 6 : load === 0.15 ? 4 : 5;
+      assert.ok(text.includes("待排项预计 1/" + expected + " 完成"));
+      assert.equal(text.includes("按余量改派"), load > 0.4);
+      if (load > 0.4) assert.match(text, /0\.4 \+ 0\.01 人日/);
       await person.click();
-      await row("b").locator(".studioName").click();
+      await row(dated).locator(".studioName").click();
       const balance = await dialog
         .locator('.studioBalance [title^="2027-01-04"]')
         .getAttribute("title");
@@ -48,15 +59,41 @@ for (const load of [0.15, 0.4, 0.41])
         balance,
         "2027-01-04 剩余 " + (load === 0.15 ? 0.25 : 0) + " 人日",
       );
-      await row("a").locator(".studioName").click();
+      await row(pending).locator(".studioName").click();
+      if (datedFirst)
+        assert.equal(
+          await dialog.getByLabel("批次起点").inputValue(),
+          "2027-01-06",
+        );
       await btn("确认落位").click();
       await btn("预览更改").click();
+      assert.equal((await read()).revision, before.revision);
       await btn("确认保存").click();
       await dialog.waitFor({ state: "hidden" });
       const latest = await read();
-      const [a, b] = latest.data.projects[0].rootTasks;
-      assert.equal(a.start, load === 0.15 ? "2027-01-04" : "2027-01-05");
-      assert.equal(b.start, "2027-01-04");
+      assert.equal(latest.revision, before.revision + 1);
+      const model = analyze(latest.data);
+      assert.deepEqual(model.conflicts, []);
+      assert.deepEqual(model.items.get(pending).slots, [
+        { day: "2027-01-0" + expected, load: 0.25 },
+      ]);
+      assert.deepEqual(
+        model.items.get(dated).slots,
+        load > 0.4
+          ? [
+              { day: "2027-01-04", load: 0.4 },
+              { day: "2027-01-05", load: 0.01 },
+            ]
+          : [{ day: "2027-01-04", load }],
+      );
+      for (const t of latest.data.projects[0].rootTasks.slice(0, 2)) {
+        assert.equal(
+          t.start,
+          t.id === dated ? "2027-01-04" : "2027-01-0" + expected,
+        );
+        assert.equal(t.owner, "p2");
+        assert.equal(t.days, t.id === dated ? load : 0.25);
+      }
       assert.deepEqual(latest.data.projects[1], before.data.projects[1]);
     },
   );

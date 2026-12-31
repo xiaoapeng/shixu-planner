@@ -14,6 +14,7 @@ import { reserved } from "../domain/delivery";
 import { zoomCells } from "../domain/timeline";
 import { usePlan } from "./common";
 import { useAxisGestures } from "./Timeline";
+import { readZoom, writeZoom } from "./zoomPreferences";
 import { curveActions, ExactLoad } from "./ExactLoad";
 import { checkDecimals } from "./DecimalInput";
 import { balanceRepairs, evenRepairs, repairBalance } from "./deliveryDraft";
@@ -56,7 +57,7 @@ export function RepairCurve({
   const [seen, mark] = useState(request);
   const [drag, preview] = useState<Drag>();
   const [limit, resize] = useState(7);
-  const [size, zoom] = useState(7);
+  const [size, zoom] = useState(() => readZoom(s.me.id, "repair") ?? 7);
   const [origin, move] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
   const current = useRef<HTMLButtonElement>(null);
@@ -102,7 +103,9 @@ export function RepairCurve({
     (n) => pan(offset + n),
     (direction, ratio, scale) => {
       const next = zoomCells(count, direction, ratio, limit, 3, scale);
-      zoom(next.count);
+      const nextSize = next.count === count ? size : next.count;
+      writeZoom(s.me.id, "repair", nextSize);
+      zoom(nextSize);
       pan(offset + next.delta, next.count);
     },
   );
@@ -226,6 +229,7 @@ export function RepairCurve({
       )}
       <div
         className="repairDays"
+        data-axis-track=""
         data-touch-axis=""
         style={{
           gridTemplateColumns:

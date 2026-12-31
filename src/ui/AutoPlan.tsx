@@ -212,6 +212,12 @@ export function AutoPlan({ back }: { back: () => void }) {
   const [notice, setNotice] = useState("");
   const [blockedOnly, filter] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  // A late receipt can close only the preview that was submitted. Returning
+  // to the picker or recalculating starts a new draft, even with the same IDs.
+  const draftGeneration = useRef(0);
+  useLayoutEffect(() => {
+    draftGeneration.current++;
+  }, [base, selection, review]);
   const same =
     state.id === s.id && state.me.id === s.me.id && p.id === project.id;
   const stale =
@@ -297,20 +303,31 @@ export function AutoPlan({ back }: { back: () => void }) {
       setExpired(true);
       return;
     }
+    const submitted = draftGeneration.current;
     setBusy(true);
     try {
       await change(
-        (onlyAssign === total
-          ? "按原排期指派负责人 "
-          : members.length
-            ? "自动排期并指派 "
-            : "自动排期 ") +
-          total +
-          " 项",
+        {
+          action:
+            (onlyAssign === total
+              ? "按原排期指派负责人 "
+              : members.length
+                ? "自动排期并指派 "
+                : "自动排期 ") +
+            total +
+            " 项",
+          previewDay: day,
+        },
         (data) => {
           const target = data.projects.find((q) => q.id === project.id);
           if (!target) throw Error("项目已删除，请关闭预览。");
           applyPlan(target, plan.changes);
+        },
+        false,
+        undefined,
+        {
+          reconcile: (confirmed) =>
+            confirmed && draftGeneration.current === submitted,
         },
       );
     } finally {

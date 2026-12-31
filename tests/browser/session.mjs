@@ -174,12 +174,29 @@ try {
   assert.equal((await activity).status(), 200);
   await draft.fill("窄屏输入仍保留");
   const initial = await read();
+  await mobile.getByRole("button", { name: "取消", exact: true }).tap();
+  const stay = mobile.locator("body > dialog.discardPrompt[open] .primary");
+  await stay.waitFor();
+  assert.ok(await stay.evaluate((button) => button.matches(":focus")));
+  // Even a portal outside the app that explicitly opts into visibility must
+  // remain hidden behind the lock, with its original draft still mounted.
+  await stay.evaluate((button) => (button.style.visibility = "visible"));
   await expire();
+  await mobile.keyboard.press("Escape");
+  assert.ok(await relog.isVisible());
+  assert.equal(
+    await stay.evaluate((button) => getComputedStyle(button).visibility),
+    "hidden",
+  );
   await send("admin", password);
   await relog.getByRole("alert").waitFor();
   assert.equal(await draft.isVisible(), false);
+  assert.equal(await stay.isVisible(), false);
   await send(name, pw);
   await relog.waitFor({ state: "hidden" });
+  await stay.waitFor();
+  assert.ok(await stay.evaluate((button) => button.matches(":focus")));
+  await stay.tap();
   assert.equal(await draft.inputValue(), "窄屏输入仍保留");
   assert.deepEqual(await read(), initial);
   await expire();

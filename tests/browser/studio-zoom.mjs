@@ -120,18 +120,34 @@ function example() {
   const end = {
     id: "end",
     name: "日期上限",
-    from: "2099-12-01",
+    from: "2099-10-01",
     to: "2099-12-31",
     features: [],
     phases: [],
     marks: [],
     rootTasks: [
       {
+        id: "unassignedEnd",
+        name: "待分配",
+        start: "",
+        owner: "",
+        days: 1,
+        rate: 1,
+      },
+      {
         id: "last",
         name: "年末交付",
         start: "2099-12-31",
         owner: "p1",
         days: 1,
+        rate: 1,
+      },
+      {
+        id: "longEnd",
+        name: "跨月开发",
+        start: "2099-10-15",
+        owner: "p0",
+        days: 56,
         rate: 1,
       },
     ],
@@ -168,10 +184,31 @@ function example() {
       fixed: [],
     },
   };
+  const fresh = {
+    id: "fresh",
+    name: "首次排期",
+    from: "2027-01-04",
+    to: "2027-02-28",
+    features: [],
+    phases: [],
+    marks: [],
+    rootTasks: [
+      { id: "waiting", name: "待排", start: "", owner: "p1", days: 1, rate: 1 },
+      { id: "later", name: "后续", start: "", owner: "p1", days: 1, rate: 1 },
+      {
+        id: "across",
+        name: "跨月",
+        start: "2027-01-28",
+        owner: "p0",
+        days: 4,
+        rate: 1,
+      },
+    ],
+  };
   return {
     people,
     calendar: { "2028-01-31": false },
-    projects: [project, other, end, short],
+    projects: [project, other, end, short, fresh],
   };
 }
 
@@ -275,6 +312,121 @@ async function aligned({ dialog, row }, withRest) {
   );
 }
 
+async function escapePan(
+  { page, dialog, axis, row, button, range, changed },
+  touch,
+) {
+  await row("curve").locator(".studioRank").press("ArrowDown");
+  await row("watch").locator(".studioName").click();
+  await button("日").click();
+  const date = dialog.getByLabel("批次起点");
+  await date.fill("2027-02-16");
+  const rect = await axis.locator("[data-studio-day]").last().boundingBox();
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2;
+  const down = async () => {
+    if (touch) return touch("Start", [x, y]);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+  };
+  const move = (n) =>
+    touch
+      ? touch("Move", [x - n * rect.width, y])
+      : page.mouse.move(x - n * rect.width, y, { steps: 3 });
+  const up = () => (touch ? touch("End") : page.mouse.up());
+  const settle = () =>
+    page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+  await down();
+  await changed(() => move(1));
+  await page.keyboard.press("Escape");
+  await settle();
+  assert.ok(await dialog.isVisible());
+  assert.ok(await button("继续编辑").isHidden());
+  const stopped = await range();
+  await move(2);
+  await move(3);
+  await up();
+  await settle();
+  assert.equal(await dialog.locator(".studioPanel").count(), 0);
+  assert.deepEqual(await range(), stopped, "Esc 后继续移动或松开不再平移");
+  assert.equal(await date.inputValue(), "2027-02-16");
+  assert.equal(await row("curve").locator(".studioRank").innerText(), "04");
+  await button("撤销").click();
+  assert.ok(await button("预览更改").isDisabled());
+
+  // A press without any movement must not consume Escape.
+  await down();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await up();
+}
+
+async function previewDuringDrag({ page, dialog, button, row, range }) {
+  await row("curve").locator(".studioRank").press("ArrowDown");
+  await row("a").locator(".studioName").click();
+  await button("日").click();
+  const bar = await row("a").locator(".studioBar").boundingBox();
+  const x = bar.x + bar.width / 2,
+    y = bar.y + bar.height / 2;
+  const { cell } = await range();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - cell, y, { steps: 4 });
+  await dialog.locator("[data-gesture-active]").waitFor();
+  await button("预览更改").press("Enter");
+  const panel = dialog.locator(".studioPanel.changes");
+  const before = await panel.innerText();
+  assert.match(before, /0 个执行项有改动，2 项调整优先级/);
+  await page.mouse.move(x - 2 * cell, y, { steps: 3 });
+  await page.mouse.up();
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
+  assert.ok(await panel.isVisible());
+  assert.equal(await panel.innerText(), before, "打开预览后松手不应追加改期");
+  await page.keyboard.press("Escape");
+  await button("撤销").click();
+  assert.equal(await row("curve").locator(".studioRank").innerText(), "03");
+  assert.ok(await button("撤销").isDisabled());
+  assert.ok(await button("预览更改").isDisabled());
+}
+
+async function foldDuringDrag({ page, dialog, button, row }, order) {
+  await row("a").locator(".studioName").click();
+  await button("单项操作").click();
+  await button("和下方任务合并，共 2 项").click();
+  const rank = (id) => row(id).locator(".studioRank").boundingBox();
+  const drag = async (source, target) => {
+    const a = await rank(source),
+      b = await rank(target);
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+    await dialog.locator("[data-gesture-active]").waitFor();
+  };
+  await drag("b", "curve");
+  await button("折叠A批").press("Enter");
+  await button("展开A批").waitFor();
+  await page.mouse.up();
+  assert.equal(await dialog.locator("[data-gesture-active]").count(), 0);
+  assert.deepEqual(await order(), ["a", "curve", "watch"]);
+  await drag("curve", "watch");
+  await page.mouse.up();
+  assert.deepEqual(await order(), ["a", "watch", "curve"]);
+  await button("撤销").click();
+  await button("撤销").click();
+  assert.deepEqual(await order(), ["a", "b", "curve", "watch"]);
+  assert.ok(await button("预览更改").isDisabled());
+}
+
 async function desktop(origin) {
   const board = await openBoard(origin);
   const { page, dialog, button, row, axis, range, changed } = board;
@@ -284,6 +436,45 @@ async function desktop(origin) {
       .evaluateAll((rows) => rows.map((el) => el.dataset.studioTask));
   const date = dialog.getByLabel("批次起点");
   const rest = dialog.getByRole("checkbox", { name: /休息日/ });
+  const january = await range();
+  assert.equal(january.last, "2027-01-31");
+  await changed(() => axis.press("ArrowRight"));
+  const returned = await changed(() => axis.press("ArrowLeft"));
+  assert.deepEqual(returned, january, "往返平移不能截掉月末的休息日");
+  // Zoom around a different date from the keyboard-focused task. Its bar
+  // becomes a date link outside the window and comes back on zoom-out.
+  const task = row("a");
+  const hasFocus = (selector) =>
+    task.locator(selector).evaluate((el) => el === document.activeElement);
+  const early = axis.locator('[data-studio-day="2027-01-04"]');
+  await task.locator(".studioName").click();
+  await task.locator(".studioOwner").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await hasFocus(".studioBar"));
+  await wheel("Control", -100, early);
+  assert.ok(
+    await hasFocus(".studioOutside"),
+    "缩放后焦点应跟随同一任务的日期箭头",
+  );
+  await wheel("Meta", 100, early);
+  assert.ok(await hasFocus(".studioBar"), "任务回到可见范围时应聚焦原任务条");
+  await page.keyboard.press("Tab");
+  assert.ok(await hasFocus(".studioPin"));
+  const due = axis.locator(`[data-studio-day="${friday}"]`);
+  await wheel("Control", 100, due);
+  await aimAt(due);
+  await page.keyboard.down("Control");
+  await changed(() => page.mouse.wheel(0, 100));
+  await page.keyboard.up("Control");
+  assert.ok(await task.locator(".studioPin").isHidden());
+  assert.ok(await hasFocus(".studioBar"), "概览隐藏连线按钮时应聚焦同一任务条");
+  await changed(() => page.keyboard.press("Enter"));
+  assert.ok(await due.isVisible());
+  assert.equal(await date.inputValue(), friday);
+  assert.ok(await button("预览更改").isDisabled());
+  await button("下月").click();
+  await button("上月").click();
+  assert.deepEqual(await range(), january);
   // At 1440px each January column has fractional width. Target the first
   // whole pixel inside a late column, where rounding per cell adds up.
   await row("a").locator(".studioName").click();
@@ -339,13 +530,42 @@ async function desktop(origin) {
   await aligned(board, true);
   await rest.uncheck();
   const week = await changed(() => button("周").click());
-  // Keep the dependency and capacity cell away from the middle, so a
-  // zoom that falls back to the centre would move the date under the mouse.
-  await changed(() => axis.press("Shift+ArrowRight"));
-  for (const target of [
+  const overlays = [
     dialog.locator(`.studioBalance [title^="${friday}"]`),
     dialog.locator("[data-studio-edge] .hit"),
-  ]) {
+  ];
+  for (const target of overlays) {
+    const beforePan = await range();
+    const delta = Math.round(beforePan.cell * 2.25);
+    const third = await axis
+      .locator("[data-studio-day]")
+      .nth(2)
+      .getAttribute("data-studio-day");
+    await aimAt(target);
+    const panned = await changed(() => page.mouse.wheel(delta, 0));
+    assert.equal(panned.first, third, "横滚按日期列宽平移两列");
+    await aimAt(target);
+    await page.keyboard.down("Shift");
+    const back = await changed(() => page.mouse.wheel(0, -delta));
+    await page.keyboard.up("Shift");
+    assert.deepEqual(back, beforePan, "Shift 滚轮原路返回");
+    assert.ok(
+      await target.evaluate((el) =>
+        el.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: 90,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      ),
+      "余量与连线上的普通纵向滚动应交给浏览器",
+    );
+  }
+  // Offset the dates only after checking pan. Both ends of the wire
+  // must be in view for the return gesture to hit the same wire.
+  await changed(() => axis.press("Shift+ArrowRight"));
+  for (const target of overlays) {
     await wheel("Control", -100, target);
     await wheel("Meta", 100, target);
   }
@@ -408,7 +628,7 @@ async function desktop(origin) {
   const previous = await changed(() => page.keyboard.press("ArrowLeft"));
   assert.equal(previous.first, wider.first);
   assert.equal(previous.last, wider.last);
-  async function wheel(key, delta, target) {
+  async function aimAt(target) {
     const [pointer, y] = await target.evaluate((el) => {
       if (el.matches(".hit")) {
         // The SVG bounding box centre can be empty or covered by a task.
@@ -424,6 +644,10 @@ async function desktop(origin) {
       return [box.x + box.width / 2, box.y + box.height / 2];
     });
     await page.mouse.move(pointer, y);
+    return pointer;
+  }
+  async function wheel(key, delta, target) {
+    const pointer = await aimAt(target);
     const under = () =>
       axis.locator("[data-studio-day]").evaluateAll(
         (days, x) =>
@@ -500,9 +724,13 @@ async function desktop(origin) {
   const to = await axis.locator(`[data-studio-day="${monday}"]`).boundingBox();
   const track = await curve.locator(".studioBar").boundingBox();
   const center = track.y + track.height / 2;
-  await page.mouse.move(from.x + from.width / 2, center);
-  await page.mouse.down();
-  await page.mouse.move(to.x + to.width / 2, center, { steps: 8 });
+  const dragCurve = async () => {
+    await page.mouse.move(from.x + from.width / 2, center);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, center, { steps: 8 });
+    await dialog.locator("[data-gesture-active]").waitFor();
+  };
+  await dragCurve();
   await page.mouse.up();
   assert.match(
     await curve.locator(".studioName").getAttribute("title"),
@@ -514,6 +742,20 @@ async function desktop(origin) {
     await curve.locator(".studioName").getAttribute("title"),
     /2027-01-29 至 2027-02-02/,
   );
+  await dragCurve();
+  await date.press("Backspace");
+  assert.equal(await date.inputValue(), "");
+  assert.ok(await button("整体平移").isDisabled());
+  await page.mouse.up();
+  assert.equal(await date.inputValue(), "", "拖动中清空起点后松手不能改期");
+  assert.match(
+    await curve.locator(".studioName").getAttribute("title"),
+    /2027-01-29 至 2027-02-02/,
+  );
+  assert.ok(await button("预览更改").isDisabled());
+  await foldDuringDrag(board, order);
+  await previewDuringDrag(board);
+  await escapePan(board);
   await page.close();
 }
 
@@ -700,10 +942,8 @@ async function dragOutside(origin) {
 }
 
 async function phone(origin, atBoundary = false) {
-  const { page, dialog, axis, row, range, button, changed } = await openBoard(
-    origin,
-    true,
-  );
+  const board = await openBoard(origin, true);
+  const { page, dialog, axis, row, range, button, changed } = board;
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, ...points) =>
     cdp.send("Input.dispatchTouchEvent", {
@@ -894,6 +1134,7 @@ async function phone(origin, atBoundary = false) {
     await panel.waitFor({ state: "hidden" });
     assert.ok(await dialog.isVisible());
   }
+  await escapePan(board, touch);
   await page.close();
 }
 
@@ -1004,6 +1245,158 @@ async function protectedDates(origin, mode, updateCalendar) {
   await page.close();
 }
 
+async function restorePendingDates(origin) {
+  const { page, dialog, button, row } = await openBoard(
+    origin,
+    false,
+    "support",
+  );
+  const field = dialog.getByLabel("批次起点");
+  const select = (id) => row(id).locator(".studioName").click();
+  await select("trial");
+  await field.fill("");
+  await row("ext").locator(".studioRank").press("ArrowDown");
+  await select("next");
+  await field.fill("2027-02-16");
+  // Reload straight after editing, before the keep-and-exit snapshot.
+  await page.reload();
+  await page.getByRole("button", { name: "沉浸排期", exact: true }).click();
+  await select("trial");
+  assert.equal(await field.inputValue(), "");
+  assert.ok(await button("确认落位").isDisabled());
+  await select("next");
+  assert.equal(await field.inputValue(), "2027-02-16");
+  await button("单项操作").click();
+  await button("清除本项日期与人选，保留依赖").click();
+  await button("退出沉浸排期").click();
+  await button("保留并退出").click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.reload();
+  await page.getByRole("button", { name: "沉浸排期", exact: true }).click();
+  await button("撤销").click();
+  for (const action of [null, "撤销", "重做"]) {
+    if (action) await button(action).click();
+    await select("trial");
+    assert.equal(await field.inputValue(), "");
+    assert.ok(await button("确认落位").isDisabled());
+    await select("next");
+    assert.equal(await field.inputValue(), "2027-02-16");
+  }
+  await button("退出沉浸排期").click();
+  await button("放弃草稿").click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "沉浸排期", exact: true }).click();
+  await select("trial");
+  assert.equal(await field.inputValue(), monday);
+  await select("next");
+  // The discarded reorder puts the Feb 1 support task back before this one.
+  assert.equal(await field.inputValue(), "2027-02-02");
+  // Opposite edits are still undoable locally. A clean exit must not leave
+  // an implicit draft that changes the next session's proposed date.
+  for (const direction of ["ArrowDown", "ArrowUp"])
+    await row("ext").locator(".studioRank").press(direction);
+  await select("next");
+  await field.fill("2027-02-16");
+  assert.ok(await button("预览更改").isDisabled());
+  assert.ok(await button("撤销").isEnabled());
+  await button("退出沉浸排期").click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.reload();
+  await page.getByRole("button", { name: "沉浸排期", exact: true }).click();
+  await select("next");
+  assert.equal(await field.inputValue(), "2027-02-02");
+  assert.ok(await button("撤销").isDisabled());
+  await button("下月").click();
+  await row("trial").locator(".studioOwner").click();
+  await button("分给林晓").click();
+  await button("上月").click();
+  for (const action of ["撤销", "重做", "撤销"]) {
+    await button(action).click();
+    await select("ext");
+    await select("trial");
+    assert.equal(
+      await field.inputValue(),
+      action === "重做" ? "2027-03-01" : monday,
+    );
+  }
+  await page.close();
+}
+
+async function firstLayoutMonth(origin, reorder) {
+  const { page, dialog, button, row } = await openBoard(origin, false, "fresh");
+  const field = dialog.getByLabel("批次起点");
+  const select = (id) => row(id).locator(".studioName").click();
+  await button("全局").click();
+  if (reorder) await row("waiting").locator(".studioRank").press("ArrowDown");
+  for (const date of ["2027-02-08", "2027-01-28"]) {
+    await select("across");
+    await field.fill(date);
+    await button("整体平移").click();
+  }
+  for (const action of [null, "撤销", "重做"]) {
+    if (action) await button(action).click();
+    await select("waiting");
+    assert.equal(
+      await button("预览更改").isDisabled(),
+      !reorder && action !== "撤销",
+    );
+    assert.equal(
+      await field.inputValue(),
+      action === "撤销" ? monday : "2027-01-04",
+    );
+  }
+  await page.close();
+}
+
+async function holdAcrossDialogs(origin) {
+  const { page, dialog, button, row } = await openBoard(origin);
+  await row("a").locator(".studioBar").press("ArrowRight");
+  await button("预览更改").click();
+  const confirm = button("确认保存");
+  const impact = page.getByRole("dialog", { name: "核对依赖影响" });
+  for (const back of ["Escape", "返回调整"]) {
+    await confirm.focus();
+    await page.keyboard.down("Enter");
+    await impact.waitFor();
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.ok(await impact.isVisible(), "同次按键不能关闭刚打开的联动核对");
+    if (back === "Escape") await page.keyboard.press(back);
+    else await impact.getByRole("button", { name: back }).press("Enter");
+    await impact.waitFor({ state: "hidden" });
+    await page.waitForFunction(
+      () => document.activeElement.innerText === "确认保存",
+    );
+  }
+  await page.keyboard.press("Escape");
+  await button("撤销").click();
+  await button("退出沉浸排期").focus();
+  await page.keyboard.down("Enter");
+  await dialog.waitFor({ state: "hidden" });
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.equal(await dialog.count(), 0, "长按退出不应重新打开排期");
+  await page.close();
+}
+
+async function impactWhileStale(origin, lockSuccessor) {
+  const { page, button, row } = await openBoard(origin);
+  await row("a").locator(".studioBar").press("ArrowRight");
+  await button("预览更改").click();
+  await button("确认保存").press("Enter");
+  const impact = page.getByRole("dialog", { name: "核对依赖影响" });
+  await impact.waitFor();
+  await lockSuccessor();
+  await page.keyboard.press("Escape");
+  await impact.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button("核对新版本").waitFor();
+  await page.waitForFunction(
+    () => document.activeElement.innerText === "核对新版本",
+  );
+  await page.close();
+}
+
 async function revealLastDay(origin) {
   const { page, dialog, button, row, axis } = await openBoard(
     origin,
@@ -1011,18 +1404,42 @@ async function revealLastDay(origin) {
     "end",
   );
   await dialog.getByLabel("休息日").check();
-  await button("全局").tap();
-  await row("last").locator(".studioBar").tap();
-  const visible = await axis
-    .locator('[data-studio-day="2099-12-31"]')
-    .evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return el.contains(
-        document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
-      );
-    });
-  assert.ok(visible, "从全局点入日视图，应能直接看见年末最后一天");
+  for (const task of ["longEnd", "last"]) {
+    await button("全局").tap();
+    const bar = await row(task).locator(".studioBar").boundingBox();
+    await page.touchscreen.tap(bar.x + bar.width - 1, bar.y + bar.height / 2);
+    const visible = await axis
+      .locator('[data-studio-day="2099-12-31"]')
+      .evaluate(async (el) => {
+        // Allow the selected row and capacity strip to finish resizing.
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        const r = el.getBoundingClientRect();
+        return el.contains(
+          document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+        );
+      });
+    assert.ok(visible, task + " 从全局点入日视图，应能直接看见年末最后一天");
+  }
   assert.ok(await button("预览更改").isDisabled());
+  await page.close();
+}
+
+async function freezeThroughLastDay(origin) {
+  const { page, dialog, button, row } = await openBoard(origin, true, "end");
+  await button("全局").tap();
+  const pending = row("pendingEnd");
+  await pending.locator(".studioName").tap();
+  await button("单项操作").tap();
+  assert.ok(await button("将本项设为固定投入").isDisabled());
+  assert.match(
+    await dialog.locator(".studioPanelBody").innerText(),
+    /冻结至 2099-12-31/,
+  );
+  await button("关闭操作面板").tap();
+  await pending.locator(".studioPick").tap();
+  assert.ok(await button("设为固定投入").isDisabled());
   await page.close();
 }
 
@@ -1060,6 +1477,9 @@ try {
   const before = await call("read");
   await protectedDates(origin, "readonly");
   await protectedDates(origin, "link");
+  await restorePendingDates(origin);
+  await firstLayoutMonth(origin, false);
+  await firstLayoutMonth(origin, true);
   await keepDailyEditing(origin);
   await desktop(origin);
   await changeColumnsDuringDrag(origin);
@@ -1067,12 +1487,31 @@ try {
   await dragOutside(origin);
   await phone(origin);
   await phone(origin, true);
+  await holdAcrossDialogs(origin);
   await revealLastDay(origin);
   assert.deepEqual(await call("read"), before, "浏览时间轴不得写入计划");
   const changed = example();
   changed.calendar["2027-03-02"] = false;
+  const frozen = changed.projects.find((p) => p.id === "end");
+  frozen.freezeUntil = "2099-12-31";
+  frozen.rootTasks.push({
+    id: "pendingEnd",
+    name: "年末待排",
+    start: "",
+    owner: "p2",
+    days: 1,
+    rate: 1,
+  });
   await protectedDates(origin, "stale", () => save(changed, before.revision));
+  await freezeThroughLastDay(origin);
   assert.equal((await call("read")).revision, before.revision + 1);
+  await impactWhileStale(origin, () => {
+    changed.projects[0].rootTasks[1].locked = true;
+    return save(changed, before.revision + 1);
+  });
+  const after = await call("read");
+  assert.equal(after.revision, before.revision + 2);
+  assert.equal(after.data.projects[0].rootTasks[1].locked, true);
   assert.deepEqual(errors, []);
   console.log(
     "沉浸排期跨月对齐、全局试排拖动、快捷键、滚轮与双指缩放还原、草稿保护通过",

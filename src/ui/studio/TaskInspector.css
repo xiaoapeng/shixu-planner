@@ -1,0 +1,144 @@
+.studioInspector {
+  position: absolute;
+  inset: 125px 18px auto auto;
+  z-index: 9;
+  background: white;
+  width: min(380px, calc(100% - 24px));
+  max-height: calc(100% - 284px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--edge);
+  box-shadow:
+    0 10px 34px #102d5824,
+    0 2px 6px #102d5814;
+  border-radius: 14px;
+  overflow: hidden;
+  font-size: 14px;
+  text-align: start;
+}
+.studioInspectorBody {
+  overflow: auto;
+  padding: 12px 16px 16px;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.studioInspectorBody > h3 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.studioInspectorBody > h4 {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin: 4px 0 2px;
+}
+.studioInspector dl {
+  display: grid;
+  grid-template-columns: repeat(2, max-content minmax(0, 1fr));
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.studioInspector dt,
+.studioInspectorBody > p:not(.studioWarn),
+.studioInspectorLinks {
+  color: var(--muted);
+  font-size: 13px;
+}
+.studioInspector dd {
+  margin: 0;
+}
+/* Owner and effort share the first line. Dates and requirements use a full row. */
+.studioInspector dd:nth-of-type(n + 3) {
+  grid-column: 2 / -1;
+}
+.studioInspectorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.studioInspectorRisk {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: #fff2ee;
+  color: var(--alert-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.studioInspectorRisk[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.studioInspectorRisk,
+.studioInspectorRisks .studioWarn {
+  margin: 6px 0 0;
+}
+.studioInspectorLinks {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 6px;
+}
+.studioInspectorLinks p {
+  width: 100%;
+}
+.studioInspectorRisks + .studioInspectorLinks {
+  margin-top: 0;
+}
+.studioInspectorLinks button {
+  min-height: 32px;
+  color: var(--blue);
+  font-weight: 600;
+}
+.studioInspector details {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.studioInspector summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+.studioInspector .mdPreview {
+  min-height: 0;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  font-size: 14px;
+}
+.studioInspector .mdPreview > :first-child {
+  margin-top: 0;
+}
+@media (max-width: 380px) {
+  .studioInspectorActions .btn svg {
+    display: none;
+  }
+  .studioInspectorActions .btn {
+    padding-inline: 8px;
+  }
+}
+@media (max-height: 560px), (max-width: 680px) {
+  .studioInspector {
+    right: 12px;
+    max-height: min(70dvh, 460px);
+  }
+}
+
+.studioTentative {
+  display: inline-block;
+  border-radius: 4px;
+  padding: 1px 6px;
+  margin-left: 6px;
+  color: var(--blue);
+  background: #edf4ff;
+  font-size: 12px;
+}

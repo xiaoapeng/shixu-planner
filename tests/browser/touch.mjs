@@ -28,7 +28,7 @@ export async function touchTimeline(page, read) {
     );
   };
   const start = await date();
-  const [x, y] = await center(bar);
+  let [x, y] = await center(bar);
   await touch("Start", [x, y]);
   await touch("Move", [x - 25, y]);
   await touch("Move", [x - 65, y]);
@@ -67,6 +67,7 @@ export async function touchTimeline(page, read) {
   await page.reload();
   await bar.waitFor();
   await pause();
+  assert.equal(await button("全局").getAttribute("class"), "on");
   const pinch = async (el, expand = true, dialog = false) => {
     const [cx, cy] = await center(el);
     const radii = expand ? [26, 40, 59, 80] : [80, 59, 40, 26];
@@ -91,9 +92,18 @@ export async function touchTimeline(page, read) {
   assert.ok((await columns()) < count, "双指张开放大时间轴");
   await pinch(page.locator(".timeRuler"), false);
   assert.ok((await columns()) > 3, "双指捏合缩小时间轴");
-  await page.reload();
-  await bar.waitFor();
-  await pause();
+  const reloadForDrag = async () => {
+    const zoomed = await columns();
+    await page.reload();
+    await bar.waitFor();
+    await pause();
+    assert.equal(await columns(), zoomed, "刷新保留手动缩放");
+    // The drag distances below exercise the original day scale.
+    await tapNow("日");
+    await pause();
+    [x, y] = await center(bar);
+  };
+  await reloadForDrag();
   const hold = async () => {
     await touch("Start", [x, y]);
     await pause(550);
@@ -110,9 +120,7 @@ export async function touchTimeline(page, read) {
   await touch("Move", [x + 44, y - 72]);
   await touch("End");
   await unchanged();
-  await page.reload();
-  await bar.waitFor();
-  await pause();
+  await reloadForDrag();
   await hold();
   await touch("Move", [x + 44, y]);
   await touch("Cancel");
@@ -123,9 +131,7 @@ export async function touchTimeline(page, read) {
   await touch("Move", [x + 60, y], [x - 55, y]);
   await touch("End");
   await unchanged();
-  await page.reload();
-  await bar.waitFor();
-  await pause();
+  await reloadForDrag();
   await hold();
   await touch("Move", [x + 44, y]);
   await pause();

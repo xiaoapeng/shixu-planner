@@ -37,7 +37,7 @@ import { PhaseSummary } from "./PhaseFields";
 import { DependencyFields, useRelatedEditor } from "./Dependencies";
 import { Staffing, SkillFields } from "./Staffing";
 import { phaseRate } from "../domain/overhead";
-import { taskMeasure } from "./taskLabels";
+import { milestoneCaptions, taskMeasure } from "./taskLabels";
 import { canSeeExecution } from "./Binding";
 import { executionLabel } from "../domain/execution";
 import { Allocation } from "./Allocation";
@@ -180,6 +180,10 @@ function observeStacked(onChange: () => void) {
   media.addEventListener("change", onChange);
   return () => media.removeEventListener("change", onChange);
 }
+// An application has its own identity, even when two suggestions share a day.
+// Undo restores that identity. Neither it nor the date is stored on the task.
+type StaffingProposal = { day: string };
+
 export function Editor() {
   const stacked = React.useSyncExternalStore(
     observeStacked,
@@ -196,6 +200,8 @@ export function Editor() {
     m,
     change,
     clearSaveError,
+    locateTask,
+    view,
     project,
   } = usePlan();
   // A verified creation can become an edit if typing continued offline.
@@ -207,7 +213,7 @@ export function Editor() {
   }>();
   const recovered = verified?.type === type ? verified : undefined;
   const id = recovered?.id ?? originalId;
-  const [err, error] = useState(""),
+  const [err, error] = useState<string | { expired: StaffingProposal }>(""),
     [deletionRevision, remove] = useState<number | null>(null),
     [busy, wait] = useState(false);
   const deleting = deletionRevision !== null;
@@ -333,7 +339,10 @@ export function Editor() {
         ? { delivery: defaultDelivery(3) }
         : {}),
       rate: 1,
-      start: at === "staffing" ? "" : at || "",
+      start:
+        at === "staffing" || at === "dependencies" || at === "effort"
+          ? ""
+          : at || "",
     }),
     !!invalidInput,
     p.freezeUntil,
@@ -345,6 +354,8 @@ export function Editor() {
     tasks: [],
   }));
   const { draft: task } = taskDraft;
+  const [staffingProposal, setStaffingProposal] = useState<StaffingProposal>();
+  const staffingDay = staffingProposal?.day;
   const [{ version: curveVersion, lostLoads }, setCurves] = useState({
     version: 0,
     lostLoads: [] as LostLoad[],
@@ -528,7 +539,36 @@ export function Editor() {
             ? proj
             : mark;
   const scheduleInfo = schedule(task, s.data.calendar);
-  const [tab, showTab] = useState(at === "staffing" ? 3 : 0);
+  const [tab, showTab] = useState(
+    at === "staffing" ? 3 : at === "dependencies" && s.planning ? 2 : 0,
+  );
+  const formRef = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    const form = formRef.current;
+    if (at === "effort") {
+      const input = form?.querySelector<HTMLInputElement>(
+        "[data-task-effort] input:enabled:not([readonly])",
+      );
+      input?.focus({ preventScroll: true });
+      input?.select();
+      input?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (at !== "dependencies") return;
+    const section = form?.querySelector<HTMLDetailsElement>(
+      ".summaryDependencies",
+    );
+    if (section) {
+      section.open = true;
+      section.querySelector("summary")?.focus();
+      section.scrollIntoView({ block: "nearest" });
+    } else {
+      form
+        ?.closest("dialog")
+        ?.querySelector<HTMLButtonElement>(".taskTabs button.on")
+        ?.focus();
+    }
+  }, [at]);
   function canLeaveAllocation() {
     // The effort and rate fields stay editable on every panel.
     return !needsReview && checkDecimals(formRef.current);
@@ -544,12 +584,12 @@ export function Editor() {
       [index]?.focus({ preventScroll: true });
   }
   const descriptionTab = type === "task" && tab === 1;
-  const formRef = useRef<HTMLFormElement>(null);
   // Keep one chronological history for a form, including changes made in
   // child panels. Markdown has its own undo manager and is never replayed.
   const history = useDraftUndo(
     {
       task,
+      staffingProposal,
       l2,
       invalidNumbers,
       separateEstimate,
@@ -571,6 +611,7 @@ export function Editor() {
       setBatch(entry.batch);
       if (isFeature) {
         const description = active.draft.description;
+        setStaffingProposal(entry.staffingProposal);
         taskDraft.update({ ...entry.task, description });
         featureDraft.update({ ...entry.l2, description });
         setType(entry.type);
@@ -685,6 +726,13 @@ export function Editor() {
       next.delivery.strategy !== "custom"
     )
       remember({ ...previousModes, custom: task.delivery.profile });
+    if (staffingDay && (next.start !== task.start || next.mode !== task.mode)) {
+      setStaffingProposal(undefined);
+      if (staffingDay !== today()) {
+        error("");
+        clearSaveError();
+      }
+    }
     updateTask(next);
     return true;
   }
@@ -814,6 +862,11 @@ export function Editor() {
   );
   const { delta } = comparison;
   const label = !can ? "查看" : id ? "编辑" : "新建";
+  const markerSuffix = useMemo(
+    () =>
+      type === "mark" && id ? milestoneCaptions(p.marks).get(id)?.suffix : "",
+    [type, id, p.marks],
+  );
   function switchLevel(next: "task" | "feature") {
     if (type === next || !canLeaveAllocation()) return;
     const {
@@ -848,7 +901,15 @@ export function Editor() {
   const draftGeneration = useRef(0);
   useLayoutEffect(() => {
     draftGeneration.current++;
-  }, [active.draft, type, parent, invalidNumbers, lostLoads, deleting]);
+  }, [
+    active.draft,
+    type,
+    parent,
+    invalidNumbers,
+    lostLoads,
+    deleting,
+    staffingProposal,
+  ]);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (blocked || expanded) return;
@@ -979,23 +1040,27 @@ export function Editor() {
       else open();
       return;
     }
+    const submittedProposal =
+      type === "task" && !deleting ? staffingProposal : undefined;
+    const previewDay = submittedProposal?.day;
+    if (submittedProposal && previewDay !== today()) {
+      goToPanel(3);
+      return error({ expired: submittedProposal });
+    }
     wait(true);
     error("");
     const submittedGeneration = draftGeneration.current;
+    const action = creatingMarker
+      ? "新增" + additions + "个" + title + " · " + p.name
+      : (deleting ? "删除" : label) +
+        title +
+        " · " +
+        obj.name +
+        (!deleting && additions
+          ? " · 新增" + phases.length + "个阶段、" + marks.length + "个里程碑"
+          : "");
     const ok = await change(
-      creatingMarker
-        ? "新增" + additions + "个" + title + " · " + p.name
-        : (deleting ? "删除" : label) +
-            title +
-            " · " +
-            obj.name +
-            (!deleting && additions
-              ? " · 新增" +
-                phases.length +
-                "个阶段、" +
-                marks.length +
-                "个里程碑"
-              : ""),
+      previewDay ? { action, previewDay } : action,
       (d) => {
         const q = d.projects.find((v) => v.id === p.id)!;
         function put<V extends { id: string }>(a: V[], v: V) {
@@ -1057,6 +1122,10 @@ export function Editor() {
               )
                 return true;
               if (confirmed && !deleting) {
+                if (submittedProposal)
+                  setStaffingProposal((current) =>
+                    current === submittedProposal ? undefined : current,
+                  );
                 active.rebaseAfterConfirmation();
                 setVerified({ id: active.draft.id, parent, type });
               }
@@ -1067,6 +1136,15 @@ export function Editor() {
     );
     wait(false);
     if (ok && type === "task" && coordinate) open("coordinate", task.owner);
+    if (
+      ok &&
+      !id &&
+      type === "task" &&
+      tab === 3 &&
+      !coordinate &&
+      (view === "特性树" || view === "时间轴")
+    )
+      locateTask(task.id);
     if (ok && type === "project") project(deleting ? "" : proj.id);
   }
   function rowsFor(k: MarkerKind) {
@@ -1129,7 +1207,7 @@ export function Editor() {
   return (
     <>
       <Dialog
-        title={label + title}
+        title={label + title + (markerSuffix ?? "")}
         close={close}
         planner={type === "task"}
         tabs={stacked && tabs}
@@ -1221,6 +1299,7 @@ export function Editor() {
                 invalidInput={invalidInput}
                 resolve={(field, latest) => {
                   if (latest && field === "schedule") {
+                    setStaffingProposal(undefined);
                     remember({ base: taskDraft.base });
                     setInvalidNumbers({});
                     setCurves({ version: curveVersion + 1, lostLoads: [] });
@@ -1442,7 +1521,7 @@ export function Editor() {
                     )}
                     {!task.mode && (
                       <div className="two">
-                        <label>
+                        <label data-task-effort="">
                           {task.delivery
                             ? "总工作量（人日）"
                             : "工作量（人日）"}
@@ -1900,7 +1979,16 @@ export function Editor() {
                   checkDependencies={() => goToPanel(2)}
                   parent={parent}
                   task={task}
-                  update={T}
+                  appliedDay={staffingDay}
+                  update={(next, day) => {
+                    if (!T(next)) return false;
+                    if (day) {
+                      setStaffingProposal({ day });
+                      error("");
+                      clearSaveError();
+                    }
+                    return true;
+                  }}
                   can={
                     !blocked &&
                     !deleting &&
@@ -2062,7 +2150,15 @@ export function Editor() {
             {tooLong && type === "task" && !descriptionTab && (
               <ErrorLine text="特性描述超过 10000 个字符，请精简后保存。" />
             )}
-            <ErrorLine text={err} />
+            <ErrorLine
+              text={
+                typeof err === "string"
+                  ? err
+                  : err.expired === staffingProposal
+                    ? "日期已更新，请核对自动排期并重新应用，或在投入排期中手动调整开始日期。"
+                    : ""
+              }
+            />
           </div>
           <footer>
             {can &&
@@ -2136,7 +2232,15 @@ export function Editor() {
                 className={"primary" + (deleting ? " danger" : "")}
                 disabled={blocked || (!!creatingMarker && !additions)}
               >
-                {deleting ? "确认删除" : "保存"}
+                {deleting
+                  ? "确认删除"
+                  : type === "task" &&
+                      tab === 3 &&
+                      !task.start &&
+                      !task.mode &&
+                      !task.owner
+                    ? "保存为未排期"
+                    : "保存"}
               </button>
             )}
           </footer>

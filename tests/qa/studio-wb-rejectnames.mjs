@@ -20,18 +20,19 @@ for (const mode of Object.keys(results))
           };
         }
         if (mode === "capacity") {
+          // At the supported end date a refit cannot move the excess to tomorrow.
           Object.assign(tasks[i], {
-            start: "2027-01-04",
+            start: "2099-12-31",
             days: 0.51,
             rate: 0.51,
           });
           Object.assign(tasks[1 - i], {
-            start: "2027-01-05",
+            start: "2099-12-30",
             days: 0.51,
             rate: 0.51,
           });
           Object.assign(tasks[2], {
-            start: "2027-01-04",
+            start: "2099-12-31",
             days: 0.5,
             rate: 0.5,
             owner: "p2",

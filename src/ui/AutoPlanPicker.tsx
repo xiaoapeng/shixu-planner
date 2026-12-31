@@ -1,4 +1,5 @@
 import { type RefObject, useId, useMemo, useRef, useState } from "react";
+import { labelSearchKey } from "../domain/names";
 import {
   ChevronDown,
   ChevronUp,
@@ -105,11 +106,11 @@ function Selection({
         list.some((row) => row.id === selected.at(-1) && row.dated)),
   );
   const dated = !!datedCount && (fixed || !undatedCount);
-  const key = query.trim().toLowerCase();
+  const key = labelSearchKey(query);
   const shown = list.filter(
     ({ id, name, detail, dated: hasDate }) =>
       (only ? rank.has(id) : hasDate === dated) &&
-      (!key || (name + " " + detail + " " + id).toLowerCase().includes(key)),
+      (!key || labelSearchKey(name + " " + detail + " " + id).includes(key)),
   );
   if (only && ordered) shown.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   const remaining = shown.filter((row) => !rank.has(row.id));

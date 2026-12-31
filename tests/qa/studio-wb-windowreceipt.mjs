@@ -54,8 +54,8 @@ for (const typed of [null, "2027-01-18", ""])
         if (prefix === "assign") await placeC();
         await focus("a");
         if (typed !== null) await field.fill(typed);
-        await btn("管理批次").click();
-        await btn("清除整批日期与人选，保留依赖").click();
+        await btn("单项操作").click();
+        await btn("清除本项日期与人选，保留依赖").click();
         const response = await page.request.post(pending.url, {
           headers: { origin: new URL(pending.url).origin, "x-shixu": "1" },
           data: pending.data,

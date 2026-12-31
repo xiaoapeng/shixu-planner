@@ -25,7 +25,9 @@ await studio(
       await page.evaluate(() => document.activeElement.className),
     );
     await btn("管理批次").click();
-    const active = await dialog.locator(".studioPanelBody > b").innerText();
+    const active = await dialog
+      .locator(".manage .panelTitle strong")
+      .innerText();
     console.log(active);
     assert.equal(shown, "2027-02");
     assert.equal(active, "任务b");

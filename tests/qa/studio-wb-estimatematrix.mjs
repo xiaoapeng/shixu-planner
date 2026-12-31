@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { sample } from "../../src/domain/sample.ts";
-import { workingDays, md, schedule } from "../../src/domain/plan.ts";
+import { analyze, workingDays, md, schedule } from "../../src/domain/plan.ts";
 import {
   preview,
   assignmentRequests,
@@ -17,6 +17,7 @@ const today = "2026-12-30";
 const failures = [];
 const independent = process.env.STUDIO_INDEPENDENT === "1";
 let checked = 0,
+  refitted = 0,
   blocked = 0;
 for (const manual of [undefined, 0, -1])
   for (const tight of [false, true])
@@ -87,7 +88,7 @@ for (const manual of [undefined, 0, -1])
                 (id) => !p.rootTasks.find((t) => t.id === id).start,
               );
               if (!pending.length) continue;
-              let month = "2027-01";
+              let month = process.env.STUDIO_ESTIMATE_MONTH ?? "2027-01";
               const firstDay = monthDays(month, data, rest)[0];
               const startFor =
                 manual === undefined ? undefined : pending.at(manual);
@@ -150,14 +151,37 @@ for (const manual of [undefined, 0, -1])
               let end = "",
                 failure = "";
               try {
-                let full = run(data, p.id, today, {
-                  kind: "assign",
-                  ids,
-                  owner: "p2",
-                });
-                for (const batch of full.projects[0].studio.batches.filter(
-                  (g) => pending.includes(g[0]),
-                )) {
+                const command = { kind: "assign", ids, owner: "p2" };
+                let full;
+                try {
+                  full = run(data, p.id, today, command);
+                  assert.equal(result.refit, undefined);
+                } catch (e) {
+                  if (!/人力冲突/.test(e.message)) throw e;
+                  full = run(data, p.id, today, { ...command, refit: true });
+                  assert.ok(result.refit, "原排期不足时必须明示按余量改派");
+                  refitted++;
+                }
+                for (const t of full.projects[0].rootTasks) {
+                  const original = p.rootTasks.find((item) => item.id === t.id);
+                  if (!ids.includes(t.id)) assert.deepEqual(t, original);
+                  else {
+                    assert.equal(t.owner, "p2");
+                    assert.equal(t.days, original.days);
+                    assert.equal(t.rate, original.rate);
+                    if (!original.start) assert.equal(t.start, "");
+                  }
+                }
+                const remaining = new Set(pending);
+                const layout = full.projects[0].studio;
+                assert.deepEqual(layout.order, order);
+                assert.ok(layout.batches.every((g) => g.length >= 2));
+                const heads = new Map(layout.batches.map((g) => [g[0], g]));
+                for (const id of layout.order) {
+                  if (!remaining.has(id)) continue;
+                  const batch = heads.get(id) ?? [id];
+                  for (const member of batch)
+                    assert.ok(remaining.delete(member));
                   const board = makeStudio(full, full.projects[0], today);
                   const anchor =
                     batch
@@ -175,23 +199,25 @@ for (const manual of [undefined, 0, -1])
                     ids: batch,
                     start: anchor,
                   });
-                  const first = schedule(
-                    full.projects[0].rootTasks.find((t) => t.id === batch[0]),
-                    full.calendar,
-                  );
-                  if (
-                    first.start.slice(0, 7) > month ||
-                    first.end.slice(0, 7) < month
-                  )
-                    month = first.start.slice(0, 7);
+                  const slots = full.projects[0].rootTasks
+                    .filter((t) => batch.includes(t.id))
+                    .flatMap((t) => schedule(t, full.calendar).slots)
+                    .map((t) => t.day)
+                    .sort();
+                  const first = slots[0].slice(0, 7),
+                    last = slots.at(-1).slice(0, 7);
+                  if (first > month || last < month) month = first;
                 }
+                assert.equal(remaining.size, 0);
                 end = full.projects[0].rootTasks
                   .filter((t) => pending.includes(t.id))
                   .map((t) => schedule(t, full.calendar).end)
                   .sort()
                   .at(-1);
                 assert.deepEqual(full.projects[1], data.projects[1]);
+                assert.deepEqual(analyze(full).conflicts, []);
               } catch (e) {
+                if (e instanceof assert.AssertionError) throw e;
                 failure = e.message;
                 blocked++;
               }
@@ -217,8 +243,12 @@ for (const manual of [undefined, 0, -1])
             }
 console.log({
   checked,
+  refitted,
   blocked,
   failed: failures.length,
   example: failures[0],
 });
 assert.equal(failures.length, 0);
+assert.equal(checked, 8136);
+assert.equal(refitted, bounded ? 1188 : 1044);
+assert.equal(blocked, 0);

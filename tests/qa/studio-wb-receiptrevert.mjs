@@ -2,6 +2,10 @@ import { schedule } from "../../src/domain/plan.ts";
 import assert from "node:assert/strict";
 import { studio } from "./studio-wb-fixture.mjs";
 const failed = [];
+const crossYear = process.env.STUDIO_RECEIPT_YEAR === "1";
+const dates = crossYear
+  ? ["2027-12-31", "2028-01-01", "2028-01-02", "2028-01-03", "2028-01-04"]
+  : ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"];
 const fractional = !!process.env.STUDIO_LAST_CENT;
 for (const delta of fractional ? [-1, 0, 1] : [0])
   for (const tail of fractional ? [true] : [false, true])
@@ -9,7 +13,12 @@ for (const delta of fractional ? [-1, 0, 1] : [0])
       for (const undoRemote of [false, true]) {
         await studio(
           (p, data) => {
-            p.from = "2027-01-04";
+            p.from = dates[0];
+            if (crossYear) {
+              p.to = "2028-01-31";
+              data.calendar[dates[1]] = true;
+              data.calendar[dates[2]] = true;
+            }
             p.studio = { order: [..."abcd"], fixed: [], batches: [] };
             p.rootTasks[2].owner = p.rootTasks[0].owner = "p2";
             data.projects.push({
@@ -71,13 +80,13 @@ for (const delta of fractional ? [-1, 0, 1] : [0])
             newer.projects[1].rootTasks[0].rate =
               newer.projects[1].rootTasks[0].days = undoRemote ? 0.7 : 0.2;
             if (fractional) {
-              newer.calendar["2027-01-05"] = false;
+              newer.calendar[dates[1]] = false;
               const limit = ((undoRemote ? 30 : 80) + delta) / 100;
               newer.projects[1].rootTasks.push({
                 ...newer.projects[1].rootTasks[0],
                 id: "last",
                 name: "尾日",
-                start: undoRemote ? "2027-01-06" : "2027-01-07",
+                start: undoRemote ? dates[2] : dates[3],
                 rate: limit,
                 days: limit,
               });
@@ -112,7 +121,7 @@ for (const delta of fractional ? [-1, 0, 1] : [0])
             if (!a.start && text.includes("最新计划已包含这些调整"))
               failed.push(when);
             assert.match(text, /V3.*V4/);
-            assert.equal(a.start, undoRemote ? "" : "2027-01-04");
+            assert.equal(a.start, undoRemote ? "" : dates[0]);
             assert.equal((await read()).revision, 4);
             if (tail) {
               await btn("预览更改").click();
@@ -129,15 +138,24 @@ for (const delta of fractional ? [-1, 0, 1] : [0])
               );
               await openStudio();
               await row("c").waitFor();
-              const titles = await row("c")
-                .locator(".studioBar span[title]")
-                .evaluateAll((spans) => spans.map((s) => s.title));
+              const visibleTitles = () =>
+                row("c")
+                  .locator(".studioBar span[title]")
+                  .evaluateAll((spans) => spans.map((s) => s.title));
+              const titles = await visibleTitles();
+              if (crossYear) {
+                assert.equal(titles.length, 1);
+                await btn("下月").click();
+                const january = await visibleTitles();
+                await btn("上月").click();
+                assert.deepEqual(await visibleTitles(), titles);
+                titles.push(...january);
+              }
               assert.deepEqual(
                 titles,
                 loads.map(
                   (v, i) =>
-                    "2027-01-0" +
-                    (4 + i + Number(fractional && i > 0)) +
+                    dates[i + Number(fractional && i > 0)] +
                     " · " +
                     v +
                     " 人日",

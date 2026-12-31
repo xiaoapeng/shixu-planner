@@ -37,8 +37,8 @@ for (const manual of [false, true])
           await field.fill("2027-01-13");
         }
         await focus("a");
-        await btn("管理批次").click();
-        await btn("清除整批日期与人选，保留依赖").click();
+        await btn("单项操作").click();
+        await btn("清除本项日期与人选，保留依赖").click();
         await focus("c");
         const initial = await field.inputValue();
         if (rename) {

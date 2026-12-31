@@ -91,6 +91,7 @@ export function Description({
   useLayoutEffect(() => {
     const dialog = panel.current?.closest("dialog");
     if (!dialog || !expanded) return;
+    dialog.setAttribute("data-writing", "");
     dialog.scrollTop = 0;
     const viewport = window.visualViewport;
     function fit() {
@@ -101,6 +102,7 @@ export function Description({
     viewport?.addEventListener("resize", fit);
     return () => {
       viewport?.removeEventListener("resize", fit);
+      dialog.removeAttribute("data-writing");
       dialog.style.removeProperty("--writing-height");
     };
   }, [expanded]);

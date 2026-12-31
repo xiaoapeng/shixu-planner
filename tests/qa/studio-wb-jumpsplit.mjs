@@ -34,9 +34,7 @@ for (const split of ["all", "one", "none"])
         await focus("a");
         if (split !== "none") {
           await btn("管理批次").click();
-          await btn(
-            split === "all" ? "全部拆为单项" : "将本项独立成批",
-          ).click();
+          await btn(split === "all" ? "解散" : "仅移出这项").click();
           await focus("a");
         }
         const initial = await field.inputValue();

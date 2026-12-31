@@ -256,8 +256,8 @@ export function GapReport({
   const [manual, show] = useState("");
   const head = useRef<HTMLHeadingElement>(null);
   const riskList = useRef<HTMLDivElement>(null);
-  function focusRisk(next: Filter) {
-    change(filter === next ? "all" : next);
+  function focusRisk(next: Filter, force = false) {
+    change(!force && filter === next ? "all" : next);
     more(6);
     riskList.current?.focus({ preventScroll: true });
     riskList.current?.scrollIntoView({ block: "start" });
@@ -351,7 +351,9 @@ export function GapReport({
         <h2 ref={head} tabIndex={-1}>
           人力缺口
         </h2>
-        <span>{scope} · 全周期</span>
+        <span>
+          {scope} · 全周期缺口 {effort(total.gap)}
+        </span>
         {!projectId && (
           <Select
             aria-label="筛选项目"
@@ -394,6 +396,11 @@ export function GapReport({
           />
         </label>
       )}
+      <GapTrend
+        trend={trend}
+        projects={scopedProjects}
+        showUndated={() => focusRisk("undated", true)}
+      />
       <GapOverview
         key={JSON.stringify([current?.project.id, branch?.id])}
         total={total}
@@ -405,7 +412,6 @@ export function GapReport({
           {effort(top.phase.total.gap)}。
         </p>
       )}
-      <GapTrend trend={trend} projects={scopedProjects} />
       <div className="gapAudit">
         {(
           [

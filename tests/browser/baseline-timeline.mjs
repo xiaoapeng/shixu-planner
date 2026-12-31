@@ -341,7 +341,7 @@ try {
     await dialog.locator("header button").first().click();
     await button("项目复盘").click();
     await button("基线管理").click();
-    await dialog.getByLabel("查找特性").fill(weekend.name);
+    await dialog.getByLabel("查找特性").fill("周末\u200b上线");
     await dialog.getByText(/日期较晚.*相差 0 个工作日/).waitFor();
     await dialog.getByLabel("查找特性").fill(t.name);
     await dialog

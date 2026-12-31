@@ -36,10 +36,10 @@ for (const holiday of [7, 0, 14])
       };
       await shift("a", 12);
       await btn("管理批次").click();
-      await btn("全部拆为单项").click();
+      await btn("解散").click();
       await focus("c");
-      await btn("管理批次").click();
-      await dialog.getByRole("button", { name: /与相邻的 .* 批合并/ }).click();
+      await btn("单项操作").click();
+      await btn("和上方任务合并，共 2 项").click();
       await shift("c", 6);
       await btn("预览更改").click();
       const local = await dialog.locator(".studioPanelBody").innerText();

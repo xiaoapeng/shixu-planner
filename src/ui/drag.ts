@@ -49,10 +49,12 @@ export function trackDrag(
     move(e.clientX, e.clientY);
   }
   const cancel = () => {
+    if (controller.signal.aborted) return false;
     controller.abort();
     stop();
     if (moved || vertical) suppressClick(el);
     if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
+    return moved;
   };
   const finish = (e: PointerEvent) => {
     if (e.pointerId !== pointerId) return;
@@ -76,4 +78,5 @@ export function trackDrag(
   el.addEventListener("lostpointercapture", finish, options);
   // Detached nodes no longer receive the capture-loss event themselves.
   doc.addEventListener("lostpointercapture", finish, options);
+  return cancel;
 }

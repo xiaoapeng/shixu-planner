@@ -12,6 +12,50 @@ test("交期偏差按组日历计算，排除较早日，补班计入，休息�
   assert.equal(plan.workdayDelta("2027-01-01", "2027-01-01", cal), 0);
   assert.equal(plan.workdayDelta("2026-12-25", "2027-01-12", cal), 12);
 });
+test("工作日区间索引含首尾两天，错开的固定投入跨闰日、调休时与逐日结果一致", () => {
+  const calendar = {
+    "2028-03-04": true,
+    "2028-03-01": false,
+    "2028-02-29": false,
+    "2028-02-26": true,
+  };
+  const count = plan.workdayCounter(calendar);
+  const dates = Array.from({ length: 21 }, (_, i) => plan.add("2028-02-20", i));
+  for (const [i, from] of dates.entries()) {
+    let days = 0;
+    for (const to of dates.slice(i)) {
+      days += Number(plan.work(to, calendar));
+      assert.equal(count(from, to), days);
+      assert.equal(
+        count(from, to) - Number(plan.work(from, calendar)),
+        plan.workdayDelta(from, to, calendar),
+      );
+    }
+  }
+});
+test("批量统计固定区间只读取覆盖到的日历日期，错开的长区间共用重叠部分", () => {
+  const dates = Array.from({ length: 1610 }, (_, i) =>
+    plan.add("2027-01-01", i),
+  );
+  const calendar = Object.fromEntries(dates.map((d, i) => [d, i % 3 !== 0]));
+  const reads = new Map();
+  const count = plan.workdayCounter(
+    new Proxy(calendar, {
+      get(target, day) {
+        reads.set(day, (reads.get(day) ?? 0) + 1);
+        return target[day];
+      },
+    }),
+  );
+  assert.equal(count(dates.at(-3), dates.at(-1)), 2);
+  assert.equal(count(dates[0], dates[2]), 2);
+  assert.equal(reads.size, 6);
+  for (let i = 4; i < 104; i++) {
+    assert.equal(count(dates[i], dates[i + 1499]), 1000);
+  }
+  assert.equal(Math.max(...reads.values()), 1);
+});
+
 test("L2 交期汇总用实际优先，基线不全不比较，全部登记后才算完成", () => {
   const m = plan.analyze(sample()),
     a = m.items.get("at0"),

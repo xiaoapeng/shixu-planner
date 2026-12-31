@@ -9,8 +9,8 @@ await studio(
     await row("a").locator(".studioPick").click();
     await btn("分给周宁").click();
     await row("a").locator(".studioName").click();
-    await btn("管理批次").click();
-    await btn("清除整批日期与人选，保留依赖").click();
+    await btn("单项操作").click();
+    await btn("清除本项日期与人选，保留依赖").click();
     await btn("预览更改").click();
     console.log("本地", await dialog.locator(".studioPanelBody").innerText());
     await dialog.page().keyboard.press("Escape");
@@ -28,6 +28,7 @@ await studio(
     const p = (await read()).data.projects[0];
     console.log(p.studio, p.rootTasks[0]);
     assert.equal(p.rootTasks[0].owner, "p2");
-    assert.deepEqual(p.studio.batches, [["a"]]);
+    assert.deepEqual(p.studio.batches, []);
+    assert.deepEqual(p.studio.order, [..."abdc"]);
   },
 );

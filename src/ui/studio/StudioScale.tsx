@@ -2,8 +2,16 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { md, week, work, type Calendar } from "../../domain/calendar";
 import type { Mark } from "../../domain/plan";
+import { milestoneCaptions } from "../taskLabels";
 import type { Studio } from "./draft";
-import { lowestBalance, markerLabels, phaseBands, scaleTicks } from "./scale";
+import type { RowPorts } from "./studioWires";
+import {
+  deadlineLayout,
+  lowestBalance,
+  markerLabels,
+  phaseBands,
+  scaleTicks,
+} from "./scale";
 import "./StudioScale.css";
 
 export { studioMarks } from "./scale";
@@ -27,19 +35,65 @@ function ScaleLabel({ title, text }: { title: string; text: string }) {
   useLayoutEffect(() => {
     const panel = detail.current;
     if (!anchor || !panel) return;
-    const position = () => {
-      const { left, bottom } = anchor.getBoundingClientRect();
+    const view = anchor.closest(".studioView");
+    const ruler = view?.querySelector<HTMLElement>(".studioCalendar");
+    const corner = view?.querySelector(".studioHead .studioLabelHead");
+    const inRow = !!anchor.closest(".studioRow");
+    const balance = inRow && view?.querySelector(".studioBalance");
+    let resizing: number | undefined;
+    const position = (event?: Event) => {
+      // A scroll from the previous layout can arrive in the same frame as
+      // resize, before the ruler has regrouped and restored its focused row.
+      if (event?.type === "resize") {
+        if (resizing !== undefined) cancelAnimationFrame(resizing);
+        resizing = requestAnimationFrame(() => {
+          resizing = undefined;
+        });
+      }
+      const rect = anchor.getBoundingClientRect();
+      const bounds = view?.getBoundingClientRect();
+      // The detail is portalled into the dialog. Don't let a row scrolled
+      // behind the sticky header or footer leave its detail over the tools.
+      if (
+        event?.type === "scroll" &&
+        resizing === undefined &&
+        bounds &&
+        corner
+      ) {
+        const head = corner.getBoundingClientRect();
+        const end = balance
+          ? balance.getBoundingClientRect().top
+          : bounds.bottom;
+        if (
+          rect.right <= head.right ||
+          rect.left >= bounds.right ||
+          (inRow && (rect.bottom <= head.bottom || rect.top >= end))
+        ) {
+          setAnchor(undefined);
+          if (document.activeElement === anchor)
+            ruler?.focus({ preventScroll: true });
+          return;
+        }
+      }
       const { width, height } = panel.getBoundingClientRect();
-      const fit = (x: number, limit: number) =>
-        Math.max(8, Math.min(x, limit - 8));
-      panel.style.left = fit(left, window.innerWidth - width) + "px";
-      panel.style.top = fit(bottom + 2, window.innerHeight - height) + "px";
+      const top = Math.max(8, bounds?.top ?? 0);
+      const bottom = Math.min(
+        window.innerHeight - 8,
+        bounds?.bottom ?? Infinity,
+      );
+      panel.style.left =
+        Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px";
+      const below = rect.bottom + 2;
+      const above = rect.top - height - 2;
+      const preferred = below + height > bottom && above >= top ? above : below;
+      panel.style.top =
+        Math.max(top, Math.min(preferred, bottom - height)) + "px";
     };
     position();
-    const view = anchor.closest(".studioView");
     window.addEventListener("resize", position);
     view?.addEventListener("scroll", position);
     return () => {
+      if (resizing !== undefined) cancelAnimationFrame(resizing);
       window.removeEventListener("resize", position);
       view?.removeEventListener("scroll", position);
     };
@@ -122,14 +176,69 @@ function dayWidth(index: number, cell: number) {
 // that button's identity through both the merge and the reverse split.
 function useLabelKey() {
   const [focused, setFocused] = useState<string>();
-  return (items: Mark[]) => {
-    const id = items.find((item) => item.id === focused)?.id ?? items[0]?.id;
+  return (items: (Mark | string)[]) => {
+    const key = (item: Mark | string) =>
+      typeof item === "string" ? item : item.id;
+    const id = items.length
+      ? key(items.find((item) => key(item) === focused) ?? items[0])
+      : undefined;
     return {
       id,
       onFocus: () => setFocused(id),
       onBlur: () => setFocused(undefined),
     };
   };
+}
+
+export function StudioDeadlines({
+  dates,
+  ports,
+  days,
+  cell,
+  first,
+  last,
+}: Pick<Scale, "days" | "cell" | "first" | "last"> & {
+  dates: string[];
+  ports?: RowPorts;
+}) {
+  const deadlineKey = useLabelKey();
+  const lines = deadlineLayout(dates, days, cell, first, last, ports);
+  return lines.map(({ left, dates: group, label }) => {
+    const { id, ...focus } = deadlineKey(label?.dates ?? []);
+    const text =
+      label &&
+      md(label.dates[0]) +
+        " 截止" +
+        (label.dates.length > 1 ? " +" + (label.dates.length - 1) : "");
+    return (
+      <i
+        key={id ? "label:" + id : "line:" + group[0]}
+        {...focus}
+        className="studioDeadline"
+        style={{ left }}
+        title={"阶段截止 " + group.join("、")}
+      >
+        {label && text && (
+          <span
+            className={label.below ? "below" : undefined}
+            style={{
+              left: label.left + label.width / 2 - left - 2,
+              maxWidth: label.width,
+            }}
+          >
+            {dates.length > 1 ? (
+              <ScaleLabel
+                title={label.dates.map((d) => "阶段截止 " + d).join("\n")}
+                text={text}
+              />
+            ) : (
+              text
+            )}
+          </span>
+        )}
+      </i>
+    );
+  });
 }
 
 export function StudioCalendar({
@@ -152,6 +261,10 @@ export function StudioCalendar({
   const crossMonth = first.slice(0, 7) !== last.slice(0, 7);
   const bands = phaseBands(ctx.phases, days, cell, first, last);
   const labels = markerLabels(marks, days, cell);
+  const captions = useMemo(
+    () => milestoneCaptions(ctx.project.marks),
+    [ctx.project.marks],
+  );
   const phaseKey = useLabelKey();
   const markKey = useLabelKey();
   return (
@@ -203,7 +316,7 @@ export function StudioCalendar({
       <div className="studioMarks">
         {labels.map(({ left, width, marks, showDate }) => {
           const { id, ...focus } = markKey(marks);
-          const title = marks.map((m) => m.name + " · " + m.date).join("\n");
+          const title = marks.map((m) => captions.get(m.id)!.full).join("\n");
           const firstMark = marks[0];
           const text =
             "◆ " +
@@ -215,10 +328,13 @@ export function StudioCalendar({
               : width < 128
                 ? "+" + (marks.length - 1)
                 : width >= 115 * marks.length
-                  ? firstMark.name +
+                  ? captions.get(firstMark.id)!.short +
                     marks
                       .slice(1)
-                      .map((m) => " · " + md(m.date) + " " + m.name)
+                      .map(
+                        (m) =>
+                          " · " + md(m.date) + " " + captions.get(m.id)!.short,
+                      )
                       .join("")
                   : Array.from(firstMark.name)
                       .slice(0, Math.floor((width - 83) / 12))
@@ -277,8 +393,9 @@ export function StudioCalendar({
               return (
                 <button
                   type="button"
-                  key={date}
+                  key={"zoom:" + date}
                   data-studio-zoom={date}
+                  data-interval-end={last}
                   title={title}
                   aria-label={title}
                   className={
@@ -353,9 +470,15 @@ export function StudioBalanceCells({
             return (
               <button
                 type="button"
-                key={tick.date}
-                className={"studioScaleBalance" + (excess ? " excess" : "")}
+                key={day}
+                className={
+                  "studioScaleBalance" +
+                  (excess ? " excess" : "") +
+                  (tick.count * cell < 56 ? " compact" : "")
+                }
                 data-studio-balance={day}
+                data-interval-start={tick.date}
+                data-interval-end={tick.last}
                 data-axis-overlay=""
                 title={title}
                 aria-label={title}

@@ -134,14 +134,16 @@ export function fixedStudioChanges(before: StudioLayout, after: StudioLayout) {
 
 function positions(layout: StudioLayout) {
   const batches = new Map<string, Batch>();
-  layout.batches.forEach((ids, i) => {
-    const batch = {
-      rank: i + 1,
-      size: ids.length,
-      ids: new Set(ids),
-    };
-    for (const id of ids) batches.set(id, batch);
-  });
+  layout.batches
+    .filter((ids) => ids.length > 1)
+    .forEach((ids, i) => {
+      const batch = {
+        rank: i + 1,
+        size: ids.length,
+        ids: new Set(ids),
+      };
+      for (const id of ids) batches.set(id, batch);
+    });
   return {
     ids: new Set(layout.order),
     batches,

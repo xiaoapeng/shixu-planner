@@ -12,6 +12,7 @@ import {
   ChartNoAxesCombined,
 } from "lucide-react";
 import { useAxisGestures, ZoomButtons } from "./Timeline";
+import { readZoom, writeZoom } from "./zoomPreferences";
 import { zoomCells, varianceLabel } from "../domain/timeline";
 import { reserved } from "../domain/delivery";
 import { draftRisk } from "../domain/dependencies";
@@ -84,7 +85,7 @@ export function Allocation({
   );
   const index = Math.min(selected, Math.max(0, timeline.length - 1));
   const [limit, setLimit] = useState(10);
-  const [size, setSize] = useState(10);
+  const [size, setSize] = useState(() => readZoom(s.me.id, "allocation") ?? 10);
   const pageSize = Math.min(size, limit);
   const [origin, scrollToDay] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -174,7 +175,9 @@ export function Allocation({
   }
   function zoom(dir: number, ratio: number, magnification?: number) {
     const next = zoomCells(pageSize, dir, ratio, limit, 3, magnification);
-    setSize(next.count);
+    const nextSize = next.count === pageSize ? size : next.count;
+    writeZoom(s.me.id, "allocation", nextSize);
+    setSize(nextSize);
     moveTo(offset + next.delta, next.count);
   }
   const chart = useRef<HTMLDivElement>(null);
@@ -371,7 +374,7 @@ export function Allocation({
             )}
             {risk?.deadlines[0] && (
               <span className={end > risk.deadlines[0].date ? "red" : ""}>
-                阶段截止「{risk.deadlines[0].name}」{risk.deadlines[0].date}
+                阶段截止「{risk.deadlines[0].path}」{risk.deadlines[0].date}
                 {end > risk.deadlines[0].date && " · 预计超期"}
               </span>
             )}

@@ -1,9 +1,17 @@
 import { phaseRangeProblem } from "../domain/phaseBand";
+import { labelSearchKey, pathLabeler } from "../domain/names";
 import { confirmDiscard } from "./discard";
-import { dependencyLabels, taskMeasure, taskOwner } from "./taskLabels";
+import {
+  dependencyLabels,
+  dependencyProjectLabels,
+  distinguishSources,
+  milestoneLabels,
+  taskMeasure,
+  taskOwner,
+} from "./taskLabels";
 import { explainDependency, impactWarnings } from "./Impact";
 import { FeatureLink, useDialogDestination } from "./FeaturePeek";
-import { useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Diamond, LockKeyhole, X } from "lucide-react";
 import { analyze, containers, type Task } from "../domain/plan";
 import { today } from "../runtime";
@@ -55,6 +63,7 @@ export function DependencyFields<T extends Feature | Task>({
   parent: string;
 }) {
   const { s, p, m } = usePlan();
+  const fieldId = useId();
   const [picker, toggle] = useState(false),
     [search, query] = useState(""),
     [closed, fold] = useState<string[]>([]);
@@ -96,8 +105,16 @@ export function DependencyFields<T extends Feature | Task>({
     () => (active ? (plan ?? groupSchedule(s.data)) : null),
     [active, plan, s.data],
   );
-  if (!lookup || !s.planning) return null;
-  const labels = dependencyLabels(lookup.graph.sources, p.marks);
+  const sources = lookup?.graph.sources;
+  const labels = useMemo(
+    () => sources && dependencyLabels(sources, p.marks),
+    [sources, p.marks],
+  );
+  const projectNames = useMemo(
+    () => dependencyProjectLabels(s.data.projects),
+    [s.data.projects],
+  );
+  if (!lookup || !labels || !s.planning) return null;
   const graph = plan?.graph;
   const node = graph?.nodes.get(task.id);
   const reachable = graph?.successors(task.id);
@@ -125,8 +142,8 @@ export function DependencyFields<T extends Feature | Task>({
   const own = rows.filter((r) => children.has(r.task.id));
   const row = plan?.rows.get(task.id);
   const date = plan?.dates.get(task.id);
-  const clean = search.trim().toLowerCase();
-  const matches = choices.filter(
+  const clean = labelSearchKey(search);
+  const matches = (picker ? choices : []).filter(
     (n) =>
       (!project || n.project.id === project) &&
       (!clean
@@ -135,7 +152,9 @@ export function DependencyFields<T extends Feature | Task>({
             ?.lineage(n.id)
             .slice(1)
             .some((a) => closed.includes(a.id))
-        : (n.path + " " + n.kind + " " + n.id).toLowerCase().includes(clean)),
+        : labelSearchKey(
+            labels.path(n.id) + " " + n.kind + " " + n.id,
+          ).includes(clean)),
   );
   const reason = (n: Source) =>
     graph?.relatives(task.id, n.id)
@@ -169,13 +188,15 @@ export function DependencyFields<T extends Feature | Task>({
           .find((n) => n.id === id)?.name ??
         id;
     const event = lookup.dates.get(id);
+    const path = labels.path(id);
+    const pathId = fieldId + "-source-" + id;
     return (
       <div className={"relEdge" + (focus === id ? " relFocused" : "")} key={id}>
         <div className="relHead">
           <span>
-            {source ? <FeatureLink node={source} /> : <b>{name}</b>}
+            {source ? <FeatureLink node={source} path={path} /> : <b>{name}</b>}
             <small>
-              {labels.path(id)}
+              <span id={pathId}>{path}</span>
               <span className="relWhen">
                 {eventLabel(type, event, source, gate)}
               </span>
@@ -186,6 +207,7 @@ export function DependencyFields<T extends Feature | Task>({
               className="icon tiny"
               type="button"
               aria-label={"移除前置项" + name}
+              aria-describedby={pathId}
               onClick={() => choose(id)}
             >
               <X />
@@ -195,6 +217,7 @@ export function DependencyFields<T extends Feature | Task>({
         <div className="relParams">
           <Select
             aria-label={name + "依赖类型"}
+            aria-describedby={pathId}
             value={type}
             disabled={!can || !s.dependencyTree}
             onChange={(e) =>
@@ -212,6 +235,7 @@ export function DependencyFields<T extends Feature | Task>({
           </Select>
           <input
             aria-label={name + "间隔工作日"}
+            aria-describedby={pathId}
             type="number"
             required
             min={0}
@@ -230,6 +254,7 @@ export function DependencyFields<T extends Feature | Task>({
               依赖节点
               <Select
                 aria-label={name + "依赖节点"}
+                aria-describedby={pathId}
                 value={gate || ""}
                 disabled={!can}
                 onChange={(e) =>
@@ -367,7 +392,7 @@ export function DependencyFields<T extends Feature | Task>({
             <option value="">全组项目</option>
             {s.data.projects.map((q) => (
               <option key={q.id} value={q.id}>
-                {q.name}
+                {projectNames.get(q.id)}
               </option>
             ))}
           </Select>
@@ -379,7 +404,7 @@ export function DependencyFields<T extends Feature | Task>({
               return (
                 <div key={n.id}>
                   {n.project.id !== matches[i - 1]?.project.id && (
-                    <strong>{n.project.name}</strong>
+                    <strong>{projectNames.get(n.project.id)}</strong>
                   )}
                   <div
                     className="relPick"
@@ -423,7 +448,7 @@ export function DependencyFields<T extends Feature | Task>({
                         <small>
                           {why ||
                             (clean || n.depth > 5
-                              ? n.path
+                              ? labels.path(n.id)
                               : plan?.dates.get(n.id)?.due || "排期不完整")}
                         </small>
                       </span>
@@ -472,7 +497,7 @@ export function DependencyFields<T extends Feature | Task>({
                   inspect={inspect}
                   node={n}
                   predecessor=""
-                  name={mark.name}
+                  name={labels.mark(mark.id, true)}
                   text={"目标交期 " + mark.date}
                 />
               </div>
@@ -539,7 +564,10 @@ export function DependencyFields<T extends Feature | Task>({
     </section>
   );
 }
-function criticalChain(rows: Map<string, DependencyRisk>) {
+function criticalChain(
+  rows: Map<string, DependencyRisk>,
+  title: (id: string) => string,
+) {
   let worst: DependencyRisk | undefined;
   for (const row of rows.values()) {
     if (!row.inScope || row.slack === null || row.status === "已完成") continue;
@@ -547,7 +575,7 @@ function criticalChain(rows: Map<string, DependencyRisk>) {
   }
   const names: string[] = [];
   while (worst) {
-    names.push(worst.task.name);
+    names.push(title(worst.task.id));
     worst = rows.get(worst.next);
   }
   return names;
@@ -566,6 +594,19 @@ export function RiskDialog() {
   const [delay, setDelay] = useState("0");
   const [avoid, setAvoid] = useState(false);
   const [busy, wait] = useState(false);
+  const [confirmedCount, setConfirmedCount] = useState(0);
+  const draftGeneration = useRef(0);
+  const overview = useRef<HTMLDivElement>(null);
+  const focusPreview = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusPreview.current) return;
+    focusPreview.current = false;
+    overview.current?.focus({ preventScroll: true });
+    overview.current?.scrollIntoView({ block: "nearest" });
+  }, [initial]);
+  useLayoutEffect(() => {
+    draftGeneration.current++;
+  }, [initial, root, delay, avoid]);
   const stale =
     initial.revision !== s.revision ||
     initial.project !== p.id ||
@@ -590,8 +631,19 @@ export function RiskDialog() {
       ),
     [s.data, s.me, p, initial.day, edit, root, delay, valid, avoid, m],
   );
+  // Keep labels stable when the scope narrows to a single path or task.
+  const label = useMemo(
+    () => pathLabeler([...graph.sources.values()]),
+    [graph.sources],
+  );
+  const distinguish = distinguishSources(label);
+  function title(id: string) {
+    const node = graph.nodes.get(id)!;
+    const name = label(node);
+    return node.project.id !== p.id || name.repeated ? name.path : name.name;
+  }
   const list = [...rows.values()].filter((r) => r.inScope);
-  const chain = criticalChain(rows);
+  const chain = criticalChain(rows, title);
   const late = list.filter(
     (r) =>
       !r.task.actual && !r.blocked && impactWarnings(s, r).some((x) => x.late),
@@ -617,10 +669,9 @@ export function RiskDialog() {
     }));
     return analyze({ ...s.data, projects });
   }, [s.data, m, changes]);
-  const marks = new Map(
-    s.data.projects.flatMap((q) =>
-      q.marks.map((mark) => [mark.id, mark] as const),
-    ),
+  const markLabel = useMemo(
+    () => milestoneLabels(s.data.projects.flatMap((q) => q.marks)),
+    [s.data.projects],
   );
   const affected = new Set(
     list.flatMap((r) =>
@@ -643,9 +694,13 @@ export function RiskDialog() {
   async function save() {
     if (!allowed) return;
     if (initial.day !== today()) return;
+    const submitted = draftGeneration.current;
     wait(true);
     await change(
-      "联动顺延 · " + p.name + " · " + changes.size + " 项",
+      {
+        action: "联动顺延 · " + p.name + " · " + changes.size + " 项",
+        previewDay: initial.day,
+      },
       (data) => {
         for (const project of data.projects)
           for (const f of containers(project))
@@ -653,6 +708,18 @@ export function RiskDialog() {
               const start = changes.get(t.id);
               if (start) t.start = start;
             }
+      },
+      false,
+      undefined,
+      {
+        reconcile(confirmed) {
+          if (!confirmed) return false;
+          if (submitted === draftGeneration.current) return true;
+          // Delays are relative. Preserve later edits, but make the new
+          // starting point explicit so the same delay isn't applied twice.
+          setConfirmedCount(changes.size);
+          return false;
+        },
       },
     );
     wait(false);
@@ -682,7 +749,7 @@ export function RiskDialog() {
                   .filter((n) => n.project.id === p.id)
                   .map((task) => (
                     <option key={task.id} value={task.id}>
-                      {task.path} 及下游
+                      {label(task).path} 及下游
                     </option>
                   ))}
               </Select>
@@ -708,17 +775,29 @@ export function RiskDialog() {
             />
             顺延时避开人力冲突（向后查找一年）
           </label>
+          {confirmedCount > 0 && (
+            <p className="dependencyHint" role="status">
+              上次顺延已保存，共 {confirmedCount}{" "}
+              项。已保留后续修改，再次确认将从更新后的日期继续顺延。
+            </p>
+          )}
           {stale && (
             <div className="dependencyHint" role="status">
               计划或日期已更新，顺延方案需重新确认。
               <button
                 type="button"
                 className="btn"
+                onMouseDown={(e) => {
+                  // WebKit may scroll an offscreen number field on blur,
+                  // moving this button before the click is dispatched.
+                  if (e.button === 0) e.preventDefault();
+                }}
                 onClick={() => {
                   if (root && graph.nodes.get(root)?.project.id !== p.id) {
                     select("");
                     setDelay("0");
                   }
+                  focusPreview.current = true;
                   reset({
                     revision: s.revision,
                     project: p.id,
@@ -735,7 +814,12 @@ export function RiskDialog() {
             <ErrorLine text="请输入 0 至 365 之间的整数，单位为工作日。" />
           )}
           {!edit && <p className="hint">当前项目只读，不能保存调整。</p>}
-          <div className="riskOverview" aria-live="polite">
+          <div
+            className="riskOverview"
+            aria-live="polite"
+            ref={overview}
+            tabIndex={-1}
+          >
             <strong>
               预览顺延 {changes.size} 项 · {blocked.length} 项受阻
             </strong>
@@ -775,9 +859,7 @@ export function RiskDialog() {
             {!!affected.size && (
               <p className="red">
                 需关注的里程碑　
-                {[...affected]
-                  .map((id) => marks.get(id)!.name + " " + marks.get(id)!.date)
-                  .join("、")}
+                {[...affected].map((id) => markLabel(id)).join("、")}
               </p>
             )}
           </div>
@@ -833,8 +915,7 @@ export function RiskDialog() {
                           );
                         }}
                       >
-                        {row.project.id !== p.id && row.project.name + " / "}
-                        {task.name}
+                        {title(task.id)}
                         <ArrowRight size={14} />
                       </button>
                       {task.locked && (
@@ -870,6 +951,7 @@ export function RiskDialog() {
                           <DeadlineLink
                             key={d.target.id}
                             deadline={d}
+                            distinguish={distinguish}
                             inspect={related.inspect}
                           />
                         ))}
@@ -884,7 +966,8 @@ export function RiskDialog() {
                             inspect={related.inspect}
                             predecessor={rule.id}
                             feature={rule.source}
-                            name={"前置 · " + rule.source.path}
+                            distinguish={distinguish}
+                            name={"前置 · " + label(rule.source).path}
                             text={
                               describe(rule) +
                               (rule.target.id === task.id
@@ -904,7 +987,7 @@ export function RiskDialog() {
                       </div>
                     )}
                     {(changes.has(task.id) || blocked) && row.cause && (
-                      <p>{explainDependency(row)}</p>
+                      <p>{explainDependency(row, distinguish)}</p>
                     )}
                     {changes.has(task.id) && (
                       <p>
@@ -923,7 +1006,7 @@ export function RiskDialog() {
                       ))}
                     {mark && (
                       <p className={projected > mark.date ? "red" : ""}>
-                        <Diamond size={12} /> {mark.name} · {mark.date}
+                        <Diamond size={12} /> {markLabel(mark.id)}
                         {projected > mark.date && " · 超出里程碑"}
                       </p>
                     )}

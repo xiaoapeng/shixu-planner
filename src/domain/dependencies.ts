@@ -10,10 +10,12 @@ import {
   MAX_WORKDAYS,
   diff,
   key,
+  phaseLimitLabel,
   schedule,
   validDate,
   usesCalendarDays,
   work,
+  workdayCounter,
   workdayDelta,
   type Calendar,
   type Data,
@@ -25,6 +27,7 @@ import {
 import { developmentCents, repairCurve } from "./delivery.ts";
 import {
   dependencyGraph,
+  dependencyNames,
   draftProjects,
   type Graph,
   type Node,
@@ -318,10 +321,29 @@ function aggregate(n: Node, dates: Map<string, EventDates>): EventDates {
       parts.find((x) => x.predictedFirst === predictedFirst)?.firstId ?? "",
   };
 }
+type ShiftDate = (date: string, days: number) => string;
+
+// A dependency sweep can ask for the same workday offset for many edges.
+// Keep each direction local to one calculation, even if the calendar is
+// edited in place before the next calculation.
+function cachedShift(cal: Calendar, compute: typeof offset): ShiftDate {
+  const results = new Map<string, string>();
+  return (date, days) => {
+    if (!date || days === 0) return date;
+    const key = date + "/" + days;
+    let result = results.get(key);
+    if (result === undefined) {
+      result = compute(date, days, cal);
+      results.set(key, result);
+    }
+    return result;
+  };
+}
+
 function gates(
   rules: Rule[],
   dates: Map<string, EventDates>,
-  cal: Calendar,
+  shiftDate: ShiftDate,
   forecast: boolean,
 ) {
   let start = "",
@@ -345,7 +367,7 @@ function gates(
           ? source.projected
           : source.due;
     const shift = rule.lag + Number(rule.type === "FS");
-    const day = offset(event, shift, cal);
+    const day = shiftDate(event, shift);
     const bound = { rule, event, date: day };
     if (!day) {
       missing = rule.source.name;
@@ -376,41 +398,48 @@ function phaseDates({ from, to }: { from: string; to: string }): EventDates {
   };
 }
 
-// Walk forward once. A preview can supply dates for a leaf before its
-// parent and successors are visited. Unselected work keeps its saved dates.
-export function walkDependencyDates(
-  graph: Graph,
-  cal: Calendar,
-  place: (
-    task: Task,
-    limits: ReturnType<typeof gates>,
-  ) => ReturnType<typeof schedule> | undefined,
-) {
+// Pause after a batch so the caller can choose the next anchor using its
+// delivery dates. Parents and successors see every earlier placement.
+export function dependencyDateWalker(graph: Graph, cal: Calendar) {
+  const shiftDate: ShiftDate = (date, days) => offset(date, days, cal);
   const dates = new Map<string, EventDates>();
   for (const source of graph.sources.values())
     if (source.phase) dates.set(source.id, phaseDates(source.phase));
-  for (const node of graph.order) {
-    const task = node.task;
-    if (!task) {
-      dates.set(node.id, aggregate(node, dates));
-      continue;
+  let cursor = 0;
+  return (
+    through: string | undefined,
+    place: (
+      task: Task,
+      limits: ReturnType<typeof gates>,
+    ) => ReturnType<typeof schedule> | undefined,
+  ) => {
+    while (cursor < graph.order.length) {
+      const node = graph.order[cursor++];
+      const task = node.task;
+      if (!task) {
+        dates.set(node.id, aggregate(node, dates));
+        continue;
+      }
+      const plan =
+        place(task, gates(graph.rules(node.id), dates, shiftDate, false)) ??
+        schedule(task, cal);
+      const due = forecastDue(task, plan.end);
+      const release = task.delivery
+        ? task.delivery.actual || plan.release
+        : due;
+      const first = firstDate(task, plan);
+      dates.set(task.id, {
+        first,
+        due,
+        release,
+        projectedRelease: release,
+        projected: due,
+        predictedFirst: first,
+        firstId: task.id,
+      });
+      if (node.id === through) return;
     }
-    const plan =
-      place(task, gates(graph.rules(node.id), dates, cal, false)) ??
-      schedule(task, cal);
-    const due = forecastDue(task, plan.end);
-    const release = task.delivery ? task.delivery.actual || plan.release : due;
-    const first = firstDate(task, plan);
-    dates.set(task.id, {
-      first,
-      due,
-      release,
-      projectedRelease: release,
-      projected: due,
-      predictedFirst: first,
-      firstId: task.id,
-    });
-  }
+  };
 }
 // Release selected capacity together. Among tasks whose predecessors are
 // already placed, respect user priority. Unselected work stays fixed.
@@ -419,6 +448,7 @@ export function allocationOrder(
   rows: Map<string, DependencyRisk>,
   cal: Calendar,
 ) {
+  const shiftDate: ShiftDate = (date, days) => offset(date, days, cal);
   const pending = new Set(ids),
     order: string[] = [];
   const inputs = new Map(
@@ -468,7 +498,7 @@ export function allocationOrder(
         firstId: "",
       });
     }
-    const result = gates(row.rules, dates, cal, false);
+    const result = gates(row.rules, dates, shiftDate, false);
     return result.unknown ? null : result;
   }
   return { order, limits };
@@ -480,17 +510,28 @@ function calculate(
   find?: ReturnType<typeof capacitySearch>,
   project?: Project,
   previous?: Map<string, DependencyRisk>,
+  plans?: Model["items"],
 ) {
   const rows = new Map<string, DependencyRisk>(),
     changes = new Map<string, string>(),
     spans = new Map<string, number>();
+  const shiftDate = cachedShift(cal, offset);
+  const latestSource = cachedShift(cal, sourceLimit);
+  let count: ReturnType<typeof workdayCounter> | undefined;
+  function delta(from: string, to: string) {
+    if (from === to) return 0;
+    // workdayCounter includes both ends. workdayDelta excludes the earlier day.
+    count ??= workdayCounter(cal);
+    const days = from < to ? count(add(from, 1), to) : count(add(to, 1), from);
+    return days && from > to ? -days : days;
+  }
   function startForFinish(t: Task, finish: string, lower: boolean) {
     if (!finish) return "";
     const date =
       t.delivery?.unit === "calendar"
         ? releaseAtFinish(t, finish, cal, lower)
         : !usesCalendarDays(t) && !work(finish, cal)
-          ? offset(finish, lower ? 1 : -1, cal)
+          ? shiftDate(finish, lower ? 1 : -1)
           : finish;
     return spanOffset(t, date, 1 - spans.get(t.id)!, cal);
   }
@@ -517,7 +558,8 @@ function calculate(
       dates.set(node.id, aggregate(node, dates));
       continue;
     }
-    const plan = schedule(task, cal);
+    const existing = plans?.get(task.id);
+    const plan = existing?.task === task ? existing : schedule(task, cal);
     const due = forecastDue(task, plan.end);
     const release = task.delivery ? task.delivery.actual || plan.release : due;
     const first = firstDate(task, plan);
@@ -539,20 +581,20 @@ function calculate(
 
     const cutoffs = graph.deadlines(task.id, cal);
     const cutoff = cutoffs[0];
-    const forecast = gates(rules, dates, cal, true);
+    const forecast = gates(rules, dates, shiftDate, true);
     let inScope =
       !!previous ||
       !options ||
       (scope ? scope.has(task.id) : project?.id === p.id);
     const late = (date: string, min: string) =>
       date && min > date
-        ? Math.max(1, workdayDelta(date, min, cal) + Number(!work(min, cal)))
+        ? Math.max(1, delta(date, min) + Number(!work(min, cal)))
         : 0;
     const natural = usesCalendarDays(task);
     const violationsAt = (forecast: boolean): DependencyRisk["violations"] => {
       const issues: DependencyRisk["violations"] = [];
       for (const rule of rules) {
-        const gate = gates([rule], dates, cal, forecast);
+        const gate = gates([rule], dates, shiftDate, forecast);
         if (gate.unknown || !due) {
           issues.push({
             rule,
@@ -599,7 +641,7 @@ function calculate(
     const minStart = forecast.start,
       minFinish = forecast.finish;
     const onOrAfter = (date: string) =>
-      !date || natural || work(date, cal) ? date : offset(date, 1, cal);
+      !date || natural || work(date, cal) ? date : shiftDate(date, 1);
     const earliest =
       forecast.unknown || task.mode === "unknown"
         ? null
@@ -610,7 +652,7 @@ function calculate(
     const delay = delayed?.has(node.id) ? options!.delay : 0;
     const dependencyDays =
       task.delivery?.unit === "calendar" && earliest && first
-        ? Math.max(0, workdayDelta(first, earliest, cal) - delay)
+        ? Math.max(0, delta(first, earliest) - delay)
         : Math.max(
             0,
             late(first, minStart) - delay,
@@ -654,12 +696,12 @@ function calculate(
       else {
         // A natural-day wait can start or end on a rest day. Moving it
         // by a workday count would overshoot or undershoot a finish gate.
-        let target = offset(plan.start, natural ? delay : amount, cal);
+        let target = shiftDate(plan.start, natural ? delay : amount);
         if (natural && target && earliest > target) target = earliest;
         const fit = target ? find?.(task, target, cutoff?.date) : undefined;
         wait = fit?.wait ?? "";
         start = fit?.start ?? target;
-        if (start && target) resourceDays = workdayDelta(target, start, cal);
+        if (start && target) resourceDays = delta(target, start);
         const shifted = start ? schedule({ ...task, start }, cal) : null;
         projected = shifted?.end ?? "";
         projectedRelease = shifted?.release || projected;
@@ -696,7 +738,7 @@ function calculate(
         ? ""
         : mayEndOnRest(task) || work(limit, cal)
           ? limit
-          : offset(limit, -1, cal);
+          : shiftDate(limit, -1);
     dates.set(task.id, {
       first,
       due,
@@ -765,7 +807,7 @@ function calculate(
     if (limit && limit.latest < row.latest) {
       row.latest =
         limit.latest && !mayEndOnRest(n.task) && !work(limit.latest, cal)
-          ? offset(limit.latest, -1, cal)
+          ? shiftDate(limit.latest, -1)
           : limit.latest;
       row.next = limit.next;
     }
@@ -785,7 +827,7 @@ function calculate(
       latestFirst = spanOffset(n.task, release, 1 - spans.get(n.id)!, cal);
     }
     if (row.projected && row.latest) {
-      row.slack = workdayDelta(row.projected, row.latest, cal);
+      row.slack = delta(row.projected, row.latest);
       row.status =
         row.slack <= 0 ? "关键" : row.slack <= 2 ? "临近风险" : "有余量";
     }
@@ -798,16 +840,16 @@ function calculate(
       if (e.source.phase) continue;
       const target =
         e.type[1] === "S"
-          ? (latestFirst ?? startForFinish(n.task, row.latest, false))
+          ? (latestFirst ??= startForFinish(n.task, row.latest, false))
           : row.latest;
-      const latest = sourceLimit(target, e.lag + Number(e.type === "FS"), cal);
+      const latest = latestSource(target, e.lag + Number(e.type === "FS"));
       if (e.type[0] === "S") {
         const source = dates.get(e.id)!.firstId;
         if (!source) continue;
         const task = rows.get(source)!.task;
         const start =
           latest && !usesCalendarDays(task) && !work(latest, cal)
-            ? offset(latest, -1, cal)
+            ? shiftDate(latest, -1)
             : latest;
         const last = spanOffset(task, start, spans.get(source)! - 1, cal);
         if (task.delivery?.unit === "calendar")
@@ -823,7 +865,7 @@ function calculate(
           }
           if (leaf.delivery.actual) continue;
           const release =
-            latest && !work(latest, cal) ? offset(latest, -1, cal) : latest;
+            latest && !work(latest, cal) ? shiftDate(latest, -1) : latest;
           if (leaf.delivery.unit === "calendar") {
             boundRelease(leaf.id, release, n.id);
             continue;
@@ -837,8 +879,20 @@ function calculate(
   return { rows, changes, dates, graph };
 }
 
-export function groupSchedule(data: Data) {
-  return calculate(dependencyGraph(data.projects), data.calendar);
+export function groupSchedule(data: Data, model?: Model) {
+  const plans =
+    model?.projects === data.projects && model.calendar === data.calendar
+      ? model.items
+      : undefined;
+  return calculate(
+    dependencyGraph(data.projects),
+    data.calendar,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    plans,
+  );
 }
 export function groupRisks(data: Data) {
   return groupSchedule(data).rows;
@@ -952,18 +1006,7 @@ function phaseOverrun(
   const behind = workdayDelta(cutoff.date, due, cal);
   const amount =
     behind > 0 ? behind + " 个工作日" : diff(due, cutoff.date) + " 个自然日";
-  return (
-    "阶段截止「" +
-    cutoff.source.project.name +
-    " / " +
-    cutoff.name +
-    "」" +
-    cutoff.date +
-    "，交付日 " +
-    due +
-    "，超期 " +
-    amount
-  );
+  return phaseLimitLabel(cutoff) + "，交付日 " + due + "，超期 " + amount;
 }
 
 // Manual edits can retain a scheduling conflict, but never an invalid graph.
@@ -987,6 +1030,7 @@ export function dependencyChanges(before: Data, after: Data) {
   if (issue) throw Error(issue);
   const next = calculate(graph, after.calendar);
   const old = calculate(prior, before.calendar);
+  const name = dependencyNames(graph, prior);
   for (const [id, row] of next.rows) {
     const original = next.graph.nodes.get(id)!;
     const parent = next.graph.nodes.get(original.parentId);
@@ -995,7 +1039,6 @@ export function dependencyChanges(before: Data, after: Data) {
     const previous =
       old.rows.get(id) ??
       (parent?.leaves.length === 1 ? old.rows.get(parent.id) : undefined);
-    const path = next.graph.nodes.get(id)!.path;
     // A stage change can affect a different project even when its tasks
     // are untouched. Compare each commitment; do not repeat an old warning.
     const overdue = row.deadlines.find((d) => {
@@ -1013,16 +1056,20 @@ export function dependencyChanges(before: Data, after: Data) {
     });
     if (overdue)
       overruns.push(
-        path + " · " + phaseOverrun(overdue, row.due, after.calendar),
+        name(original, true) +
+          " · " +
+          phaseOverrun(overdue, row.due, after.calendar),
       );
     const worse = manualViolation(row, previous);
     if (worse)
       issues.push(
-        path +
+        name(original, true) +
           " · 前置「" +
-          (worse.rule.source.phase
-            ? worse.rule.source.path
-            : worse.rule.source.name) +
+          name(
+            worse.rule.source,
+            !!worse.rule.source.phase ||
+              worse.rule.source.project.id !== row.project.id,
+          ) +
           "」" +
           (worse.rule.gate === "release" ? "开发准出 · " : "") +
           worse.rule.type +
@@ -1049,13 +1096,13 @@ export function dependencyChanges(before: Data, after: Data) {
     const changed = (a: Node[], b: Node[]) =>
       a
         .filter((x) => !b.some((y) => x.id === y.id))
-        .map((n) => "「" + n.name + "」")
+        .map((n) => "「" + name(n) + "」")
         .join("、");
     const added = changed(to, from),
       lost = changed(from, to);
     if (added || lost)
       issues.push(
-        path +
+        name(original, true) +
           " · " +
           [added && "开始继承" + added, lost && "不再继承" + lost]
             .filter(Boolean)

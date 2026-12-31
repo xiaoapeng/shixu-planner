@@ -72,6 +72,7 @@ test("热读只核实所选快照版本，改期与新任务仍重新匹配，�
   assert.equal(updated.baselines.alpha.approved.nodes.extra.relation, "same");
   assert.equal(updated.baselines.alpha.original.nodes.extra.relation, "added");
   const full = await call("version", { revision });
+  assert.equal(full.projectOwners, undefined);
   const part = await call("version", { revision, project: p.id });
   assert.deepEqual(part.data, {
     projects: [full.data.projects[0]],
@@ -80,11 +81,66 @@ test("热读只核实所选快照版本，改期与新任务仍重新匹配，�
   });
   await call("version", { revision, project: "missing" }, 404);
   await call("version", { revision, project: [] }, 400);
-  await call("version", { revision, project: p.id }, 403, {
+  const denied = await call("version", { revision, project: p.id }, 403, {
     id: "stranger",
     name: "未入组",
   });
+  assert.equal(denied.projectOwners, undefined);
+  assert.equal(denied.data, undefined);
   await call("read", {}, 403, { id: "stranger", name: "未入组" });
+});
+
+test("项目快照仅返回当时执行项与公共投入的负责人编号、姓名，改名或移除后仍可核对", async (t) => {
+  const { call, stats } = fixture(t);
+  const { data, revision } = await call("read");
+  const project = data.projects[1];
+  const feature = project.features[0];
+  feature.owner = "p7";
+  for (const task of feature.tasks) task.owner = "p2";
+  data.people.push({ ...data.people[0], id: "idle", name: "未参与" });
+  data.people.push({ ...data.people[6], id: "former", name: "原成员" });
+  project.rootTasks = [
+    { ...feature.tasks[0], id: "root", owner: "former", start: "" },
+  ];
+  project.overheads = [
+    {
+      id: "guard",
+      name: "看护",
+      owner: "p3",
+      scope: "project",
+      mode: "rate",
+      rate: 0.1,
+    },
+  ];
+  const base = await call("save", { revision, data });
+  project.review = { original: base.revision };
+  data.people[2].name = "改名后";
+  project.rootTasks[0].owner = "";
+  data.people.pop();
+  const now = await call("save", { revision: base.revision, data });
+  const viewer = { id: "viewer", name: "组内只读" };
+  await call("join", {}, 200, viewer);
+  stats.bytes = 0;
+  const old = await call(
+    "version",
+    { revision: base.revision, project: project.id },
+    200,
+    viewer,
+  );
+  assert.equal(stats.bytes, 0, "沿用立项快照缓存");
+  assert.deepEqual(old.projectOwners, [
+    { id: "p2", name: "周宁" },
+    { id: "p3", name: "许然" },
+    { id: "former", name: "原成员" },
+  ]);
+  const current = await call("version", {
+    revision: now.revision,
+    project: project.id,
+  });
+  assert.deepEqual(current.projectOwners, [
+    { id: "p2", name: "改名后" },
+    { id: "p3", name: "许然" },
+  ]);
 });
 
 test("基线缓存按数据库与站点代次隔离，同号快照不存在时拒绝沿用旧值", async (t) => {

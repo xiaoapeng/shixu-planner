@@ -518,7 +518,7 @@ export function Execution() {
               <strong>阶段截止</strong>
               {risk.deadlines.map((d) => (
                 <div key={d.target.id}>
-                  {d.source.project.name} / {d.name} · {d.date}
+                  {d.path} · {d.date}
                   {risk.due > d.date && (
                     <small className="red">超出阶段截止日</small>
                   )}

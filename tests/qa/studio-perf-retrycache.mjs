@@ -44,9 +44,21 @@ for (const attempts of [2, 1])
       });
       for (let i = 0; i < attempts; i++) {
         await btn("预览更改").click();
+        // A previous failed attempt can leave its warning in the panel.
+        // Wait for this save and for the panel to allow dismissal again.
+        const request = page.waitForRequest(
+          (r) =>
+            r.url().endsWith("/api/plan") &&
+            r.method() === "POST" &&
+            r.postDataJSON().op === "save",
+        );
         await btn("确认保存").click();
+        await request;
         await dialog.locator(".studioPanelBody .studioWarn").waitFor();
+        await dialog.locator('[aria-label="关闭操作面板"]:enabled').waitFor();
+        assert.equal(sent.length, i + 1);
         await page.keyboard.press("Escape");
+        await dialog.locator(".studioPanel").waitFor({ state: "hidden" });
         console.log({ attempts, i, stored: await size() });
       }
       assert.equal(sent.length, attempts);

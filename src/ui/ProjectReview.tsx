@@ -1,4 +1,5 @@
 import { projectBaseline } from "../domain/baselines";
+import { labelSearchKey } from "../domain/names";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -17,9 +18,11 @@ import {
   type Retrospective,
 } from "../domain/retrospective";
 import { api, Dialog, Select, monthValue, usePlan } from "./common";
-import type { Revision } from "./api";
+import type { Revision, VersionData } from "./api";
 import { WorkLedger } from "./WorkLedger";
 import { useWorkLabels } from "./useWorkLabels";
+import { reviewChanges } from "../domain/reviewChanges";
+import { FeatureComparison, ManpowerComparison } from "./ReviewChanges";
 import "./ProjectReview.css";
 
 const amount = (n: number | null | undefined) =>
@@ -31,7 +34,7 @@ const comparison = (n: number) =>
 
 // Review and baseline management share requests only inside one authenticated
 // state. A sync, sign-out or permission change gets a fresh scope.
-const snapshots = new WeakMap<Data, Map<string, Promise<{ data: Data }>>>();
+const snapshots = new WeakMap<Data, Map<string, Promise<VersionData>>>();
 export function useSnapshot(revision?: number) {
   const { s, p } = usePlan();
   const group = s.id,
@@ -42,13 +45,14 @@ export function useSnapshot(revision?: number) {
     id: string;
     revision: number;
     data?: Data;
+    projectOwners?: VersionData["projectOwners"];
     error?: string;
   }>();
   useEffect(() => {
     if (!revision) return;
     let active = true;
     const cache =
-      snapshots.get(scope) ?? new Map<string, Promise<{ data: Data }>>();
+      snapshots.get(scope) ?? new Map<string, Promise<VersionData>>();
     snapshots.set(scope, cache);
     const key = JSON.stringify([group, id, revision]);
     const result =
@@ -56,8 +60,8 @@ export function useSnapshot(revision?: number) {
     cache.set(key, result);
     if (cache.size > 4) cache.delete(cache.keys().next().value!);
     result
-      .then(({ data }) => {
-        if (active) set({ scope, id, revision, data });
+      .then(({ data, projectOwners }) => {
+        if (active) set({ scope, id, revision, data, projectOwners });
       })
       .catch((e) => {
         if (cache.get(key) === result) cache.delete(key);
@@ -578,11 +582,12 @@ function Breakdown({ r, visible }: { r: Retrospective; visible: boolean }) {
   const [text, set] = useState("");
   const [missing, filter] = useState(false);
   const [limit, more] = useState(40);
-  const query = text.trim().toLowerCase();
+  const query = labelSearchKey(text);
   const rows = r.rows.filter(
     (row) =>
       (!missing || !visible || row.pending.length) &&
-      (labels.get(row.id)?.path ?? row.name).toLowerCase().includes(query),
+      (!query ||
+        labelSearchKey(labels.get(row.id)?.path ?? row.name).includes(query)),
   );
   return (
     <section className="panel rvPanel">
@@ -770,6 +775,15 @@ export function ProjectReview() {
     ],
   );
   const { base, current, deliveredOn, actual, eta } = r;
+  const changes = useMemo(
+    () =>
+      reviewChanges(
+        r,
+        snapshot?.projectOwners ?? snapshot?.data?.people ?? [],
+        s.data.people,
+      ),
+    [r, snapshot, s.data.people],
+  );
   const lastEvent = s.work?.events?.findLast((e) => e.project === p.id);
   const verified = lastEvent?.action === "核对项目投入" && r.canVerify;
   const variance = verified ? r.variance : null;
@@ -831,27 +845,43 @@ export function ProjectReview() {
             {canChange
               ? "选择立项时的评审快照，"
               : "请项目编辑者选择立项快照，"}
-            即可对比承诺交期和人力预算。
+            即可对比项目总人月、特性人力和交期变化。
           </p>
         ) : !base ? (
           <p role="status">{snapshot?.error ?? "正在读取基线…"}</p>
         ) : (
           <small>
-            对比 V{ref} · 承诺交付 {base.project.to} · 预算 {both(base.days)}
-            {base.unknown ? " · 另有 " + base.unknown + " 项待估算" : ""}
+            对比 V{ref} · 承诺交付 {base.project.to}
           </small>
         )}
-        <div className="rvCards">
-          <div>
-            <span>当前研发计划</span>
-            <b>{amount(current.days)}</b>
-            <small>
-              {monthValue(current.days)} 人月
-              {current.unknown
-                ? " · 另有 " + current.unknown + " 项待估算"
-                : ""}
-            </small>
-          </div>
+        {changes && base && (
+          <>
+            <ManpowerComparison
+              changes={changes}
+              version={(first === ref ? "立项基线 V" : "批准基线 V") + ref}
+              unknown={[base.unknown, current.unknown]}
+            />
+            <FeatureComparison changes={changes} />
+          </>
+        )}
+        {changes && <h2>交付与实际投入</h2>}
+        <div className={"rvCards" + (changes ? " compared" : "")}>
+          {!changes && (
+            <div>
+              <span>当前研发计划</span>
+              <b>{monthValue(current.days)} 人月</b>
+              <small>
+                {amount(current.days)}
+                {current.unknown
+                  ? " · 另有 " + current.unknown + " 项待估算"
+                  : ""}
+              </small>
+              <small>
+                特性 {fmt(current.days - current.totals.overhead)} ＋ 公共投入{" "}
+                {current.totals.overhead} 人日
+              </small>
+            </div>
+          )}
           <div>
             <span>实际研发投入</span>
             <b>{visible ? amount(actual) : "权限受限"}</b>

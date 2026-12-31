@@ -106,6 +106,8 @@ try {
   await row(2).locator(".studioBar:not(.ghost)").waitFor();
 
   await row(2).locator(".studioName").click();
+  if (await dialog.getByText("特性详情", { exact: true }).isVisible())
+    await page.keyboard.press("Escape");
   assert.deepEqual(errors, []);
   for (const [width, height] of [
     [1280, 720],

@@ -179,6 +179,10 @@ try {
     const row = page
       .locator(".rvRow")
       .filter({ hasText: width === 1280 ? "交付物" : "研发支持" });
+    const search = page.getByLabel("搜索特性或公共投入");
+    await search.fill(width === 1280 ? "交\u200b付物" : "研发\u200b支持");
+    assert.equal(await row.count(), 1);
+    await search.clear();
     await row.locator("summary").click();
     if (width === 1280) {
       assert.match(await row.innerText(), /开发准出/);

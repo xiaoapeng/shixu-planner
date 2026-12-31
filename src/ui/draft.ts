@@ -1,7 +1,8 @@
+import { trimDevelopmentProfile } from "../domain/effort.ts";
+import { samePlanValue } from "../domain/planValue.ts";
+import { dependencySignature } from "../domain/relations.ts";
 import {
-  duration,
   schedule,
-  trimProfile,
   type Calendar,
   type Feature,
   type Project,
@@ -163,8 +164,8 @@ export function draftChanges(
     if (field === "phaseDeadline")
       return (
         (!!phaseIds &&
-          JSON.stringify(edges(before, phaseIds, true)) !==
-            JSON.stringify(edges(after, phaseIds, true))) ||
+          dependencySignature(edges(before, phaseIds, true)) !==
+            dependencySignature(edges(after, phaseIds, true))) ||
         before.phaseDeadline?.id !== after.phaseDeadline?.id ||
         before.phaseDeadline?.advance !== after.phaseDeadline?.advance
       );
@@ -183,15 +184,19 @@ export function draftChanges(
     return fields[field].some((k) => {
       const a = (before as Partial<Task & Feature>)[k];
       const b = (after as Partial<Task & Feature>)[k];
-      if (k === "predecessors" && phaseIds)
+      if (k === "predecessors")
         return (
-          JSON.stringify(edges(before, phaseIds, false)) !==
-          JSON.stringify(edges(after, phaseIds, false))
+          dependencySignature(
+            phaseIds ? edges(before, phaseIds, false) : before.predecessors,
+          ) !==
+          dependencySignature(
+            phaseIds ? edges(after, phaseIds, false) : after.predecessors,
+          )
         );
       if (k === "locked") return !!a !== !!b;
-      if (k === "delivery") return JSON.stringify(a) !== JSON.stringify(b);
-      if (k === "profile" || k === "skills" || k === "predecessors")
-        return JSON.stringify(a ?? []) !== JSON.stringify(b ?? []);
+      if (k === "delivery") return !samePlanValue(a, b);
+      if (k === "profile" || k === "skills")
+        return !samePlanValue(a ?? [], b ?? []);
       return (a ?? "") !== (b ?? "");
     });
   });
@@ -321,16 +326,7 @@ export function taskToSave(
     task.delivery?.repair !== latest?.delivery?.repair ||
     JSON.stringify(task.profile) !== JSON.stringify(latest?.profile)
   ) {
-    const development = task.delivery
-      ? {
-          ...task,
-          delivery: undefined,
-          days: +(task.days - task.delivery.repair).toFixed(2),
-        }
-      : task;
-    saved.profile = trimProfile(
-      task.profile?.slice(0, duration(development)) ?? [],
-    );
+    trimDevelopmentProfile(saved);
   }
   return saved;
 }

@@ -1,4 +1,5 @@
 import { recommendationOrders } from "./recommendOrders.ts";
+import { samePlanValue as same } from "./planValue.ts";
 import {
   baselineNode,
   projectBaseline,
@@ -49,25 +50,6 @@ export function protectedReason(i: Item, today: string) {
     return "开发准出已落入历史或冻结期，请单独调整修复预留";
   if (i.end <= (i.project.freezeUntil ?? "")) return "已冻结";
   return "";
-}
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (
-    !a ||
-    !b ||
-    typeof a !== "object" ||
-    typeof b !== "object" ||
-    Array.isArray(a) !== Array.isArray(b)
-  )
-    return false;
-  const keys = Object.keys(a).filter((k) => Reflect.get(a, k) !== undefined);
-  return (
-    keys.length ===
-      Object.keys(b).filter((k) => Reflect.get(b, k) !== undefined).length &&
-    keys.every(
-      (k) => Object.hasOwn(b, k) && same(Reflect.get(a, k), Reflect.get(b, k)),
-    )
-  );
 }
 function checkEdges(
   before: Data,
@@ -701,6 +683,21 @@ function search(
   };
 }
 
+// The order used to find a solution need not be unique. Only fold strategies
+// together if they make the same adjustments, including downstream work.
+export function sameAdjustments(a: Trial, b: Trial) {
+  if (a === b) return true;
+  if (a.changes.size !== b.changes.size || a.error !== b.error) return false;
+  for (const id of a.changes.keys()) {
+    if (
+      !b.changes.has(id) ||
+      !same(a.model.items.get(id)?.slots, b.model.items.get(id)?.slots)
+    )
+      return false;
+  }
+  return true;
+}
+
 export function compareRecommendations(
   data: Data,
   m: Model,
@@ -723,11 +720,15 @@ export function compareRecommendations(
     date,
     baselines,
   );
+  const variants: Trial[] = [];
   return modes.map((mode) => {
     const r = best(mode);
+    let variant = variants.findIndex((v) => sameAdjustments(v, r));
+    if (variant < 0) variant = variants.push(r) - 1;
     const goal = r.model.items.get(target);
     return {
       mode,
+      variant,
       ids: r.ids,
       error: r.error,
       examined,

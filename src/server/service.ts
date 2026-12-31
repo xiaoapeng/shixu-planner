@@ -1,4 +1,5 @@
 import { textPrefix } from "../domain/names.ts";
+import { samePlanValue } from "../domain/planValue.ts";
 import { adminSession } from "./session.ts";
 import {
   adminDirectory,
@@ -16,6 +17,7 @@ import {
 } from "./ledger.ts";
 import { verifyEffort } from "./effortReview.ts";
 import {
+  containers,
   official,
   validDate,
   hasTreeData,
@@ -511,7 +513,14 @@ export async function handle(
         ).get(b.revision)!;
         const project = frozen.data.projects.find((p) => p.id === b.project);
         check(project, "所选版本不包含当前项目，请选择其他版本。", 404);
+        const owners = new Set<string>();
+        for (const feature of containers(project))
+          for (const task of feature.tasks) owners.add(task.owner);
+        for (const item of project.overheads ?? []) owners.add(item.owner);
         return send({
+          projectOwners: frozen.data.people
+            .filter((person) => owners.has(person.id))
+            .map(({ id, name }) => ({ id, name })),
           data: {
             projects: [project],
             calendar: frozen.data.calendar,
@@ -852,7 +861,7 @@ export async function handle(
         const layouts = new Map(patched.projects.map((p) => [p.id, p.studio]));
         check(
           data.projects.every(
-            (p) => !p.studio || json(p.studio) === json(layouts.get(p.id)),
+            (p) => !p.studio || samePlanValue(p.studio, layouts.get(p.id)),
           ),
           "批修改不能覆盖沉浸排期，请升级客户端后重新读取",
           409,
@@ -907,7 +916,7 @@ export async function handle(
       if (b.restoreDeleted !== undefined) {
         check(op === "save" && b.restoreDeleted === true, "无效的撤销参数");
         check(b.revision === row.revision, "组版本已更新，无法撤销", 409);
-        await restoreGrants(stored, next, members, me, row.revision);
+        await restoreGrants(stored, next, members, me, row.revision, b.data);
         action = "撤销项目删除并恢复原授权";
       }
       if (work && !scenario && !b.restorePlan)
@@ -1020,15 +1029,15 @@ export async function handle(
           }),
         );
       }
-      // A reviewed studio draft may spend midnight in transit or in an
-      // impact dialog. Normal plan edits still support historical entries.
+      // All date-sensitive previews share the original studioDay wire field.
+      // Check at the last point before writing, including time in transit.
       if (b.studioDay !== undefined) {
         check(
           op === "save" &&
             b.studio === true &&
             typeof b.studioDay === "string" &&
             validDate(b.studioDay),
-          "沉浸排期核对日期无效",
+          "排期核对日期无效",
         );
         check(b.studioDay === today(), "日期已更新，请重新试排", 409);
       }

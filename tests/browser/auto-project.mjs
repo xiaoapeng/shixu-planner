@@ -166,7 +166,7 @@ try {
   await btn(dialog, "清空执行项").click();
   assert.ok(await btn(dialog, "预览排期").isDisabled());
   const search = dialog.getByRole("searchbox", { name: "搜索执行项" });
-  await search.fill("车辆控制");
+  await search.fill("车辆\u200b控制");
   await btn(dialog, "全选匹配的执行项").click();
   await search.clear();
   assert.ok(await chooseTask(dialog, upstream).isChecked());

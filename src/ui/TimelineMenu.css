@@ -1,0 +1,74 @@
+.timelineMenuLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+}
+.timelineMenu {
+  position: absolute;
+  width: min(256px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  box-shadow:
+    0 10px 40px #14213c23,
+    0 2px 7px #14213c12;
+  text-align: left;
+  font-size: 14px;
+}
+.timelineMenuTitle {
+  padding: 6px 11px 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.timelineMenuTitle > * {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.timelineMenuTitle small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.timelineMenu button small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.timelineMenu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 35px;
+  border-radius: 6px;
+  padding: 5px 11px;
+  text-align: left;
+}
+.timelineMenu button svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.timelineMenu button[data-section] {
+  margin-top: 9px;
+  position: relative;
+}
+.timelineMenu button[data-section]::before {
+  content: "";
+  position: absolute;
+  inset: -5px 0 auto;
+  border-top: 1px solid var(--line);
+}
+.timelineMenu button:is(:hover, :focus-visible) {
+  background: #eef4ff;
+  color: var(--blue);
+}
+.timelineMenu button:is(:hover, :focus-visible) svg {
+  color: inherit;
+}

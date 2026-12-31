@@ -13,6 +13,48 @@
   justify-content: space-between;
   margin-bottom: 6px;
 }
+.studioReviewToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 34px;
+  font-size: 0.82rem;
+  color: var(--blue);
+}
+.studioReviewToggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.studioPickedTasks {
+  margin: 0 0 8px;
+  padding: 4px 10px;
+  max-height: min(22dvh, 172px);
+  overflow: auto;
+  background: #f3f7ff;
+  border-radius: 8px;
+  font-size: 0.82rem;
+}
+.studioPickedTasks li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 4px;
+}
+.studioPickedTasks small {
+  flex: none;
+  color: var(--muted);
+}
+.studioPickHint {
+  display: none;
+}
+@media (pointer: coarse) {
+  .studioPickHint {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--blue);
+    font-size: 0.8rem;
+  }
+}
 .studioAssign .btn {
   height: 32px;
   padding-inline: 9px;
@@ -22,8 +64,26 @@
   color: var(--muted);
   font-size: 0.79rem;
 }
-.studioAssign .search {
+.studioAssignFilters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 10px 0 4px;
+}
+.studioAssignFilters .search {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+}
+.studioAssignFilters .studioKeep {
+  flex: none;
+  white-space: nowrap;
+  color: var(--blue);
+}
+.studioAssignFilters .studioKeep[aria-pressed="true"] {
+  color: white;
+  background: var(--blue);
+  border-color: var(--blue);
 }
 .studioAssign .search input {
   min-width: 0;
@@ -85,4 +145,58 @@
 }
 .studioAssignPager small {
   margin-right: auto;
+}
+
+.studioAssignRow[data-refit] {
+  background: #f3f7ff;
+  margin-block: 3px;
+}
+.studioReassign {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.studioReassign b {
+  color: var(--alert-text);
+}
+.studioAssignRow[data-refit]:hover {
+  background: #e7efff;
+}
+@media (min-width: 990px) {
+  .studioShell .studioPanel.pick {
+    top: max(62px, calc(50% - 300px));
+    right: 18px;
+    left: auto;
+    width: 400px;
+    max-height: calc(100% - 115px);
+    transform: none;
+  }
+  .studioAssignList {
+    max-height: min(45dvh, 400px);
+  }
+  .studioAssignRow {
+    min-height: 56px;
+  }
+}
+.studioAssignTask {
+  font-size: 14px;
+  font-weight: 650;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-bottom: 6px;
+}
+.studioAssignIdentity .studioCurrent {
+  color: var(--muted);
+  font-size: 11px;
+  margin-inline-start: 6px;
+  font-weight: normal;
+}
+@media (min-width: 990px) {
+  .studioShell .studioPanel.pick.dockLeft {
+    left: 386px;
+    right: auto;
+  }
 }

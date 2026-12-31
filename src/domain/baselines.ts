@@ -1,4 +1,5 @@
 import { splitTitle } from "./names.ts";
+import { samePlanValue } from "./planValue.ts";
 import {
   schedule,
   type Calendar,
@@ -149,9 +150,8 @@ export function deriveBaseline(
           node.task.waitDays === task.waitDays &&
           node.task.waitUnit === task.waitUnit &&
           node.task.rate === task.rate &&
-          JSON.stringify(node.task.profile) === JSON.stringify(task.profile) &&
-          JSON.stringify(node.task.delivery) ===
-            JSON.stringify(task.delivery)) ||
+          samePlanValue(node.task.profile, task.profile) &&
+          samePlanValue(node.task.delivery, task.delivery)) ||
         (children.length === 2 &&
           parent.children.length === 2 &&
           children.every(

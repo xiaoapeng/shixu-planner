@@ -28,33 +28,17 @@ for (const batch of [false, true])
           await row("c").locator(".studioRank").press("ArrowDown");
           await focus();
           await field.fill(value);
-          await btn(batch ? "管理批次" : "单项操作").click();
-          await btn(
-            "清除" + (batch ? "整批" : "本项") + "日期与人选，保留依赖",
-          ).click();
+          await btn("单项操作").click();
+          await btn("清除本项日期与人选，保留依赖").click();
           const data = (await read()).data;
           data.projects[1].rootTasks[0].start = day;
           if (change) data.projects[0].studio.batches = batch ? [] : [["a"]];
           await save(data);
           await rebase();
-          if (!(await btn("预览更改").isEnabled())) {
-            console.log({
-              batch,
-              change,
-              value,
-              blocked: (await dialog.innerText())
-                .split("\n")
-                .filter((t) => t.includes("未完成")),
-            });
-            assert.ok(change);
-            assert.equal((await read()).revision, 3);
-            await btn("关闭操作面板").click();
-            await btn("撤销").click();
-            await rebase();
-          } else {
-            assert.ok(!change);
-            await btn("撤销").click();
-          }
+          // Legacy one-item groups are equivalent to standalone tasks.
+          assert.ok(await btn("预览更改").isEnabled());
+          assert.equal((await read()).revision, 3);
+          await btn("撤销").click();
           await focus();
           const restored = await field.inputValue();
           console.log({ batch, change, value, restored });

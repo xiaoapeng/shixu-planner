@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { reviewProject, trend } from "../src/domain/retrospective.ts";
 import { resourceReport } from "../src/domain/resourceReport.ts";
-import { analyze } from "../src/domain/plan.ts";
+import { analyze, compareDue, dueComparator } from "../src/domain/plan.ts";
 const task = {
   id: "a",
   name: "接口",
@@ -202,4 +202,76 @@ test("复盘 · 实际准出晚于预计交付时，偏差按最新可交付日�
   assert.equal(dates.expected, "2026-03-10");
   assert.equal(dates.forecast, "2026-03-16");
   assert.equal(dates.delta, 4);
+});
+
+test("复盘 · 重叠的准出、交付和项目偏差共用本次基线日历", () => {
+  const base = structuredClone(data);
+  const project = base.projects[0];
+  project.overheads = [];
+  const starts = [
+    ["2026-03-02", "2027-03-01"],
+    ["2026-03-03", "2027-03-02"],
+    ["2027-03-03", "2026-03-02"],
+    ["2026-03-04", "2026-03-04"],
+  ];
+  project.rootTasks = starts.map(([start], i) => ({
+    ...task,
+    id: "t" + i,
+    start,
+  }));
+  const current = structuredClone(base);
+  const now = current.projects[0];
+  for (const [i, t] of now.rootTasks.entries()) t.start = starts[i][1];
+  now.review = { actual: "2027-03-01" };
+  const calendar = { "2026-08-01": true, "2026-08-03": false };
+  let reads = 0;
+  base.calendar = {
+    ...calendar,
+    get "2026-08-01"() {
+      reads++;
+      return calendar["2026-08-01"];
+    },
+  };
+  for (const work of [true, false]) {
+    calendar["2026-08-01"] = work;
+    const r = reviewProject(current, "p", [], base);
+    assert.equal(reads, 1);
+    reads = 0;
+    for (const row of r.rows) {
+      for (const date of [row.release, row.delivery]) {
+        assert.equal(
+          date.delta,
+          compareDue(date.baseline, date.due, calendar).delta,
+        );
+      }
+    }
+    assert.deepEqual(
+      r.eta,
+      compareDue(project.to, now.review.actual, calendar),
+    );
+  }
+});
+
+test("复盘 · 年界、闰日和休息日偏差与单项一致，保留提前、零工作日及缺失日期", () => {
+  const calendar = {
+    "2099-12-31": false,
+    "2000-01-01": true,
+    "2028-02-29": false,
+    "2028-03-04": true,
+  };
+  const dates = [
+    undefined,
+    "",
+    "2000-01-01",
+    "2000-01-02",
+    "2028-02-28",
+    "2028-02-29",
+    "2028-03-04",
+    "2099-12-30",
+    "2099-12-31",
+  ];
+  const compare = dueComparator(calendar);
+  for (const from of dates)
+    for (const to of dates)
+      assert.deepEqual(compare(from, to), compareDue(from, to, calendar));
 });

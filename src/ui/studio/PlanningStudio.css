@@ -136,6 +136,30 @@ dialog.planningStudio {
   font-size: 12px;
   margin-top: 3px;
 }
+.studioSummary .studioTrialHeading,
+.studioSummary .studioTrialDates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studioTrialHeading > span,
+.studioTrialDates > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studioTrialHeading button {
+  flex: none;
+  color: var(--blue);
+  font-size: 13px;
+  min-height: 24px;
+}
+.studioTrialHeading button:hover {
+  text-decoration: underline;
+}
+.studioTrialDates > span:last-child {
+  flex: none;
+  color: var(--muted);
+}
 .studioOps {
   flex-shrink: 0;
 }
@@ -248,13 +272,45 @@ dialog.planningStudio {
   margin-bottom: 10px;
   color: var(--alert-text);
 }
+.studioPanelBody .studioRelated {
+  background: var(--bg);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.studioRelated > b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--alert-text);
+}
+.studioBatchImpact {
+  color: var(--ink);
+  margin-block: 6px;
+  padding-block-end: 6px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.6;
+}
 .studioPanelBody > .studioFlex {
   margin: 12px 0;
 }
+.studioPanel:is(.fixed, .effort) .studioPanelBody,
 .studioForm {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.studioPanel:is(.fixed, .effort) .studioPanelBody {
+  padding: 0;
+}
+/* Give native date fields a real scroll boundary above the actions. */
+.studioFixedFields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
+  padding: 16px 20px;
 }
 .studioForm label {
   display: grid;
@@ -268,8 +324,33 @@ dialog.planningStudio {
   width: 100%;
   color: var(--ink);
 }
-.studioForm > :not(label) {
+.studioFixedFields > :not(label) {
   grid-column: 1/-1;
+  margin-bottom: 0;
+}
+.studioEffortFields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.studioEffortFields input {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.studioEffortResult {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.studioEffortResult p {
+  margin: 0;
+}
+.studioEffortResult strong {
+  color: var(--ink);
+}
+.studioForm .studioActions {
+  position: static;
+  flex: none;
+  padding: 12px 20px;
 }
 .studioActions {
   justify-content: flex-end;
@@ -284,7 +365,7 @@ dialog.planningStudio {
   margin-right: auto;
   font-size: 13px;
 }
-.studioListBtn,
+.studioRiskItem,
 .studioPair,
 .studioDiff,
 .studioFeature {
@@ -313,6 +394,77 @@ dialog.planningStudio {
   text-align: left;
   white-space: normal;
   display: block;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  padding: 8px 4px;
+  border-radius: 6px;
+}
+.studioRiskItem {
+  padding: 4px 0;
+}
+.studioRiskItem:first-child {
+  border-top: none;
+}
+.studioRiskHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studioListBtn svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 6px;
+  color: var(--blue);
+}
+.studioReasonToggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: #edf4ff;
+  color: var(--blue);
+}
+.studioReasonToggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.studioReasonToggle:hover {
+  background: #dfebff;
+}
+.studioRiskItem .studioRelationBrowser,
+.studioInherited .studioRelationBrowser {
+  height: clamp(150px, 40dvh, 310px);
+}
+.studioReasonScroll {
+  max-height: min(242px, 40dvh);
+  overflow: auto;
+}
+.studioInherited {
+  margin-top: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.studioInherited .link {
+  display: block;
+  min-height: 36px;
+  color: var(--blue);
+}
+.studioReasonList {
+  font-size: 13px;
+  margin: 0;
+  padding: 0 6px 0 36px;
+  line-height: 1.5;
+}
+.studioReasonList li {
+  padding-block: 5px;
+}
+.studioReasonList li::marker {
+  color: var(--muted);
 }
 .studioListBtn:not(:disabled):hover,
 .studioFeature:hover {
@@ -331,6 +483,42 @@ dialog.planningStudio {
 }
 .studioDiff div {
   color: #1e56b2;
+}
+.studioReviewSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: #08725a;
+}
+.studioReviewSummary strong {
+  color: var(--alert-text);
+}
+.studioPendingShift {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #eff5ff;
+  color: #1e56b2;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.studioPendingShift div {
+  color: var(--muted);
+  margin-top: 4px;
+}
+.studioExistingRisks {
+  font-size: 13px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-bottom: 4px;
+}
+.studioExistingRisks summary {
+  cursor: pointer;
+  padding-block: 8px;
+}
+.studioExistingRisks > div {
+  margin-block: 6px;
 }
 @media (max-width: 950px) {
   .studioTop,
@@ -398,7 +586,13 @@ dialog.planningStudio {
   .studioActions {
     bottom: -12px;
   }
-  .studioForm {
+  .studioFixedFields,
+  .studioForm .studioActions {
+    padding: 12px;
+  }
+}
+@media (max-width: 499px) {
+  .studioFixedFields {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -448,6 +642,13 @@ dialog.planningStudio {
 
 /* On a short landscape screen keep the board, capacity and actions together. */
 @media (max-height: 465px) {
+  .studioFixedFields {
+    gap: 8px 12px;
+    padding-block: 8px;
+  }
+  .studioForm .studioActions {
+    padding-block: 8px;
+  }
   .studioMain {
     overflow-y: auto;
   }
@@ -628,5 +829,54 @@ dialog.planningStudio {
   }
   .studioTools:has(.studioZoom) {
     padding-inline: 3px;
+  }
+}
+
+.studioStatus button {
+  color: var(--alert-text);
+}
+.studioOps input[data-proposed] {
+  border-color: #709af9;
+  background: #f4f8ff;
+}
+@media (min-width: 980px) {
+  .studioOps:has(input[type="date"])::before {
+    content: "开始日期";
+    color: var(--muted);
+    font-size: 13px;
+    order: -1;
+    padding-left: 10px;
+    margin-left: 3px;
+    border-left: 1px solid var(--line);
+  }
+  .studioOps > [data-placement] {
+    order: -2;
+  }
+}
+.studioQuick {
+  display: none;
+}
+@media (min-width: 980px) {
+  .studioBottom .studioSummary {
+    margin-right: auto;
+  }
+  .studioQuick {
+    display: flex;
+    gap: 6px;
+    flex: none;
+  }
+  .studioOps[data-group]:has(input[type="date"])::before {
+    content: "整组开始日期";
+  }
+  .studioOps:not([data-group])::before {
+    border: 0;
+  }
+  .studioBottom .studioJoin {
+    display: none;
+  }
+}
+@media (min-width: 1240px) {
+  .studioBottom .studioJoin {
+    display: flex;
   }
 }

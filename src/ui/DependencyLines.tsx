@@ -29,6 +29,9 @@ export function DependencyLines({
     const matrix = svg.current!.parentElement!;
     const { graph, dates, rows } = plan;
     const panel = matrix.parentElement;
+    // Schedule supplies a new x on each render, including folds and filters.
+    // Index only after encountering a dependency, and only for this layout.
+    let markers: Map<string, HTMLElement> | undefined;
     let active: string | undefined;
     let redraw: (() => void) | undefined;
     const scroll = () => redraw?.();
@@ -50,49 +53,52 @@ export function DependencyLines({
         set((previous) => (previous.length ? [] : previous));
         return;
       }
+      const lineage = graph.lineage(id);
       const links = [
         ...graph.rules(id),
         ...(marker?.relPhase ? (graph.outgoing.get(id) ?? []) : []),
-        ...graph.lineage(id).flatMap((n) => graph.outgoing.get(n.id) ?? []),
+        ...lineage.flatMap((n) => graph.outgoing.get(n.id) ?? []),
       ];
       if (!links.length) {
         set([]);
         return;
       }
-      const visible = new Map(
-        Array.from(
-          matrix.querySelectorAll<HTMLElement>(markerSelector),
-          (el) => [el.dataset.relRow ?? el.dataset.relPhase!, el],
-        ),
-      );
-      function point(node: string, start: boolean, release = false) {
-        const row = visible.get(node);
-        const d = dates.get(node);
-        const day = start ? d?.first : release ? d?.release : d?.due;
-        // dateWindow maps out-of-range dates to a column boundary. Check
-        // the actual dates before calculating the start or finish offset.
-        if (!row || !day || day < first || day > last) return;
-        const event = graph.nodes.get(node)?.task?.mode === "event";
-        const px =
-          x(day) +
-          (visibleDay(day) ? (event ? size / 2 : start ? 0 : size) : 0);
-        // Expanded groups span several tasks. Their date range runs along
-        // the top edge, not through the middle task.
-        const bracket = row.querySelector<HTMLElement>(".bracket");
-        const bounds =
-          bracket?.getClientRects()[0] ?? row.getBoundingClientRect();
-        return {
-          x: px,
-          y:
-            bounds.top -
-            svg.current!.getBoundingClientRect().top +
-            bounds.height / 2,
-        };
+      if (!markers) {
+        markers = new Map();
+        for (const el of matrix.querySelectorAll<HTMLElement>(markerSelector))
+          markers.set(el.dataset.relRow ?? el.dataset.relPhase!, el);
       }
+      const visible = markers;
       function draw() {
+        // Shared endpoints need measuring just once per draw. Phase markers
+        // stick to the header, so never carry coordinates across scrolls.
+        const centers = new Map<string, number>();
+        let origin: number | undefined;
+        function point(node: string, start: boolean, release = false) {
+          const row = visible.get(node);
+          const d = dates.get(node);
+          const day = start ? d?.first : release ? d?.release : d?.due;
+          // dateWindow maps out-of-range dates to a column boundary.
+          if (!row || !day || day < first || day > last) return;
+          const event = graph.nodes.get(node)?.task?.mode === "event";
+          const px =
+            x(day) +
+            (visibleDay(day) ? (event ? size / 2 : start ? 0 : size) : 0);
+          let y = centers.get(node);
+          if (y === undefined) {
+            // Expanded groups place the range along the top bracket.
+            const bracket = row.querySelector<HTMLElement>(".bracket");
+            const bounds =
+              bracket?.getClientRects()[0] ?? row.getBoundingClientRect();
+            origin ??= svg.current!.getBoundingClientRect().top;
+            y = bounds.top - origin + bounds.height / 2;
+            centers.set(node, y);
+          }
+          return { x: px, y };
+        }
         set(
           links.flatMap((r) => {
-            const target = graph.lineage(id).some((n) => n.id === r.target.id)
+            const target = lineage.some((n) => n.id === r.target.id)
               ? id
               : r.target.id;
             const a = point(
@@ -158,7 +164,11 @@ export function DependencyLines({
     };
     const focus = (e: Event) => select(markerOf(e.target) ?? hovered());
     const leave = () => select(focused());
-    const blur = () => select(hovered());
+    const blur = (e: FocusEvent) => {
+      // Focus moving between rows is followed by focusin. Do not draw the
+      // stationary mouse's row in between or scan the whole matrix for it.
+      if (!markerOf(e.relatedTarget)) select(hovered());
+    };
     const keyboard = focused();
     select(
       keyboard && keyboard === selected.current

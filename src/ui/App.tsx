@@ -1,5 +1,6 @@
 "use client";
 import { confirmDiscard } from "./discard";
+import { guardButtonRepeats } from "./shortcuts";
 import { useSessionGuard } from "./SessionGuard";
 import { useSessionNavigation } from "./SignOut";
 import {
@@ -9,7 +10,7 @@ import {
 } from "../domain/execution";
 import { MyTasks } from "./MyTasks";
 import { ImpactDialog, type Review } from "./Impact";
-import { protectionError } from "../domain/protection";
+import { protectionError, sameRedoProtections } from "../domain/protection";
 import { dependencyChanges } from "../domain/dependencies";
 import { reconcileStudio } from "../domain/studioReconcile";
 import React, { useEffect, useState, useRef, useMemo } from "react";
@@ -61,9 +62,11 @@ import {
   useUndo,
   usePopupEscape,
   type Popup,
+  type ConflictOrigin,
   type View,
   type Ctx,
   type DraftRecovery,
+  type PlanChange,
   type Filter,
   type Scale,
 } from "./common";
@@ -327,27 +330,39 @@ function ProjectHead() {
               <span>基线管理</span>
             </button>
           )}
-          {s.studio && p.id && view === "时间轴" && (
-            <button
-              className="btn projectAction decisionTrigger studioEntry"
-              aria-label="沉浸排期"
-              title="沉浸排期"
-              onClick={() => open("studio", p.id)}
+          {p.id && ((s.studio && view === "时间轴") || s.planning) && (
+            <div
+              role="group"
+              aria-label="排期助手"
+              className={
+                "planActions" +
+                (s.studio && view === "时间轴" ? " withStudio" : "")
+              }
             >
-              <ChartGantt />
-              <span>沉浸排期</span>
-            </button>
-          )}
-          {s.planning && p.id && (
-            <button
-              className="btn projectAction decisionTrigger"
-              aria-label="排期工具"
-              title="排期工具"
-              onClick={() => open("decisions")}
-            >
-              <Workflow />
-              <span>排期工具</span>
-            </button>
+              {s.studio && view === "时间轴" && (
+                <button
+                  className="btn projectAction decisionTrigger studioEntry"
+                  aria-label="沉浸排期"
+                  title="排期助手 · 沉浸排期"
+                  onClick={() => open("studio", p.id)}
+                >
+                  <ChartGantt />
+                  <span>排期助手</span>
+                </button>
+              )}
+              {s.planning && (
+                <button
+                  className="btn projectAction decisionTrigger morePlanning"
+                  aria-label="排期工具"
+                  title="排期工具"
+                  onClick={() => open("decisions")}
+                >
+                  <ChevronDown className="planChevron" />
+                  <Workflow className="planToolsIcon" />
+                  <span>排期工具</span>
+                </button>
+              )}
+            </div>
           )}
           {p.id && (
             <button
@@ -407,37 +422,8 @@ type SavedStep = {
   data: Data;
   direction: "undo" | "redo";
   canRepeat: boolean;
+  previewDay?: string;
 };
-
-// A second save must never replay a grant change, a protected decision or
-// an execution event. Only ordinary plan edits may be repeated after undo.
-function protectedState(data: Data) {
-  return JSON.stringify([
-    data.people.map((person) => person.id),
-    data.projects.map((project) => [
-      project.id,
-      project.review,
-      project.freezeUntil,
-      containers(project).flatMap((feature) =>
-        feature.tasks
-          .filter(
-            (t) =>
-              t.locked ||
-              t.actual ||
-              t.delivery?.actual ||
-              t.delivery?.repairing,
-          )
-          .map((t) => [
-            t.id,
-            t.locked,
-            t.actual,
-            t.delivery?.actual,
-            t.delivery?.repairing,
-          ]),
-      ),
-    ]),
-  ]);
-}
 
 // A notification expiring should not re-render the whole plan. Read the
 // live undo step here so a newer version can still remove a stale action.
@@ -494,6 +480,12 @@ export default function App() {
     [focus, highlight] = useState(""),
     [full, fuller] = useState(false);
   const clearFocus = React.useCallback(() => highlight(""), []);
+  const [conflictDay, setConflictDay] = useState("");
+  const conflictReturn = useRef<{
+    index: number;
+    path: string;
+    modal: Popup;
+  } | null>(null);
   const busy = useRef(false),
     epoch = useRef(0),
     toast = useRef<((text: string) => void) | null>(null),
@@ -626,6 +618,8 @@ export default function App() {
   }
   function receive(x: State) {
     if (x.id !== now.current?.id || x.me.id !== now.current?.me.id) {
+      conflictReturn.current = null;
+      setConflictDay("");
       // A poll may have started in the old group while the picker was loading.
       cancelPoll();
       pendingRefresh.current = false;
@@ -700,6 +694,7 @@ export default function App() {
     setQuery("");
     setFilter({});
     highlight("");
+    setConflictDay("");
     setAnchor("");
     setScale("日");
   }
@@ -861,6 +856,14 @@ export default function App() {
         const id = resolveProject(s.data.projects, route.project);
         if (id !== p.id) project(id);
         showView(route.view);
+        const saved = conflictReturn.current;
+        conflictReturn.current = null;
+        if (
+          saved &&
+          saved.index === target &&
+          saved.path === location.pathname + location.search
+        )
+          setModal(saved.modal);
         return;
       }
     } catch {
@@ -887,6 +890,7 @@ export default function App() {
       window.removeEventListener("beforeunload", beforeUnload);
     };
   }, []);
+  useEffect(guardButtonRepeats, []);
   const boot = React.useEffectEvent(() => {
     swap(localStorage.getItem("sx-unit") === "months");
     void init();
@@ -1114,23 +1118,23 @@ export default function App() {
       if (superseded()) return false;
       receive(updated);
       prev(null);
-      if (input.op !== "logEffort") setModal({ kind: "" });
+      // The ledger stays open and shows its dated receipt in place.
+      if (input.op === "logEffort") return true;
+      setModal({ kind: "" });
       notify(
         input.op === "verifyEffort"
           ? "已核对项目实际投入"
-          : input.op === "logEffort"
-            ? "已确认实际投入 · " + input.days + " 人日"
-            : input.op === "transition"
-              ? transitions[input.step] + " · " + input.day
-              : input.op === "bind"
-                ? input.account
-                  ? "已关联，已有任务自动同步"
-                  : "已解除账号关联"
-                : input.op === "accept"
-                  ? "已验收 · 实际完成 " + input.actual
-                  : input.status === "review"
-                    ? "已申请完成，等待验收"
-                    : "执行反馈已更新",
+          : input.op === "transition"
+            ? transitions[input.step] + " · " + input.day
+            : input.op === "bind"
+              ? input.account
+                ? "已关联，已有任务自动同步"
+                : "已解除账号关联"
+              : input.op === "accept"
+                ? "已验收 · 实际完成 " + input.actual
+                : input.status === "review"
+                  ? "已申请完成，等待验收"
+                  : "执行反馈已更新",
       );
       return true;
     } catch (e) {
@@ -1149,7 +1153,7 @@ export default function App() {
     }
   }
   const change = async (
-    action: string,
+    command: PlanChange,
     mutate: (data: Data) => void,
     keep = false,
     operation?: "undo" | "redo" | "publish" | "snapshot" | "restore",
@@ -1166,6 +1170,15 @@ export default function App() {
     let cascade: [string, string][] | undefined;
     let sent: { data: Data; action: string; writeId: string } | undefined;
     let reversible = false;
+    let checkedDay = typeof command === "string" ? undefined : command.previewDay;
+    const checkDay = () => {
+      if (checkedDay === undefined || checkedDay === today()) return;
+      if (operation === "redo") {
+        prev(null);
+        throw Error("日期已更新，原排期无法重做，请重新试排。");
+      }
+      throw Error("日期已更新，请重新计算");
+    };
     const stepAfterSave = (latest: State): SavedStep | null => {
       if (
         !reversible ||
@@ -1178,13 +1191,17 @@ export default function App() {
         rev: latest.revision,
         data: s.data,
         direction: operation === "undo" ? "redo" : "undo",
+        // Undo restores the saved plan without applying a preview. Carry
+        // its calculation day through undo, including a late confirmation.
+        previewDay: operation === "undo" ? previous?.previewDay : checkedDay,
         canRepeat:
           (!operation || operation === "redo") &&
-          protectedState(s.data) === protectedState(latest.data),
+          sameRedoProtections(s.data, latest.data),
       };
     };
     try {
-      const submittedDay = modal.kind === "studio" ? day : today();
+      let action = typeof command === "string" ? command : command.action;
+      const submittedDay = checkedDay ?? today();
       // While offline even the first verification can fail. A manual
       // retry must check the original revision before replaying a mutation.
       if (uncertain.current.length || recovery?.hasPendingWrite) {
@@ -1197,17 +1214,23 @@ export default function App() {
         // The earlier request can still win the race after this read.
         // Keep its submitted draft until the revision actually changes.
       }
+      if (operation === "redo") checkDay();
       const data = structuredClone(s.data);
       setSaveError("");
       mutate(data);
       if (!operation && s.studio) reconcileStudio(s.data, data);
       const checkImpact =
         !operation || operation === "restore" || operation === "redo";
-      let reviewed = false;
       if (checkImpact) {
+        // Existing protections block the edit. Only new protections can
+        // warrant a warning about losing the ability to undo it.
+        const checkProtection = () => {
+          const blocked = protectionError(s.data, data);
+          if (blocked) throw Error(blocked);
+        };
+        checkProtection();
         const { issues, overruns } = dependencyChanges(s.data, data);
         if (issues.length || overruns.length) {
-          reviewed = true;
           const selection = await new Promise<Map<string, string> | null>(
             (resolve) =>
               showReview({
@@ -1225,9 +1248,11 @@ export default function App() {
             return false;
           }
           if (selection.size) {
+            checkedDay = submittedDay;
             cascade = Array.from(selection);
             action = applyReviewedCascade(data, selection, action);
             if (s.studio) reconcileStudio(s.data, data);
+            checkProtection();
           }
         }
       }
@@ -1306,10 +1331,9 @@ export default function App() {
             ? "恢复组数据"
             : action,
       };
-      // An empty cascade selection still commits the original proposed dates.
-      // Check after every confirmation, including the protection warning.
-      if ((reviewed || modal.kind === "studio") && submittedDay !== today())
-        throw Error("日期已更新，请重新计算");
+      // Check the same plans here and on arrival. Opening the review alone
+      // doesn't turn a manual edit into a date-dependent calculation.
+      checkDay();
       const request =
         operation === "publish"
           ? api("publish", { ...record, data })
@@ -1317,7 +1341,7 @@ export default function App() {
             ? api("snapshot", record)
             : api("save", {
                 ...writer,
-                ...(modal.kind === "studio" ? { studioDay: submittedDay } : {}),
+                studioDay: checkedDay,
                 ...(operation === "restore" ? { restorePlan: true } : {}),
                 ...(restoreDeleted ? { restoreDeleted: true } : {}),
                 group: s.id,
@@ -1431,20 +1455,35 @@ export default function App() {
       flushRefresh();
     }
   };
-  async function jump(id: string, date?: string) {
+  async function jump(id: string, date?: string, origin?: ConflictOrigin) {
     if (busy.current || (calendarDirty && !(await leaveCalendar()))) return;
     const i = m.items.get(id);
     if (!i) return;
+    if (
+      origin &&
+      position.current !== null &&
+      (view !== "时间轴" || p.id !== i.project.id)
+    ) {
+      conflictReturn.current = {
+        index: position.current,
+        path: location.pathname + location.search,
+        modal: { ...modal, origin },
+      };
+    }
     project(i.project.id);
     showView("时间轴");
+    if (origin) setConflictDay(origin.day);
     highlight(id);
     const d = date || i.start || i.project.from;
     setAnchor(add(d, -((week(d) + 6) % 7)));
   }
   function replay() {
     if (!step) return;
+    const action = step.direction === "undo" ? "撤销上次修改" : "重做上次修改";
     void change(
-      step.direction === "undo" ? "撤销上次修改" : "重做上次修改",
+      step.direction === "redo" && step.previewDay
+        ? { action, previewDay: step.previewDay }
+        : action,
       (d) => Object.assign(d, structuredClone(step.data)),
       false,
       step.direction,
@@ -1471,6 +1510,10 @@ export default function App() {
     workAction,
     notify,
     jump,
+    locateTask: (id) => {
+      setConflictDay("");
+      highlight(id);
+    },
     setView,
     project,
     selectGroup,
@@ -1493,6 +1536,7 @@ export default function App() {
     scale,
     setScale,
     focus,
+    conflictDay,
     clearFocus,
     full,
     toggleFull: () => fuller(!full),

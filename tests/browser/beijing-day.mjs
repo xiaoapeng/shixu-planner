@@ -125,6 +125,11 @@ try {
     (await api("read")).work.ledger.find((row) => row.task === "et0").day,
     "2026-12-20",
   );
+  assert.equal(await date(typing).inputValue(), "2026-12-20");
+  assert.match(
+    await typing.locator(".workLedger").innerText(),
+    /已确认 2026-12-20.*0.65 人日/,
+  );
   await ledger.close();
   console.log(
     "BB05 北京时间零点更新交期状态、今日刻度、今日线和逾期筛选，保留草稿",

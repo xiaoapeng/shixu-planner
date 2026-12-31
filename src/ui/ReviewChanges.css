@@ -1,0 +1,436 @@
+.rvPeople,
+.rvPeopleBody,
+.rvFeatureChanges {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.rvPeopleBody {
+  padding-top: 10px;
+}
+.rvManpowerSum {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: #f5f8fd;
+  border-radius: 10px;
+  padding: 16px 0;
+}
+.rvManpowerSum > div {
+  display: flex;
+  align-content: start;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  padding: 0 clamp(14px, 2vw, 32px);
+}
+.rvManpowerSum > div + div {
+  border-left: 1px solid var(--edge);
+}
+.rvManpowerSum span {
+  color: #4c617e;
+  width: 100%;
+  font-size: 13px;
+}
+.rvManpowerSum strong,
+.rvManpowerSum b {
+  font-size: clamp(20px, 2vw, 28px);
+  line-height: 1.35;
+  letter-spacing: -0.025em;
+}
+.rvManpowerSum > div:nth-child(2) strong {
+  color: var(--blue);
+}
+.rvManpowerSum i {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: #e5ebf4;
+  margin: 5px 0 0;
+}
+.rvManpowerSum i > i {
+  margin: 0;
+  background: #97a8c4;
+}
+.rvManpowerSum > div:nth-child(2) i > i {
+  background: var(--blue);
+}
+.rvDiff[data-sign="1"] {
+  color: #ad4b14;
+}
+.rvDiff[data-sign="-1"] {
+  color: #007861;
+}
+.rvDiff[data-sign="0"] {
+  color: var(--muted);
+  font-weight: 500;
+}
+.rvDrivers,
+.rvPeopleScope,
+.rvCompareFilters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 21px;
+}
+.rvDrivers {
+  font-size: 13px;
+  color: #425778;
+}
+.rvDrivers b {
+  margin-left: 3px;
+}
+.rvPeopleDetail,
+.rvPerson,
+.rvFeatureChange,
+.rvOverhead {
+  min-width: 0;
+}
+.rvPeopleDetail summary,
+.rvFeatureChanges summary {
+  cursor: pointer;
+  list-style: none;
+}
+.rvPeopleDetail summary::-webkit-details-marker,
+.rvFeatureChanges summary::-webkit-details-marker {
+  display: none;
+}
+.rvExpand {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 1px 6px;
+  align-items: center;
+  color: var(--blue);
+  text-align: left;
+}
+.rvExpand small {
+  grid-column: 2;
+}
+.rvExpand svg {
+  transition: transform 0.15s;
+}
+details[open] > summary.rvExpand > svg,
+details[open] > summary > .rvExpand > svg {
+  transform: rotate(90deg);
+}
+.rvPeopleDetail > summary,
+.rvOverhead > summary {
+  min-height: 32px;
+  width: fit-content;
+}
+.rvCapacityPlot {
+  display: flex;
+  min-width: 0;
+  overflow: auto;
+  gap: 3px;
+  font-size: 13px;
+  padding: 3px 0;
+}
+.rvCapacityPlot .rvPeriod {
+  flex: 1 0 95px;
+  display: grid;
+  grid-template-columns: 1fr;
+  min-width: max-content;
+  gap: 6px;
+  padding: 6px;
+  color: var(--muted);
+  border-radius: 7px;
+}
+.rvCapacityPlot .rvPeriod:hover,
+.rvCapacityPlot .rvPeriod[aria-pressed="true"] {
+  background: #f0f5ff;
+  color: var(--blue);
+}
+.rvCapacityPlot .rvPeriod:focus-visible {
+  outline-offset: -3px;
+}
+.rvPairBars {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: 3px;
+  height: 92px;
+  border-bottom: 1px solid var(--edge);
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0 22px,
+    #e8edf6 22px 23px
+  );
+}
+.rvPairBars i {
+  background: #a3b2cb;
+  width: min(26%, 40px);
+  border-radius: 3px 3px 0 0;
+}
+.rvPairBars i + i {
+  background: #356ded;
+}
+.rvPeople .rvLegend span:last-child:before {
+  background: #356ded;
+}
+.rvPeople .rvLegend span:first-child:before {
+  background: #a3b2cb;
+}
+.rvPeople .btn[aria-pressed="true"] {
+  border-color: #abc6f9;
+  background: #eff5ff;
+  color: #205ac7;
+}
+.rvFeatureChanges {
+  border-block: 1px solid var(--edge);
+  padding: 18px 0;
+}
+.rvCompareFilters {
+  gap: 6px;
+}
+.rvCompareFilters button {
+  padding: 6px 10px;
+  font-size: 13px;
+  color: #455c7b;
+  border-radius: 6px;
+  background: #f5f7fa;
+}
+.rvCompareFilters button:hover,
+.rvCompareFilters button[aria-pressed="true"] {
+  color: #164cbe;
+  background: #e9f1ff;
+}
+.rvCompareFilters button[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px #b4cafa;
+}
+.rvFeatureGrid,
+.rvPersonGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 11px 12px;
+  align-items: center;
+  text-align: right;
+}
+.rvCompareHead {
+  color: var(--muted);
+  background: #f6f8fc;
+  font-size: 13px;
+  padding-block: 7px;
+}
+.rvCompareHead span:first-child {
+  text-align: left;
+  padding-left: 24px;
+}
+.rvPersonGrid em,
+.rvFeatureGrid em {
+  display: none;
+}
+.rvPerson summary:hover,
+.rvFeatureChange summary:hover {
+  background: #f7faff;
+}
+.rvPerson[open],
+.rvFeatureChange[open] {
+  background: #f6f9ff;
+}
+.rvPerson,
+.rvFeatureChange {
+  border-bottom: 1px solid var(--line);
+}
+.rvPerson .studioRelationBrowser {
+  height: clamp(230px, 55dvh, 510px);
+  margin: 0 6px 10px;
+}
+.rvPerson .studioRelationRows {
+  overscroll-behavior: auto;
+}
+.rvPerson .studioRelationPager {
+  flex-wrap: wrap;
+}
+.rvFeatureGrid small {
+  font-size: 12px;
+  display: block;
+}
+.rvFeatureGrid .rvReasons {
+  color: #3265ac;
+}
+.rvWorkList {
+  padding: 0 12px 12px 36px;
+  color: #415676;
+  font-size: 13px;
+}
+.rvWorkList > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) 1fr 1fr;
+  gap: 12px;
+  align-items: center;
+  padding-block: 6px;
+}
+.rvWorkList > div + div {
+  border-top: 1px solid var(--line);
+}
+.rvMemberPaths {
+  display: grid;
+  gap: 4px;
+}
+.rvMemberPaths small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.rvMemberPaths strong {
+  white-space: nowrap;
+}
+.rvFeatureChange .rvWorkList > div {
+  grid-template-columns: 66px minmax(0, 2fr) minmax(0, 1fr) 1.5fr 1.5fr;
+}
+.rvNoResults {
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.rvMore {
+  margin-top: 10px;
+}
+.retrospective .rvCards.compared {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rvCards.compared > div:first-child {
+  background: #ecf8f5;
+}
+.rvCards.compared > div:nth-child(2) {
+  background: #f5f8fc;
+}
+.rvPeopleScope {
+  gap: 4px 12px;
+}
+.rvFeatureChanges .rvSearch,
+.rvPeople .rvSearch {
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .rvManpowerSum {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+  }
+  .rvManpowerSum > div {
+    padding: 0;
+    display: grid;
+    gap: 3px;
+  }
+  .rvManpowerSum > div + div {
+    padding-left: 12px;
+  }
+  .rvManpowerSum > div:first-child {
+    padding-right: 12px;
+  }
+  .rvManpowerSum > div:last-child {
+    display: flex;
+    gap: 4px 8px;
+    grid-column: 1/-1;
+    border: 0;
+    border-top: 1px solid var(--edge);
+    padding: 9px 0 0;
+    margin-top: 10px;
+  }
+  .rvManpowerSum > div:last-child span {
+    width: auto;
+  }
+  .rvManpowerSum strong,
+  .rvManpowerSum b {
+    font-size: 17px;
+  }
+  .rvManpowerSum > div > small {
+    align-self: end;
+  }
+  .rvManpowerSum i {
+    align-self: end;
+  }
+  .rvFeatureGrid,
+  .rvPersonGrid {
+    padding: 10px 4px;
+    gap: 5px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    font-size: 13px;
+    text-align: left;
+  }
+  .rvFeatureGrid em,
+  .rvPersonGrid em {
+    display: block;
+    font-size: 12px;
+    font-style: normal;
+    color: var(--muted);
+  }
+  .rvCompareHead {
+    display: none;
+  }
+  .rvExpand {
+    grid-column: 1/-1;
+    font-size: 14px;
+  }
+  .rvFeatureGrid > span:last-child,
+  .rvPersonGrid > b {
+    text-align: right;
+  }
+  .rvWorkList {
+    padding: 0 6px 12px;
+  }
+  .rvWorkList > div,
+  .rvFeatureChange .rvWorkList > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    align-items: start;
+  }
+  .rvWorkList > div > :first-child,
+  .rvFeatureChange .rvWorkList > div > b,
+  .rvFeatureChange .rvWorkList > div > :last-child {
+    grid-column: 1/-1;
+  }
+  .rvCompareFilters button {
+    padding: 8px;
+    font-size: 12px;
+  }
+  .rvDrivers {
+    column-gap: 12px;
+  }
+  .rvPeopleDetail > summary,
+  .rvOverhead > summary {
+    min-height: 40px;
+  }
+  .retrospective .rvCards.compared {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rvCards.compared > div:last-child {
+    grid-column: 1/-1;
+  }
+}
+
+.rvComponents {
+  width: 100%;
+}
+.rvWorkAmount {
+  display: flex;
+  gap: 2px 9px;
+  flex-wrap: wrap;
+}
+.rvWorkAmount span {
+  white-space: nowrap;
+}
+.rvPanHelp {
+  display: none;
+}
+.rvOverhead > .rvFeatureGrid .rvExpand > b {
+  grid-column: 2;
+}
+.rvOverhead > .rvFeatureGrid {
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .rvPanHelp {
+    display: inline;
+  }
+  .rvManpowerSum > div:not(:last-child) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr auto;
+  }
+  .rvManpowerSum .rvComponents {
+    font-size: 12px;
+    align-self: start;
+  }
+}

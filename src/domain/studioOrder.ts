@@ -1,4 +1,11 @@
-import type { Data, Project, StudioLayout, Task, Predecessor } from "./plan.ts";
+import {
+  workdayCounter,
+  type Data,
+  type Project,
+  type StudioLayout,
+  type Task,
+  type Predecessor,
+} from "./plan.ts";
 import { dependencyGraph, type Graph } from "./relations.ts";
 import { fixedStudioDays } from "./studioCalendar.ts";
 import { indexTree } from "./tree.ts";
@@ -75,7 +82,12 @@ function orderedLeaves(graph: Graph, p: Project) {
     .map((node) => node.id);
 }
 
-function checkFixed(task: Task, item: Fixed, data: Data) {
+function checkFixed(
+  task: Task,
+  item: Fixed,
+  data: Data,
+  workdays?: ReturnType<typeof workdayCounter>,
+) {
   return (
     task.owner &&
     !task.mode &&
@@ -83,13 +95,18 @@ function checkFixed(task: Task, item: Fixed, data: Data) {
     !task.profile &&
     task.start === item.from &&
     task.rate === item.rate &&
-    task.days === fixedStudioDays(item.from, item.to, item.rate, data.calendar)
+    task.days ===
+      fixedStudioDays(item.from, item.to, item.rate, data.calendar, workdays)
   );
 }
 
 // Only adjacent members of the same original batch can stay together.
 // Later entries replace earlier membership when a range is regrouped.
-function regroup(tasks: Map<string, Task>, layout: StudioLayout) {
+function regroup(
+  tasks: Map<string, Task>,
+  layout: StudioLayout,
+  legacy = false,
+) {
   const tags = new Map<string, string[]>();
   for (const group of layout.batches)
     for (const id of group) tags.set(id, group);
@@ -115,6 +132,8 @@ function regroup(tasks: Map<string, Task>, layout: StudioLayout) {
     result.batches.at(-1)!.push(id);
     previous = task;
   }
+  if (!legacy)
+    result.batches = result.batches.filter((group) => group.length > 1);
   return result;
 }
 
@@ -123,40 +142,51 @@ export function normalizeStudio(
   data: Data,
   project: Project,
   shared?: Graph,
+  legacy = false,
 ): StudioLayout {
   const tasks = taskMap(project);
   const wanted = priority(project, tasks);
-  // If neither tasks nor summaries have outgoing dependencies, external
-  // prerequisites can all finish before this project's first ranked leaf.
-  // A shared walk may delay those prerequisites just because of project order.
-  const ordered = shared && orderedLeaves(shared, project);
-  const order =
-    shared &&
-    ordered &&
-    ((ordered.length === wanted.length &&
-      ordered.every((id, i) => wanted[i] === id)) ||
-      !shared.order.some(
+  let order = wanted;
+  if (!shared) {
+    order = orderedLeaves(
+      dependencyGraph(replace(data, project).projects, wanted),
+      project,
+    );
+  } else {
+    // Group priority can delay an external prerequisite behind another
+    // project. Recheck differences with only this project's leaves ranked.
+    const ordered = orderedLeaves(shared, project);
+    if (
+      (ordered.length !== wanted.length ||
+        ordered.some((id, i) => wanted[i] !== id)) &&
+      shared.order.some(
         (n) => n.project.id === project.id && shared.outgoing.has(n.id),
-      ))
-      ? wanted
-      : orderedLeaves(
-          dependencyGraph(replace(data, project).projects, wanted),
-          project,
-        );
-  const fixed = (project.studio?.fixed ?? []).filter((item) => {
+      )
+    )
+      order = shared.rankLeaves(wanted);
+  }
+  // Calendar edits can mutate the same object between normalization passes.
+  const reservations = project.studio?.fixed ?? [];
+  const workdays =
+    reservations.length > 1 ? workdayCounter(data.calendar) : undefined;
+  const fixed = reservations.filter((item) => {
     const task = tasks.get(item.id);
     try {
-      return task && checkFixed(task, item, data);
+      return task && checkFixed(task, item, data, workdays);
     } catch {
       // A calendar change can leave the original period with no workdays.
       return false;
     }
   });
-  return regroup(tasks, {
-    order,
-    fixed,
-    batches: project.studio?.batches ?? [],
-  });
+  return regroup(
+    tasks,
+    {
+      order,
+      fixed,
+      batches: project.studio?.batches ?? [],
+    },
+    legacy,
+  );
 }
 
 export function studioRanges(
@@ -176,23 +206,32 @@ export function studioRanges(
   return ranges;
 }
 
-function edit(data: Data, projectId: string) {
+function edit(data: Data, projectId: string, prepared?: StudioLayout) {
   const p = projectOf(data, projectId);
   const tasks = taskMap(p);
-  const layout = normalizeStudio(data, p);
+  const layout = prepared
+    ? { ...prepared, batches: prepared.batches.slice() }
+    : normalizeStudio(data, p);
   const batch = (id: string) => layout.batches.find((g) => g.includes(id));
   const finish = (project = p) =>
     replace(data, { ...project, studio: regroup(tasks, layout) });
   return { p, tasks, layout, batch, finish };
 }
 
-/** Call after assignees and schedule status have been set on the draft. */
+/** Reuse a normalized draft layout only if priority, links and fixed tasks are unchanged. */
 export function groupStudioTasks(
   data: Data,
   projectId: string,
   ids: readonly string[],
+  prepared?: StudioLayout,
 ) {
-  const { tasks, layout, finish } = edit(data, projectId);
+  const { tasks, layout, finish } = edit(
+    data,
+    projectId,
+    prepared && prepared === projectOf(data, projectId).studio
+      ? prepared
+      : undefined,
+  );
   if (!ids.length) throw Error("请先选择执行项");
   const fixed = new Set(layout.fixed.map((item) => item.id));
   for (const id of ids) {
@@ -211,13 +250,25 @@ export function splitStudioBatch(
   mode: "one" | "all" | "detach" = "one",
   intent?: StudioOrderIntent,
 ) {
-  const { layout, batch, finish } = edit(data, projectId);
+  const { tasks, layout, batch, finish } = edit(data, projectId);
   const current = batch(id);
-  checkMembers(intent, current);
-  if (!current) throw Error("当前执行项不在批次中");
-  if (mode === "detach") current.splice(current.indexOf(id), 1);
-  else if (mode === "all") layout.batches.push(...current.map((i) => [i]));
-  else layout.batches.push([id]);
+  checkMembers(intent, id, current);
+  if (!current) {
+    // A legacy draft could detach a one-item batch after assignment.
+    // Its result is already present only for the same independent task.
+    const task = requireTask(tasks, id);
+    if (
+      intent?.source.length === 1 &&
+      task.owner &&
+      !task.mode &&
+      !layout.fixed.some((f) => f.id === id)
+    )
+      return data;
+    throw Error("当前执行项不在批次中");
+  }
+  // A gap splits both sides automatically. A lone remainder is independent.
+  if (mode === "all") layout.batches.splice(layout.batches.indexOf(current), 1);
+  else current.splice(current.indexOf(id), 1);
   return finish();
 }
 
@@ -231,12 +282,23 @@ export function mergeStudioBatches(
   const { tasks, layout, batch, finish } = edit(data, projectId);
   const a = batch(id);
   const b = batch(nextId);
-  checkMembers(intent, a, b);
-  if (!a || !b || a === b) throw Error("请选两个不同批次");
-  const ranges = studioRanges(layout.order, [...a, ...b]);
-  if (ranges.length !== 1) throw Error("只能合并相邻批次");
+  checkMembers(intent, id, a, nextId, b);
+  if (id === nextId || (a && a === b)) throw Error("请选择不同的任务或分组");
   const left = requireTask(tasks, id);
   const right = requireTask(tasks, nextId);
+  if (
+    !left.owner ||
+    !right.owner ||
+    left.mode ||
+    right.mode ||
+    layout.fixed.some((f) => f.id === id || f.id === nextId)
+  )
+    throw Error("请先选择已分配负责人且没有固定投入的任务");
+  const ranges = studioRanges(layout.order, [
+    ...(a ?? [id]),
+    ...(b ?? [nextId]),
+  ]);
+  if (ranges.length !== 1) throw Error("只能合并相邻批次");
   if (left.owner !== right.owner) throw Error("请先统一两个批次的负责人");
   if (!!left.start !== !!right.start)
     throw Error("已排期和未排期的任务不能合并成一批");
@@ -277,25 +339,60 @@ export function studioOrderIntent(
   };
 }
 
-function sameMembers(expected: string[], actual?: string[]) {
-  if (expected.length !== (actual?.length ?? 0)) return false;
+function sameMembers(expected: string[], id?: string, actual?: string[]) {
+  if (!Array.isArray(expected)) return false;
+  // Pre-existing drafts can name a standalone task as a one-item batch.
+  if (!actual)
+    return (
+      expected.length === 0 ||
+      (!!id && expected.length === 1 && expected[0] === id)
+    );
+  if (expected.length !== actual.length) return false;
   const ids = new Set(expected);
-  return !actual || actual.every((id) => ids.has(id));
+  return actual.every((member) => ids.has(member));
 }
 
 type StudioOrderIntent = ReturnType<typeof studioOrderIntent>;
 function checkMembers(
-  intent?: StudioOrderIntent,
+  intent: StudioOrderIntent | undefined,
+  id: string,
   src?: string[],
+  target?: string,
   dest?: string[],
 ) {
   if (
     intent &&
     (typeof intent.after !== "boolean" ||
-      !sameMembers(intent.source, src) ||
-      !sameMembers(intent.destination, dest))
+      !sameMembers(intent.source, id, src) ||
+      !sameMembers(intent.destination, target, dest))
   )
     throw Error("批次成员已变化，请核对最新批次后重新选择");
+}
+
+// Project a validated drag onto an order without editing tasks or bookings.
+// Membership is fixed by the intent, but a peer may have reordered the block.
+export function priorityShift(
+  order: string[],
+  id: string,
+  targetId: string,
+  { source, destination, after }: StudioOrderIntent,
+) {
+  const internal = source.includes(targetId);
+  function start(key: string, group: string[]) {
+    if (internal || group.length < 2) return order.indexOf(key);
+    const members = new Set(group);
+    return order.findIndex((row) => members.has(row));
+  }
+  const from = start(id, source);
+  const to = start(targetId, destination);
+  const count = internal ? 1 : source.length || 1;
+  const width = internal ? 1 : destination.length || 1;
+  const insert = to - (from < to ? count : 0) + (after ? width : 0);
+  if (from === insert) return;
+  const next = order.slice();
+  const moving = next.splice(from, count);
+  next.splice(insert, 0, ...moving);
+  return { order: next, moving, from, insert };
 }
 
 /** Move a complete batch past another row, or reorder a single batch internally. */
@@ -305,37 +402,44 @@ export function moveStudioPriority(
   id: string,
   targetId: string,
   intent?: StudioOrderIntent,
+  prepared?: StudioLayout,
+  dependents?: (ids: string[]) => Set<string>,
 ) {
-  const { p, tasks, layout, batch, finish } = edit(data, projectId);
+  const { p, tasks, layout, batch, finish } = edit(data, projectId, prepared);
   requireTask(tasks, id);
   requireTask(tasks, targetId);
   if (id === targetId) return data;
-  const src = batch(id);
-  const dest = batch(targetId);
-  checkMembers(intent, src, dest);
-  const moving = src && src !== dest ? src : [id];
-  const target = dest && dest !== src ? dest : [targetId];
-  const from = layout.order.indexOf(moving[0]);
-  layout.order.splice(from, moving.length);
-  const to = layout.order.indexOf(target[0]);
-  const after = intent?.after ?? from <= to;
-  const insert = to + (after ? target.length : 0);
-  if (insert === from) return data;
-  layout.order.splice(insert, 0, ...moving);
-  // edit() has already validated the entire dependency graph. Without an
-  // incoming rule on a leaf or any ancestor, every local order is valid.
+  if (intent) checkMembers(intent, id, batch(id), targetId, batch(targetId));
+  const shift = priorityShift(
+    layout.order,
+    id,
+    targetId,
+    intent ?? studioOrderIntent(layout, id, targetId),
+  );
+  if (!shift) return data;
+  // The normalized order was valid before removing the block. Only the
+  // two blocks passing each other can now violate a dependency. Follow the
+  // full graph through summaries and external projects in either direction.
   if (
-    !p.features.some((f) => f.predecessors?.length) &&
-    ![...tasks.values()].some((t) => t.predecessors?.length)
-  )
-    return finish();
-  const graph = dependencyGraph(data.projects, layout.order);
-  const checked = orderedLeaves(graph, p);
-  const conflict = layout.order.find((item, i) => checked[i] !== item);
-  if (conflict)
-    throw Error(
-      "「" + studioTaskLabel(p, conflict) + "」的前置执行项必须排在它前面",
-    );
+    p.features.some((f) => f.predecessors?.length) ||
+    [...tasks.values()].some((t) => t.predecessors?.length)
+  ) {
+    const { moving, from, insert } = shift;
+    const crossed =
+      from < insert
+        ? shift.order.slice(from, insert)
+        : layout.order.slice(insert, from);
+    const delayed = from < insert ? moving : crossed;
+    const advanced = from < insert ? crossed : moving;
+    const successors = dependents ?? dependencyGraph(data.projects).successors;
+    const downstream = successors(delayed);
+    const conflict = advanced.find((item) => downstream.has(item));
+    if (conflict)
+      throw Error(
+        "「" + studioTaskLabel(p, conflict) + "」的前置执行项必须排在它前面",
+      );
+  }
+  layout.order = shift.order;
   return finish();
 }
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { GitCompareArrows } from "lucide-react";
 import { projectBaseline } from "../domain/baselines";
 import { indexTree } from "../domain/tree";
+import { labelSearchKey } from "../domain/names";
 import { reviewProject } from "../domain/retrospective";
 import { Dialog, usePlan } from "./common";
 import {
@@ -47,9 +48,10 @@ function ProjectBaselines() {
   if (choose && canChange)
     return <HistoryPicker close={() => showPicker(false)} />;
   const rows = report.rows.filter((row) => !(row.item ?? row.old)?.overhead);
-  const shown = rows.filter((row) =>
-    row.name.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const term = labelSearchKey(query);
+  const shown = term
+    ? rows.filter((row) => labelSearchKey(row.name).includes(term))
+    : rows;
   return (
     <Dialog title="项目基线管理" close={() => open()} wide>
       <div className="reviewForm blManager">

@@ -11,12 +11,14 @@ for (const width of [1480, 920, 880, 768, 680])
       await page.setViewportSize({ width, height: 820 });
       const rest = dialog.getByLabel("休息日");
       const bar = row("a").locator(".studioBar");
+      // A resize can move the bar between two geometry reads. Let the
+      // browser wait for a stable, hittable bar before the press.
+      await bar.hover();
       const r = await bar.boundingBox();
       const date = dialog.locator('[data-studio-day="2027-01-12"]');
       const t = await date.boundingBox();
       const x = t.x + t.width / 2,
         y = r.y + r.height / 2;
-      await page.mouse.move(r.x + r.width / 2, y);
       await page.mouse.down();
       await page.mouse.move(x, y, { steps: 6 });
       const frame = () =>
@@ -27,6 +29,7 @@ for (const width of [1480, 920, 880, 768, 680])
             ),
         );
       await frame();
+      await dialog.locator("[data-gesture-active]").first().waitFor();
       for (
         let i = 0;
         i < 60 && !(await rest.evaluate((e) => e === document.activeElement));

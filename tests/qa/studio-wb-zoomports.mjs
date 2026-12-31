@@ -73,6 +73,13 @@ for (const end of ["2027-02-02", "2027-02-28", "2027-03-01"]) {
             if (rest || ![0, 6].includes(new Date(d).getUTCDay())) days.push(d);
           const inDay = (x, d) => {
             const i = days.filter((day) => day < d).length;
+            // Hidden dates retain their exact logical boundary. At either
+            // outer edge, the drawn tip must touch it without clipping.
+            if (!days.includes(d) && (i === 0 || i === days.length)) {
+              const half = 4 * Math.min(1, state.cell / 17);
+              const target = i === 0 ? half : i * state.cell - half;
+              return Math.abs(x - target) < 0.1;
+            }
             return (
               x >= i * state.cell - 0.1 &&
               x <= (i + Number(days.includes(d))) * state.cell + 0.1

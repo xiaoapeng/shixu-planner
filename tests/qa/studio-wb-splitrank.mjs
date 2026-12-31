@@ -15,7 +15,7 @@ for (const restoreA of [false, true])
       };
       await shift("2027-01-06");
       await btn("管理批次").click();
-      await btn("全部拆为单项").click();
+      await btn("解散").click();
       if (restoreA) await shift("2027-01-04");
       for (const key of ["ArrowDown", "ArrowUp"])
         await row("c").locator(".studioRank").press(key);

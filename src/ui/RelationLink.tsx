@@ -4,22 +4,24 @@ import { FeatureLink } from "./FeaturePeek";
 import { ArrowUpRight } from "lucide-react";
 
 type Deadline = ReturnType<Graph["deadlines"]>[number];
+type Distinguish = (node: Source) => string | undefined;
 
 export function DeadlineLink({
   deadline,
+  distinguish,
   inspect,
 }: {
   deadline: Deadline;
+  distinguish?: Distinguish;
   inspect?: Inspect;
 }) {
   return (
     <RelationLink
       inspect={inspect}
+      distinguish={distinguish}
       node={deadline.target}
       predecessor={null}
-      name={
-        "阶段截止 · " + deadline.source.project.name + " / " + deadline.name
-      }
+      name={"阶段截止 · " + (distinguish?.(deadline.source) ?? deadline.path)}
       text={
         deadline.advance
           ? "提前 " + deadline.advance + " 工作日"
@@ -38,6 +40,7 @@ export type Inspect = (
 ) => void;
 export function RelationLink({
   feature,
+  distinguish,
   node,
   predecessor,
   name,
@@ -46,6 +49,7 @@ export function RelationLink({
   inspect,
 }: {
   feature?: Source;
+  distinguish?: Distinguish;
   node: Node;
   predecessor: string | null;
   name: string;
@@ -55,11 +59,14 @@ export function RelationLink({
 }) {
   const { s } = usePlan();
   const editable = s.me.manager || s.me.projects.includes(node.project.id);
-  const action = "在「" + node.name + "」" + (editable ? "修改" : "查看");
+  const target = distinguish?.(node) ?? node.name;
+  const action = "在「" + target + "」" + (editable ? "修改" : "查看");
   const info = (
     <>
       {feature ? (
-        <FeatureLink node={feature}>{name}</FeatureLink>
+        <FeatureLink node={feature} path={distinguish?.(feature)}>
+          {name}
+        </FeatureLink>
       ) : (
         <b>{name}</b>
       )}
@@ -87,7 +94,7 @@ export function RelationLink({
           {!editable && "只读"}
         </button>
       ) : (
-        <small>设置于「{node.name}」</small>
+        <small>设置于「{target}」</small>
       )}
     </div>
   );

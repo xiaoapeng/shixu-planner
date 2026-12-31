@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { studio } from "./studio-wb-fixture.mjs";
-const large = !!process.env.STUDIO_WHEEL_GRID;
-const widths = large
-  ? [
-      320, 350, 375, 389, 390, 414, 430, 510, 540, 620, 680, 681, 720, 768, 844,
-      920, 921, 980, 1024, 1166, 1181, 1280, 1440, 1920,
-    ]
-  : [390, 510, 880, 1280, 1440];
+const narrow = process.env.STUDIO_WHEEL_NARROW === "1";
+const large = narrow || !!process.env.STUDIO_WHEEL_GRID;
+const widths = narrow
+  ? [320, 350, 375]
+  : large
+    ? [
+        320, 350, 375, 389, 390, 414, 430, 510, 540, 620, 680, 681, 720, 768,
+        844, 920, 921, 980, 1024, 1166, 1181, 1280, 1440, 1920,
+      ]
+    : [390, 510, 880, 1280, 1440];
 const failures = [];
 await studio(
   (p, data) => {
@@ -67,13 +70,18 @@ await studio(
         await dialog.getByLabel("休息日").setChecked(rest);
         await wait();
         for (const position of large ? [0, 0.37, 0.72, 1] : [0.72]) {
-          for (const ratio of large
-            ? [0.04, 0.17, 0.33, 0.48, 0.58, 0.71, 0.84, 0.95]
-            : [0.17, 0.33, 0.58, 0.71, 0.84]) {
+          for (const ratio of narrow
+            ? [0.04, 0.5, 0.95]
+            : large
+              ? [0.04, 0.17, 0.33, 0.48, 0.58, 0.71, 0.84, 0.95]
+              : [0.17, 0.33, 0.58, 0.71, 0.84]) {
             if (
               (await at(0)).first !== "2027-01-01" ||
               (await at(0)).last !== "2027-01-31"
             ) {
+              // Navigation preserves the custom wheel scale. Leave it via
+              // the full range first so each case starts at a natural month.
+              await btn("全局").click();
               await btn("下月").click();
               const month = dialog.getByLabel("排期月份");
               if ((await month.inputValue()) !== "2027-01")
@@ -101,12 +109,12 @@ await studio(
               y = Math.floor(rect.y);
             const before = await at(x);
             assert.ok(before.date);
-            if (Math.floor(rect.plot / before.cell) < 4) {
+            if (!narrow && Math.floor(rect.plot / before.cell) < 4) {
               skipped++;
               continue;
             }
             await page.mouse.move(x, y);
-            await page.mouse.wheel(0, -90);
+            await page.mouse.wheel(0, narrow ? 90 : -90);
             await page.waitForFunction(
               () => {
                 const el = document.querySelector("[data-axis-ruler]");
@@ -123,12 +131,31 @@ await studio(
             n++;
             // The browser dispatches clicks according to hit testing. Report
             // fractional geometry separately and bound the discrepancy.
-            for (const state of [before, after]) {
+            for (const state of narrow && !after.hit
+              ? [before]
+              : [before, after]) {
               assert.ok(state.hit);
               if (state.hit !== state.date)
                 assert.ok(state.edge < 1, JSON.stringify(state));
             }
-            if (before.hit !== after.hit) {
+            if (narrow && !after.hit) {
+              const [from, to] = await axis.evaluate((el, x) => {
+                const interval = document
+                  .elementFromPoint(
+                    x,
+                    Math.floor(el.getBoundingClientRect().bottom - 13),
+                  )
+                  ?.closest("[data-studio-zoom]");
+                return [
+                  interval?.dataset.studioZoom,
+                  interval?.dataset.intervalEnd,
+                ];
+              }, x);
+              assert.ok(
+                from <= before.hit && to >= before.hit,
+                JSON.stringify({ width, x, from, to, before }),
+              );
+            } else if (before.hit !== after.hit) {
               const f = {
                 width,
                 rest,
@@ -150,6 +177,10 @@ await studio(
     }
     assert.equal((await read()).revision, initial.revision);
     assert.ok(await btn("预览更改").isDisabled());
+    assert.ok(
+      n >= (narrow ? 72 : large ? 256 : 10),
+      JSON.stringify({ n, skipped }),
+    );
     assert.equal(failures.length, 0);
   },
 );

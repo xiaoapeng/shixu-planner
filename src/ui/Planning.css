@@ -464,3 +464,34 @@ dialog.wide:has(.trial) {
     overflow-wrap: anywhere;
   }
 }
+.planActions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.planActions .morePlanning .planChevron {
+  display: none;
+}
+@media (min-width: 681px) {
+  .projectHeading .planActions.withStudio .studioEntry:has(+ .morePlanning) {
+    border-radius: 9px 0 0 9px;
+  }
+  .projectHeading .planActions.withStudio .morePlanning {
+    padding-inline: 7px;
+    border-radius: 0 9px 9px 0;
+    border-left: 0;
+  }
+  .planActions.withStudio .morePlanning .planChevron {
+    display: block;
+  }
+  .planActions.withStudio .morePlanning :is(span, .planToolsIcon) {
+    display: none;
+  }
+}
+.decisions .autoPlanEntry.secondaryPlan {
+  border-color: var(--line);
+  background: white;
+}
+.secondaryPlan h3 {
+  font-size: 15px;
+}

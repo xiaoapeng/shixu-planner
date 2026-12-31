@@ -1,5 +1,7 @@
 import { studio } from "./studio-wb-fixture.mjs";
 import assert from "node:assert/strict";
+const outside = [];
+const back = !!process.env.STUDIO_RACE_RETURN;
 for (const mode of ["fixed", "locked", "removed"])
   await studio(
     (p) => {
@@ -14,7 +16,8 @@ for (const mode of ["fixed", "locked", "removed"])
     async ({ btn, row, page, save, read, dialog }) => {
       await row("a").locator(".studioBar").press("ArrowRight");
       await btn("预览更改").click();
-      await btn("确认保存").click();
+      if (back) await btn("确认保存").press("Enter");
+      else await btn("确认保存").click();
       const impact = page.locator(".impact");
       await impact.waitFor();
       const shift = btn("保存并顺延 1 项", page);
@@ -28,8 +31,39 @@ for (const mode of ["fixed", "locked", "removed"])
       if (mode === "removed") delete b.predecessors;
       await save(latest.data);
       const remote = await read();
-      await shift.click();
-      await impact.waitFor({ state: "hidden" });
+      if (back) {
+        await page.keyboard.press("Escape");
+        await impact.waitFor({ state: "hidden" });
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await btn("核对新版本").waitFor({ timeout: 5000 });
+        await page.evaluate(
+          () =>
+            new Promise((r) =>
+              requestAnimationFrame(() => requestAnimationFrame(r)),
+            ),
+        );
+        const status = await dialog.evaluate((el) => ({
+          inside: el.contains(document.activeElement),
+          active: document.activeElement.tagName,
+          name: document.activeElement.ariaLabel,
+        }));
+        await page.keyboard.press(
+          process.env.WB_ENGINE === "webkit" ? "Alt+Tab" : "Tab",
+        );
+        const next = await page.evaluate(
+          () =>
+            document.activeElement.ariaLabel ||
+            document.activeElement.innerText?.slice(0, 20),
+        );
+        console.log(JSON.stringify({ mode, status, next }));
+        if (!status.inside) outside.push(mode);
+        assert.deepEqual((await read()).data, remote.data);
+        await btn("周").click();
+        await btn("全局").click();
+      } else {
+        await shift.click();
+        await impact.waitFor({ state: "hidden" });
+      }
       await btn("核对新版本").click();
       assert.deepEqual((await read()).data, remote.data);
       await btn("重算并核对").click();
@@ -51,3 +85,5 @@ for (const mode of ["fixed", "locked", "removed"])
       console.log(mode, "重算后保留后项", next.rootTasks[1].start);
     },
   );
+
+assert.deepEqual(outside, []);

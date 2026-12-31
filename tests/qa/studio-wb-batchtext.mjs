@@ -11,7 +11,7 @@ for (const mode of history
       const names = {
         distinct: ["开发", "测试", "联调", "上线"],
         list: ["开发、联调", "测试", "开发", "联调、测试"],
-        slash: ["开发 / 联调", "开发", "联调", "上线"],
+        slash: ["开发 / 联调", "测试", "开发", "联调 / 测试"],
         none: ["无", "测试", "联调", "上线"],
       }[mode];
       p.rootTasks.forEach((t, i) =>
@@ -41,23 +41,15 @@ for (const mode of history
         : {
             order: [..."abcd"],
             fixed: [],
-            batches:
-              mode === "none" || mode === "slash" ? [["a"]] : [["a", "b"]],
+            batches: [["a", "b"]],
           };
     },
     async ({ page, dialog, row, btn, read, openStudio }) => {
       const before = await read();
-      for (const id of before.data.projects[0].studio.batches[0]) {
-        await row(id).locator(".studioName").click();
-        await btn("管理批次").click();
-        await btn("移出批次，保留人选和日期").click();
-      }
-      if (mode === "slash") {
-        for (const id of ["b", "c"]) {
-          await row(id).locator(".studioPick").click();
-          await btn("分给周宁").click();
-        }
-      } else if (mode !== "none") {
+      await row("a").locator(".studioName").click();
+      await btn("管理批次").click();
+      await btn("解散").click();
+      if (mode !== "none") {
         await row(history ? "e" : "c")
           .locator(".studioPick")
           .click();
@@ -88,13 +80,7 @@ for (const mode of history
       );
       assert.deepEqual(
         latest.data.projects[0].studio.batches,
-        history
-          ? [["e", "c", "d"]]
-          : mode === "none"
-            ? []
-            : mode === "slash"
-              ? [["b"], ["c"]]
-              : [["c", "d"]],
+        history ? [["e", "c", "d"]] : mode === "none" ? [] : [["c", "d"]],
       );
       if (history) {
         await btn("退出沉浸排期").click();

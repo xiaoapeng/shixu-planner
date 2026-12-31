@@ -1,5 +1,6 @@
-import { textPrefix } from "../domain/names";
+import { labelSearchKey, textPrefix } from "../domain/names";
 import { ScheduleReading } from "./ScheduleReading";
+import { TimelineMenu } from "./TimelineMenu";
 import { TaskPath } from "./TaskPath";
 import { GapButton, useScheduleGaps } from "./ScheduleGaps";
 import { useScheduleDivider } from "./ScheduleDivider";
@@ -12,7 +13,12 @@ import {
   type BaselineNode,
 } from "../domain/baselines";
 import { reserved } from "../domain/delivery";
-import { releasedCapacityLabels, taskMeasure, taskOwner } from "./taskLabels";
+import {
+  milestoneCaptions,
+  releasedCapacityLabels,
+  taskMeasure,
+  taskOwner,
+} from "./taskLabels";
 import { canSeeExecution } from "./Binding";
 import { executionLabel } from "../domain/execution";
 import "./FeatureModes.css";
@@ -20,6 +26,7 @@ import { indexTree, taskList, type TreeNode } from "../domain/tree";
 import { outline, pathOf } from "../domain/treeActions";
 import { useHierarchy } from "./Hierarchy";
 import { RestToggle, TimeRuler, useTimeline, ZoomButtons } from "./Timeline";
+import { readZoom, restoreSpan, writeZoom } from "./zoomPreferences";
 import {
   delivery,
   dateWindow,
@@ -428,16 +435,17 @@ function useRowDialog(scroll: React.RefObject<HTMLDivElement | null>) {
     previous: Element | null;
   } | null>(null);
   function openRow(
-    event: React.MouseEvent<HTMLElement>,
+    event: { currentTarget: HTMLElement },
     kind: string,
     id: string,
     sub?: string,
+    at?: string,
   ) {
     if (saving) return;
     const entry = event.currentTarget.closest("button");
     if (entry?.closest("[data-rel-row]"))
       returnToRow.current = { entry, view, previous: document.activeElement };
-    open(kind, id, sub);
+    open(kind, id, sub, at);
   }
   React.useLayoutEffect(() => {
     if (modal.kind) return;
@@ -490,10 +498,10 @@ export function Schedule() {
     change,
     jump,
     anchor,
-    spanDays,
+    spanDays: activeDays,
     showRest,
     setAnchor,
-    scale,
+    scale: activeScale,
     setScale,
     query,
     setQuery,
@@ -503,6 +511,7 @@ export function Schedule() {
     full,
     toggleFull,
     focus,
+    conflictDay,
     clearFocus,
     notify,
     undo,
@@ -547,8 +556,9 @@ export function Schedule() {
       name: string;
       placing: boolean;
     } | null>(null);
+  const term = labelSearchKey(query);
   const [fold, foldSet] =
-    query.trim() || Object.keys(filter).length
+    term || Object.keys(filter).length
       ? ([searchFold, setSearchFold] as const)
       : ([normalFold, setNormalFold] as const);
   useEffect(() => {
@@ -615,8 +625,22 @@ export function Schedule() {
     end = locked ? p.to : extent.end;
   const projectDays = diff(end, start) + 1;
   const period = { first: start, count: projectDays };
+  // This component is keyed by account, group and project. An explicit
+  // jump to a task takes precedence over the saved initial view.
+  const [preferred] = useState(() => {
+    const level = readZoom(s.me.id, "schedule");
+    return typeof level === "number"
+      ? restoreSpan(start, level, showRest ? null : s.data.calendar, projectDays)
+      : level;
+  });
+  const initial =
+    !anchor && !activeDays && activeScale === "日" ? preferred : undefined;
+  const scale = typeof initial === "string" ? initial : activeScale;
+  const spanDays = typeof initial === "object" ? initial.count : activeDays;
   const requested = spanDays
-    ? { first: anchor, count: spanDays }
+    ? typeof initial === "object"
+      ? initial
+      : { first: anchor, count: spanDays }
     : scale === "全局"
       ? { first: start, count: projectDays }
       : scale === "月"
@@ -643,9 +667,13 @@ export function Schedule() {
   const breaks = useScheduleGaps(span, displayItems, now, baseline);
   const axis = useTimeline(
     scroll,
+    "schedule",
     span,
-    (next) => {
-      if (next.first === start && next.count === projectDays) preset("全局");
+    (next, restored) => {
+      if (restored) {
+        setAnchor(anchor, activeDays);
+        setScale(activeScale);
+      } else if (next.first === start && next.count === projectDays) preset("全局");
       else navigate(next);
     },
     projectDays,
@@ -720,6 +748,7 @@ export function Schedule() {
   }
   const warning = (t: Task) => warnings(t).at(0);
   const hierarchy = useMemo(() => indexTree(p), [p]);
+  const savedMarks = useMemo(() => milestoneCaptions(p.marks), [p.marks]);
   function ancestors(id: string) {
     const reveal = new Set<string>();
     for (let n = hierarchy.byId.get(id); n; n = hierarchy.byId.get(n.parentId))
@@ -762,22 +791,20 @@ export function Schedule() {
   const dragEnabled = edit && columns > 0 && !overview;
   const conflict = displayed.filter((i) => m.errors.has(i.task.id));
   const pending = list.filter((i) => !i.start && i.task.mode !== "unknown");
-  const term = query.trim().toLowerCase();
   const hasFilters = !!Object.keys(filter).length;
   function matchName(n: TreeNode) {
     if (!term) return true;
     const value = n.task ?? n.feature!;
-    return [
-      n.name,
-      n.kind,
-      value.description,
-      n.task?.role,
-      n.task?.skills?.map((k) => k.name).join(" "),
-      value.owner && m.memberNames.get(value.owner),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(term);
+    return labelSearchKey(
+      [
+        n.name,
+        n.kind,
+        value.description,
+        n.task?.role,
+        n.task?.skills?.map((k) => k.name).join(" "),
+        value.owner && m.memberNames.get(value.owner),
+      ].join(" "),
+    ).includes(term);
   }
   // Count matching descendants even when their parent is folded.
   const textMatches = term
@@ -786,10 +813,11 @@ export function Schedule() {
   const matchText = ({ task, overhead }: Item) =>
     !textMatches ||
     (overhead
-      ? ["公共投入", task.name, task.role, m.memberNames.get(task.owner)]
-          .join(" ")
-          .toLowerCase()
-          .includes(term)
+      ? labelSearchKey(
+          ["公共投入", task.name, task.role, m.memberNames.get(task.owner)].join(
+            " ",
+          ),
+        ).includes(term)
       : textMatches.has(task.id));
   const fact = (i: Item) =>
     scheduleRow(
@@ -912,7 +940,7 @@ export function Schedule() {
             m.memberNames.get(task.owner) +
             " 有 " +
             n +
-            " 个工作日超载，点击「人力冲突」查看详情",
+            " 个工作日超载，点击「本项目冲突」查看详情",
         );
       if (ok && (result.start > right || result.end < first))
         navigate(
@@ -927,7 +955,8 @@ export function Schedule() {
   function saveMarker(kind: MarkerKind, item: Mark, date: string) {
     if (!edit || date === item.date) return;
     const label = kind === "phase" ? "阶段开始日" : "里程碑";
-    change(label + " · " + item.name + " · " + date, (data) => {
+    const name = kind === "mark" ? savedMarks.get(item.id)!.short : item.name;
+    change(label + " · " + name + " · " + date, (data) => {
       const project = data.projects.find((a) => a.id === p.id)!;
       const entries = kind === "phase" ? project.phases : project.marks;
       entries.find((v) => v.id === item.id)!.date = date;
@@ -963,6 +992,10 @@ export function Schedule() {
       if (touch) axis.touch(e);
       return;
     }
+    const sourceName =
+      source.kind === "mark"
+        ? savedMarks.get(source.item.id)!.short
+        : source.item.name;
     const el = e.currentTarget,
       track = scroll.current!,
       side = left.current!,
@@ -1003,7 +1036,7 @@ export function Schedule() {
       const base = {
         kind: source.kind,
         id: source.item.id,
-        name: source.item.name,
+        name: sourceName,
         x,
         y,
       };
@@ -1180,8 +1213,7 @@ export function Schedule() {
             placing: !actual,
             x: origin,
             y: py,
-            name:
-              source.item.name + (start ? " · 从 " + md(start) + " 起选" : ""),
+            name: sourceName + (start ? " · 从 " + md(start) + " 起选" : ""),
           });
         },
         move: onMove,
@@ -1221,8 +1253,10 @@ export function Schedule() {
   }, [focus, clearFocus]);
 
   function step(n: number) {
-    if (!spanDays && scale === "月") setAnchor(monthSpan(first, n).first);
-    else if (!spanDays && scale === "日")
+    if (!spanDays && scale === "月") {
+      setScale("月");
+      setAnchor(monthSpan(first, n).first);
+    } else if (!spanDays && scale === "日")
       setAnchor(shiftSpan(span, 7 * n).first);
     else navigate(shiftSpan(span, n * Math.max(1, Math.floor(count / 2))));
   }
@@ -1354,6 +1388,16 @@ export function Schedule() {
       bar(item, shown[k + 1] ? x(shown[k + 1].start) : total),
     );
   }
+  function pickStart(task: Task, date?: string) {
+    const days = win.dates.filter((d) => !win.gapAt(d));
+    setPicking({
+      task,
+      date: date || days[Math.floor(days.length / 2)] || first,
+      revision: s.revision,
+      group: s.id,
+      project: p.id,
+    });
+  }
   function bar(i: Item, next: number) {
     const { task: t } = i,
       errors = m.errors.get(t.id) || [],
@@ -1438,17 +1482,7 @@ export function Schedule() {
             className="pickStart"
             aria-label={"点选日期 · " + t.name}
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() =>
-              setPicking({
-                task: t,
-                date: win.dates.filter((d) => !win.gapAt(d))[
-                  Math.floor((columns - breaks.gaps.length) / 2)
-                ],
-                revision: s.revision,
-                group: s.id,
-                project: p.id,
-              })
-            }
+            onClick={() => pickStart(t)}
           >
             选日
           </button>
@@ -1460,6 +1494,7 @@ export function Schedule() {
       return (
         <button
           key={t.id}
+          data-read-task={t.id}
           className={"outside " + (a > right ? "after" : "")}
           onClick={() => {
             if (a < p.from || b > p.to) lock(false);
@@ -1642,6 +1677,9 @@ export function Schedule() {
                 <i
                   key={c.day}
                   className="stripe"
+                  data-conflict-date={
+                    focus === t.id && conflictDay === c.day ? c.day : undefined
+                  }
                   style={{ left: x(c.day) - pos - 3, width: size }}
                 />
               ))}
@@ -1687,25 +1725,26 @@ export function Schedule() {
         "月");
   const markerRows: number[] = [];
   // Keep DOM order stable during a drag so crossing a marker retains capture.
-  const marks = p.marks
+  const visibleMarks = p.marks
     .filter((v) => v.id === drag?.id || (v.date >= first && v.date <= right))
     .sort(byDate)
-    .map(previewDate)
-    .map((v) => {
-      const label = win.visible(v.date)
-        ? v.name
-        : md(v.date) + " 休 · " + v.name;
-      const pos = Math.max(
-          7,
-          Math.min(total - 7, x(v.date) + (win.visible(v.date) ? size / 2 : 0)),
-        ),
-        len = Math.min(155, label.length * 14 + 27),
-        a = pos + len > total ? Math.max(0, pos - len) : pos;
-      let row = markerRows.findIndex((b) => b < a - 8);
-      if (row < 0) row = markerRows.length;
-      markerRows[row] = a + len;
-      return { ...v, label, pos, row, flip: a < pos };
-    });
+    .map(previewDate);
+  const captions =
+    drag?.kind === "mark" ? milestoneCaptions(visibleMarks) : savedMarks;
+  const marks = visibleMarks.map((v) => {
+    const caption = captions.get(v.id)!;
+    const label = win.visible(v.date) ? v.name : md(v.date) + " 休 · " + v.name;
+    const pos = Math.max(
+        7,
+        Math.min(total - 7, x(v.date) + (win.visible(v.date) ? size / 2 : 0)),
+      ),
+      len = Math.min(155, (label.length + caption.suffix.length) * 14 + 27),
+      a = pos + len > total ? Math.max(0, pos - len) : pos;
+    let row = markerRows.findIndex((b) => b < a - 8);
+    if (row < 0) row = markerRows.length;
+    markerRows[row] = a + len;
+    return { ...v, label, caption, pos, row, flip: a < pos };
+  });
   const visiblePhases = phases.filter(
     (v, i) => v.date <= right && (phases[i + 1]?.date ?? add(p.to, 1)) > first,
   );
@@ -2037,7 +2076,10 @@ export function Schedule() {
           )}
         </div>
         {tree ? (
-          <div className="treeDetail">
+          <div
+            className="treeDetail"
+            data-execution={execution ? "" : undefined}
+          >
             <button onClick={(e) => openRow(e, "task", t.id, f.id)}>
               {person && <Avatar p={person} />}
               <span className="ell">
@@ -2226,6 +2268,7 @@ export function Schedule() {
                 <button
                   key={v}
                   onClick={() => {
+                    writeZoom(s.me.id, "schedule", v);
                     preset(v);
                   }}
                   className={!spanDays && v === scale ? "on" : ""}
@@ -2316,6 +2359,7 @@ export function Schedule() {
                 : "此项目有冲突的执行项和公共投入数量"
             }
             className="warning"
+            aria-label={"本项目冲突 " + conflict.length + " 项"}
             onClick={() =>
               open(
                 "conflicts",
@@ -2324,8 +2368,8 @@ export function Schedule() {
               )
             }
           >
-            <TriangleAlert />
-            人力冲突 <b>{conflict.length}</b>
+            <span><span className="conflictScope">本项目</span>冲突</span>
+            <b>{conflict.length} 项</b>
           </button>
         )}
         <ScheduleFilters {...filterProps} />
@@ -2563,7 +2607,10 @@ export function Schedule() {
                   layout={layout}
                   axis={axis}
                   calendar={cal}
-                  reset={() => preset("全局")}
+                  reset={() => {
+                    writeZoom(s.me.id, "schedule", "全局");
+                    preset("全局");
+                  }}
                 />
               )}
               {!tree &&
@@ -2757,18 +2804,21 @@ export function Schedule() {
                           marks[0].date,
                           marks.at(-1)!.date,
                           marks.length + " 个节点",
-                          marks.map((v) => v.label),
+                          marks.map((v) => v.caption.full),
                           "groupMarks",
                         )
                       : marks.map((v) => (
                           <button
                             key={v.id}
+                            data-timeline-mark={v.id}
+                            data-marker-name={v.caption.short}
                             onClick={() => open("mark", v.id)}
                             onPointerDown={(e) =>
                               pointer(e, { kind: "mark", item: v })
                             }
                             onKeyDown={(e) => markerKeys(e, "mark", v)}
-                            title={v.date + " " + v.name}
+                            title={v.caption.full}
+                            aria-label={v.caption.full}
                             className={
                               "mark" +
                               (v.flip ? " flip" : "") +
@@ -2778,7 +2828,14 @@ export function Schedule() {
                             style={{ left: v.pos, top: v.row * 30 + 3 }}
                           >
                             <i />
-                            <span>{v.label}</span>
+                            {v.caption.suffix ? (
+                              <span className="markWithId">
+                                <span>{v.label}</span>
+                                <small>{v.caption.suffix}</small>
+                              </span>
+                            ) : (
+                              <span>{v.label}</span>
+                            )}
                           </button>
                         ))}
                   </div>
@@ -2913,6 +2970,19 @@ export function Schedule() {
           )}
         </div>
       </MatrixViewport>
+      {!tree && !drag && !waiting && !picking && (
+        <TimelineMenu
+          key={JSON.stringify([s.id, p.id, s.revision, edit, now, first, count, showRest])}
+          scroll={scroll}
+          tree={hierarchy}
+          win={win}
+          overview={overview}
+          openRow={openRow}
+          pick={pickStart}
+          zoom={(d) => navigate(detailSpan(d, d, count))}
+          reveal={breaks.reveal}
+        />
+      )}
       <footer>
         <span>
           共 <strong>{list.length}</strong> 个执行项
@@ -2946,7 +3016,7 @@ export function Schedule() {
               {overview
                 ? "概览 · 放大后可拖动改期"
                 : edit
-                  ? "点击日期添加 · 拖动平移"
+                  ? "右键任务 · 点击日期添加 · 拖动平移"
                   : "拖动日期平移"}{" "}
               · Ctrl + 滚轮缩放
             </span>

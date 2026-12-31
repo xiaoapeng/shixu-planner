@@ -1,6 +1,9 @@
 .gapTrend {
   --surplus: #148873;
   --deficit: #c54046;
+  --booked: #3366c6;
+  --outside: #8799b5;
+  --idle: #4bcccb;
   --gap-height: 86px;
   --date-height: 32px;
   --net-height: 108px;
@@ -33,6 +36,55 @@
 }
 .gapTrend h3 svg {
   color: var(--blue);
+}
+.trendYears {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.trendYears button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #305487;
+  padding: 0 8px;
+  min-height: 32px;
+  border-radius: 6px;
+}
+.trendYears button:hover:enabled,
+.trendYears button[aria-pressed="true"] {
+  background: #edf4ff;
+  color: #1e55b1;
+}
+.gapTrend .trendUndated {
+  margin-right: auto;
+  padding: 7px 10px;
+  color: #6638a2;
+  background: #f3edfc;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.gapTrend .trendUndated:enabled:hover {
+  background: #e9dcfb;
+}
+.gapTrend .trendUndated:disabled {
+  color: #536483;
+  background: #f5f7fb;
+  opacity: 1;
+}
+.trendBooked,
+.trendAllocation > i:first-child {
+  background: var(--booked);
+}
+.trendOutside,
+.trendAllocation > i:nth-child(2) {
+  background: var(--outside);
+}
+.trendFree,
+.trendAllocation > i:last-child {
+  background: var(--idle);
 }
 .trendHighlights span {
   display: inline-flex;
@@ -77,9 +129,13 @@
   text-decoration: underline;
 }
 .trendOverview {
+  --metrics: 24px 24px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   line-height: 18px;
+}
+.trendOverview[data-scoped="true"] {
+  --metrics: 24px 24px 24px;
 }
 .trendOverview[data-negative="false"] {
   --net-height: 72px;
@@ -90,42 +146,54 @@
 .trendOverview[data-negative="false"] .trendNet > span {
   bottom: 0;
 }
-.trendOverview[data-negative="false"] .trendScale span:last-child {
-  align-self: end;
-  margin-bottom: calc(var(--label-room) - 9px);
+.trendOverview[data-negative="false"] .trendNetAxis small {
+  top: auto;
+  bottom: var(--label-room);
+  transform: translateY(50%);
 }
-.trendOverview[data-negative="false"] .trendScale b:nth-of-type(2) {
-  margin-bottom: 0;
+.trendScale,
+.gapTrend .waveScroll button {
+  display: grid;
+  gap: 0;
+  justify-items: stretch;
+  align-content: start;
+  grid-template-rows:
+    var(--date-height) 46px var(--metrics)
+    calc(var(--gap-height) + var(--label-room))
+    calc(var(--net-height) + 2 * var(--label-room));
+  align-items: center;
 }
 .trendScale {
-  display: grid;
-  grid-template-rows:
-    calc(var(--gap-height) + var(--label-room)) var(--date-height)
-    calc(var(--net-height) + 2 * var(--label-room));
   padding-right: 12px;
   font-size: 13px;
   border-right: 1px solid var(--line);
+}
+.trendScale b {
+  font-weight: 500;
+}
+.trendGapAxis,
+.trendNetAxis {
+  position: relative;
+  display: flex;
   align-items: center;
+  height: 100%;
 }
-.trendScale b:first-child {
-  grid-area: 1/1;
-}
-.trendScale b:nth-of-type(2) {
-  grid-area: 3/1;
-  margin-bottom: 55px;
-}
-.trendScale span {
+.trendScale small {
+  position: absolute;
+  right: 0;
   font-size: 12px;
-  color: #596882;
-  text-align: right;
 }
-.trendScale span:nth-of-type(1) {
-  grid-area: 1/1;
-  align-self: end;
+.trendGapAxis small {
+  bottom: 0;
   transform: translateY(50%);
 }
-.trendScale span:nth-of-type(2) {
-  grid-area: 3/1;
+.trendNetAxis small {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.trendNetAxis {
+  padding-bottom: 50px;
+  box-sizing: border-box;
 }
 .gapTrend .waveScroll {
   padding: 0;
@@ -137,12 +205,14 @@
 .gapTrend .waveScroll button {
   min-width: max-content;
   max-width: none;
-  padding: var(--label-room) 0;
-  flex: 1 0 88px;
+  padding: 0;
+  flex: 1 0 70px;
   line-height: 18px;
   position: relative;
   border-radius: 0;
   color: #324969;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: center;
   white-space: nowrap;
 }
 .gapTrend .waveScroll button[aria-pressed="true"] {
@@ -151,6 +221,8 @@
 }
 .gapTrend .monthlyPlot {
   margin: 0;
+  align-self: end;
+  border-bottom: 1px solid #a4b2c6;
   height: var(--gap-height);
   background: linear-gradient(#dfe6f2, #dfe6f2) center / 100% 1px no-repeat;
 }
@@ -160,21 +232,52 @@
 .gapTrend .waveStack {
   border-radius: 3px 3px 0 0;
   margin-inline: auto;
-  width: min(calc(100% - 2px), 220px);
+  width: min(calc(100% - 14px), 144px);
 }
 .gapTrend .waveStack:has(span) {
   min-height: 2px;
 }
 .trendPeriod {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   align-items: center;
   height: var(--date-height);
   background: #f4f7fb;
-  border-top: 1px solid #a4b2c6;
   box-sizing: border-box;
   color: #40536d;
   font-weight: 600;
-  margin-bottom: var(--label-room);
+}
+.gapTrend [aria-current="date"] .trendPeriod {
+  background: #dceaff;
+  color: #174caa;
+  line-height: 15px;
+}
+.gapTrend .trendPeriod small {
+  font-size: 11px;
+  line-height: 13px;
+  color: inherit;
+}
+.trendCapacity {
+  font-weight: 700;
+  color: var(--ink);
+}
+.trendAllocation {
+  display: flex;
+  height: 8px;
+  margin: 5px auto 0;
+  width: min(calc(100% - 14px), 220px);
+  overflow: hidden;
+  border-radius: 3px;
+  background: #e2e8f0;
+}
+.trendIdle {
+  color: #036b70;
+}
+.trendDemand {
+  font-weight: 600;
+  line-height: 24px;
+  border-bottom: 1px solid var(--line);
 }
 .gapTrend [aria-pressed="true"] .trendPeriod {
   color: white;
@@ -192,7 +295,7 @@
   bottom: 50%;
   inset-inline: 0;
   margin-inline: auto;
-  width: min(calc(100% - 2px), 220px);
+  width: min(calc(100% - 14px), 144px);
   background: var(--surplus);
   border-radius: 3px 3px 0 0;
 }
@@ -234,7 +337,7 @@
 }
 .trendFigures {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .trendFigures b {
@@ -299,7 +402,22 @@
   min-height: 40px;
 }
 
+@container (min-width:840px) and (max-width:940px) {
+  .gapTrend .waveScroll button {
+    flex-basis: 63px;
+    font-size: 12px;
+  }
+}
 @container (max-width:720px) {
+  .trendYears {
+    order: 1;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .trendYears button {
+    min-height: 36px;
+    padding: 0 4px;
+  }
   .gapTrend .segments button {
     min-height: 36px;
     padding-inline: 10px;
@@ -325,6 +443,9 @@
   .gapTrend .waveTools {
     gap: 4px;
   }
+  .trendYears button {
+    font-size: 12px;
+  }
   .gapTrend h3 {
     font-size: 15px;
   }
@@ -335,22 +456,6 @@
     display: grid;
     grid-template-columns: max-content max-content;
     gap: 6px 14px;
-  }
-  .trendOverview[data-negative="false"] {
-    --net-height: 72px;
-  }
-  .trendOverview[data-negative="false"] .trendNet {
-    background-position: bottom;
-  }
-  .trendOverview[data-negative="false"] .trendNet > span {
-    bottom: 0;
-  }
-  .trendOverview[data-negative="false"] .trendScale span:last-child {
-    align-self: end;
-    margin-bottom: calc(var(--label-room) - 9px);
-  }
-  .trendOverview[data-negative="false"] .trendScale b:nth-of-type(2) {
-    margin-bottom: 0;
   }
   .trendScale {
     font-size: 12px;

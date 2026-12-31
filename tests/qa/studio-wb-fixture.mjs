@@ -53,8 +53,15 @@ export async function studio(setup, check, fixtureDay = "2026-12-30") {
         scope.getByRole("button", { name, exact: true });
       const row = (id) => dialog.locator('[data-studio-task="' + id + '"]');
       const openStudio = async () => {
-        if (process.env.WB_MOBILE === "1") await btn("排期工具", page).tap();
-        await btn("沉浸排期", page).click();
+        if (process.env.WB_MOBILE === "1") {
+          await page.locator('button[aria-label="排期工具"]:visible').tap();
+          await btn(
+            "沉浸排期",
+            page.getByRole("dialog", { name: "排期工具" }),
+          ).tap();
+          return;
+        }
+        await page.locator('button[aria-label="沉浸排期"]:visible').click();
       };
       await openStudio();
       await row("a").waitFor();

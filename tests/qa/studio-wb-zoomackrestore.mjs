@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { studio } from "./studio-wb-fixture.mjs";
 const results = [];
 const mode = process.env.STUDIO_MIDDLE_MODE ?? "clear";
-assert.ok(["clear", "release", "assign", "shift", "calendar"].includes(mode));
+assert.ok(
+  ["clear", "release", "assign", "shift", "calendar", "remove"].includes(mode),
+);
 const history = !process.env.STUDIO_NO_HISTORY;
 
+const tailMove = mode === "remove" && process.env.STUDIO_MIDDLE_TAIL === "1";
+const transfer =
+  mode === "remove" && process.env.STUDIO_MIDDLE_TRANSFER === "1";
 const fri = "2027-01-29";
 for (const checkMiddle of [false, true])
   await studio(
@@ -27,7 +32,7 @@ for (const checkMiddle of [false, true])
       Object.assign(c, { owner: "p0", start: p.from });
       data.calendar[fri] = false;
     },
-    async ({ row, dialog, btn, read, page, rebase, save }) => {
+    async ({ row, dialog, btn, read, page, rebase, save, openStudio }) => {
       const choose = (id) => row(id).locator(".studioName").click();
       const input = dialog.getByLabel("批次起点");
       await btn("全局").click();
@@ -70,18 +75,58 @@ for (const checkMiddle of [false, true])
         else if (mode === "shift") a.start = "2027-03-01";
         else if (mode === "assign") a.owner = "p0";
         else a.start = "";
-        if (mode === "release") {
+        if (mode === "release" || mode === "remove") {
           a.owner = "";
           cleared.projects[0].studio.batches =
             cleared.projects[0].studio.batches.filter((g) => !g.includes("a"));
         }
+        if (mode === "remove") {
+          const p = cleared.projects[0];
+          p.rootTasks = p.rootTasks.filter((t) => t.id !== "a");
+          p.studio.order = p.studio.order.filter((id) => id !== "a");
+          if (transfer)
+            cleared.projects.push({
+              ...p,
+              id: "outside",
+              name: "外部",
+              studio: undefined,
+              rootTasks: [{ ...a, owner: "p0", start: "2027-03-15" }],
+            });
+        }
         await save(cleared);
-        if (checkMiddle) {
+        if (checkMiddle || tailMove) {
           await rebase();
           await choose("d");
           console.log({ middle: await input.inputValue() });
+          if (transfer) assert.equal(await input.inputValue(), "2027-01-05");
+          const restore = process.env.STUDIO_MIDDLE_RESTORE;
+          if (tailMove) {
+            await choose("b");
+            await input.fill("2027-03-01");
+            await btn("整体平移").click();
+            await choose("d");
+            console.log({ beforeReload: await input.inputValue() });
+          }
+          if (restore && checkMiddle) {
+            await btn("退出沉浸排期").click();
+            await btn("保留并退出").click();
+            await dialog.waitFor({ state: "hidden" });
+            if (restore === "reload") await page.reload();
+            await openStudio();
+            await row("d").waitFor();
+            await choose("d");
+            if (transfer)
+              assert.equal(
+                await input.inputValue(),
+                tailMove ? "2027-03-01" : "2027-01-05",
+              );
+          }
         }
-        await save(data);
+        if (tailMove) {
+          const next = (await read()).data;
+          next.projects[0].name += "改名";
+          await save(next);
+        } else await save(data);
         await rebase();
         if (history) {
           await btn("撤销").click();
@@ -99,19 +144,22 @@ for (const checkMiddle of [false, true])
       const latest = await read();
       assert.equal(latest.data.calendar[fri], false);
       const saved = latest.data.projects[0].rootTasks
-        .slice(0, 4)
+        .slice(0, tailMove ? 3 : 4)
         .map((t) => t.start);
       assert.equal(latest.revision, 6);
-      assert.deepEqual(latest.data.projects[0].studio.order, [..."abcdfe"]);
+      if (transfer && tailMove)
+        assert.equal(latest.data.projects[1].rootTasks[0].start, "2027-03-15");
+      assert.deepEqual(latest.data.projects[0].studio.order, [
+        ...(tailMove ? "bcdfe" : "abcdfe"),
+      ]);
       console.log({ mode, history, checkMiddle, first, suggestion, saved });
       results.push([suggestion, ...saved]);
     },
   );
-assert.deepEqual(results[0], [
-  "2027-02-01",
-  "2027-01-28",
-  "2027-01-11",
-  "2027-01-04",
-  "2027-02-04",
-]);
+assert.deepEqual(
+  results[0],
+  tailMove
+    ? ["2027-03-01", "2027-03-01", "2027-01-04", "2027-03-01"]
+    : ["2027-02-01", "2027-01-28", "2027-01-11", "2027-01-04", "2027-02-04"],
+);
 assert.deepEqual(results[1], results[0]);

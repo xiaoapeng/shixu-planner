@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import { createPortal } from "react-dom";
+import { labelSearchKey } from "../domain/names";
 import { Check, Search, SlidersHorizontal, X } from "lucide-react";
 import {
   filterItems,
@@ -89,7 +90,8 @@ export function ScheduleFilters({
   const trigger = useRef<HTMLButtonElement>(null);
   const { options, label } = useOptions(rows, tasksOnly);
   const fields = Object.keys(labels) as Dimension[];
-  const count = Object.values(filter).flat().length + Number(!!query.trim());
+  const count =
+    Object.values(filter).flat().length + Number(!!labelSearchKey(query));
   function close() {
     show(false);
     trigger.current?.focus({ preventScroll: true });
@@ -237,14 +239,15 @@ export function SelectedFilters({
 }: Props) {
   const { filter, query } = usePlan();
   const { label } = useOptions(rows, tasksOnly);
-  if (!query.trim() && !Object.keys(filter).length) return null;
+  const hasQuery = !!labelSearchKey(query);
+  if (!hasQuery && !Object.keys(filter).length) return null;
   return (
     <div className="filterSummary">
       <strong>
         {matched} / {total} 项
       </strong>
       <div>
-        {query.trim() && (
+        {hasQuery && (
           <button onClick={() => change(filter, "")} aria-label="移除关键词">
             <span>搜索「{query.trim()}」</span>
             <X />

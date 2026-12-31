@@ -218,8 +218,16 @@ try {
   await button("按余量重排", dialog).click();
   assert.deepEqual((await call("read")).data, before.data);
   await capture("full");
-  await button("预览更改", dialog).click();
-  await button("确认保存", dialog).click();
+  await button("预览更改", dialog).focus();
+  await page.keyboard.down("Enter");
+  const confirmSave = button("确认保存", dialog);
+  await confirmSave.waitFor();
+  assert.ok(await confirmSave.evaluate((el) => el === document.activeElement));
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.ok(await confirmSave.isEnabled(), "长按回车只打开预览");
+  assert.equal((await call("read")).revision, before.revision);
+  await confirmSave.press("Enter");
   await dialog.waitFor({ state: "hidden" });
   const after = await call("read");
   const saved = after.data.projects[0],
@@ -238,6 +246,14 @@ try {
   );
   await page.reload();
   await button("排期工具").click();
+  assert.equal(
+    await page
+      .getByRole("dialog", { name: "排期工具" })
+      .locator("section h3")
+      .first()
+      .innerText(),
+    "排期助手",
+  );
   await button(
     "沉浸排期",
     page.getByRole("dialog", { name: "排期工具" }),
@@ -351,7 +367,7 @@ try {
   );
   await foldedName.click();
   await button("管理批次", dialog).click();
-  await button("全部拆为单项", dialog).click();
+  await button("解散", dialog).click();
   assert.match(await row(2).locator(".studioName").innerText(), /上电自检/);
   assert.equal(await button("展开A批", dialog).count(), 0);
   await button("撤销", dialog).click();
@@ -374,7 +390,18 @@ try {
     /已选前置.*信号定义/,
   );
   assert.ok(await button("依赖 2", dialog).isVisible());
-  await row(4).locator(".studioName").click();
+  // Esc cancels a held press even before the pointer has moved.
+  const successor = row(4).locator(".studioName");
+  await successor.hover();
+  await page.mouse.down();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.ok(await button("依赖 2", dialog).isVisible());
+  assert.match(
+    await dialog.locator(".studioSummary").innerText(),
+    /已选前置.*信号定义/,
+  );
+  await successor.click();
   assert.ok(await button("依赖 3", dialog).isVisible());
   await button("结束连线", dialog).click();
   await button("撤销", dialog).click();
@@ -387,8 +414,11 @@ try {
   await button("展开A批", dialog).click();
   await row(4).locator(".studioName").click();
   await button("管理批次", dialog).click();
-  await button("移出批次，保留人选和日期", dialog).click();
-  assert.equal(await dialog.locator(".studioHandle").count(), 2);
+  await button("仅移出这项", dialog).click();
+  // 2, 4, 3 were grouped. Taking out 4 leaves two independent items.
+  assert.equal(await dialog.locator(".studioGroup").count(), 0);
+  for (const id of [2, 4, 3])
+    assert.ok(await row(id).locator(".studioSolo").isVisible());
   await button("撤销", dialog).click();
   await button("撤销", dialog).click();
   await row(0).locator(".studioPick").click();
@@ -403,7 +433,8 @@ try {
     3,
   );
   await button("分给周宁", dialog).click();
-  assert.equal(await dialog.locator(".studioHandle").count(), 3);
+  assert.equal(await dialog.locator(".studioGroup").count(), 2);
+  assert.equal(await row(6).locator(".studioGroup").count(), 0);
   await button("撤销", dialog).click();
   await button("选特性", dialog).click();
   await dialog.locator(".studioFeature").first().click();
@@ -553,7 +584,9 @@ try {
   );
   assert.equal(await dialog.locator("[data-studio-edge]").count(), 2);
   assert.equal((await call("read")).revision, receiptVersion + 1);
-  await external.click();
+  // A successful rebase must not implicitly select the first task. Check
+  // the target before clicking anywhere else can mask a selection change.
+  assert.match(await dialog.locator(".studioSummary").innerText(), /异地新增/);
   assert.equal(await batchDate.inputValue(), "2027-01-29");
   await button("退出沉浸排期", dialog).click();
   await button("放弃草稿", dialog).click();
@@ -763,9 +796,72 @@ try {
   // Search is inside a non-modal panel. When its input disappears Esc must
   // still protect the draft, including when no button has keyboard focus.
   const pickFirst = targetRow(1).locator(".studioPick");
+  // The latest multi-select entry can differ from the first chosen task
+  // and from the row under the keyboard cursor. Keep it through scrolling.
+  const pickEntry = targetRow(310).locator(".studioPick");
+  for (const via of ["Escape", "button"]) {
+    await pickFirst.click();
+    await targetRow(310).scrollIntoViewIfNeeded();
+    await pickEntry.click({ modifiers: ["ControlOrMeta"] });
+    assert.match(
+      await dialog.locator(".studioSummary").innerText(),
+      /选中 2 项/,
+    );
+    await pickEntry.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    assert.ok(
+      await targetRow(312).evaluate((el) =>
+        el.contains(document.activeElement),
+      ),
+    );
+    await searchPerson.focus();
+    await dialog.locator(".studioView").evaluate((el) => (el.scrollTop = 0));
+    // Wait for the virtual window to release nearby controls.
+    await targetRow(307).locator(".studioPick").waitFor({ state: "detached" });
+    if (via === "Escape") await page.keyboard.press(via);
+    else await button("关闭操作面板", dialog).click();
+    await searchPerson.waitFor({ state: "hidden" });
+    assert.ok(
+      await targetRow(310).evaluate((row) => {
+        const pick = row.querySelector(".studioPick");
+        if (!pick || document.activeElement !== pick) return false;
+        const r = pick.getBoundingClientRect();
+        return pick.contains(
+          document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+        );
+      }),
+      via + " 关闭面板后，最后划选的入口应持有焦点且可见",
+    );
+  }
   for (let i = 0; i < 3; i++) {
     await pickFirst.click();
     await searchPerson.fill("周宁");
+    if (i === 0) {
+      // Holding Esc should only cancel the additional drag selection,
+      // even if the search field takes keyboard focus during the drag.
+      await targetRow(3).locator(".studioPick").scrollIntoViewIfNeeded();
+      const point = async (id) => {
+        const r = await targetRow(id).locator(".studioPick").boundingBox();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      };
+      await page.keyboard.down("ControlOrMeta");
+      await page.mouse.move(...(await point(2)));
+      await page.mouse.down();
+      await page.mouse.move(...(await point(3)), { steps: 4 });
+      await page.keyboard.up("ControlOrMeta");
+      await targetRow(3).locator('.studioPick[aria-pressed="true"]').waitFor();
+      await searchPerson.focus();
+      await page.keyboard.down("Escape");
+      await page.keyboard.down("Escape");
+      await page.keyboard.up("Escape");
+      await page.mouse.up();
+      assert.equal(await searchPerson.inputValue(), "周宁");
+      assert.equal(await pickFirst.getAttribute("aria-pressed"), "true");
+      assert.equal(
+        await dialog.locator('.studioPick[aria-pressed="true"]').count(),
+        1,
+      );
+    }
     await searchPerson.press("Escape");
     assert.equal(await searchPerson.inputValue(), "");
     await page.keyboard.press("Escape");
@@ -785,6 +881,29 @@ try {
     assert.ok(await button("撤销", dialog).isEnabled());
   }
   await button("撤销", dialog).click();
+  // Fixed dates are independent of the pending start. A redo must also
+  // capture edits made since undo, including an explicitly cleared field.
+  const pendingName = targetRow(4).locator(".studioName");
+  await pendingName.click();
+  await batchDate.fill("2027-02-16");
+  await button("单项操作", dialog).click();
+  await button("将本项设为固定投入", dialog).click();
+  await dialog.getByLabel("固定开始日期").fill("2027-01-29");
+  await dialog.getByLabel("固定结束日期").fill("2027-02-03");
+  await button("应用固定投入", dialog).click();
+  await button("撤销", dialog).click();
+  await pendingName.click();
+  assert.equal(await batchDate.inputValue(), "2027-02-16");
+  await batchDate.fill("");
+  await button("重做", dialog).click();
+  await button("退出沉浸排期", dialog).click();
+  await button("保留并退出", dialog).click();
+  await dialog.waitFor({ state: "hidden" });
+  await button("沉浸排期").click();
+  await button("撤销", dialog).click();
+  await pendingName.click();
+  assert.equal(await batchDate.inputValue(), "");
+  assert.ok(await button("确认落位", dialog).isDisabled());
   // Expanding an undated selection must not silently replace the date
   // supplied by the user. A cleared date must also stay cleared.
   for (const requested of ["2027-01-29", ""]) {
@@ -886,13 +1005,15 @@ try {
     await button("分给林晓", dialog).click();
     await batchDate.fill(i === 4 ? "2027-01-29" : "");
   }
-  await button("管理批次", dialog).click();
-  const merge = dialog.getByRole("button", { name: /与相邻的 .* 批合并/ });
+  await button("单项操作", dialog).click();
+  const merge = dialog
+    .locator(".studioPanel")
+    .getByRole("button", { name: /和上方任务合并/ });
   assert.ok(await merge.isDisabled());
   assert.match(await dialog.innerText(), /2027-01-29.*未填日期.*起点不同/);
   await page.keyboard.press("Escape");
   await batchDate.fill("2027-01-29");
-  await button("管理批次", dialog).click();
+  await button("单项操作", dialog).click();
   await merge.click();
   assert.equal(await batchDate.inputValue(), "2027-01-29");
   for (let i = 0; i < 3; i++) await button("撤销", dialog).click();
@@ -939,7 +1060,7 @@ try {
     .waitFor();
   assert.match(
     await dialog.locator(".studioAssign").innerText(),
-    /1 项保留原日期/,
+    /1 项优先保留原排期，按余量改派会调整日期/,
   );
   await page.keyboard.press("Escape");
   await dialog.locator(".studioAssign").waitFor({ state: "hidden" });
@@ -955,6 +1076,68 @@ try {
       Math.abs((await toggle.boundingBox()).y - initialY) < 3,
       "折叠和展开时保留批次操作位置",
     );
+  }
+  // Scrolling a pressed button out of the virtual window before any
+  // pointer movement must not lock the following drag.
+  await targetRow(312).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const pressedRank = targetRow(312).locator(".studioRank");
+  await pressedRank.hover();
+  await page.mouse.down();
+  await targetRow(310).locator(".studioRank").focus();
+  await page.mouse.wheel(0, (await targetRow(312).boundingBox()).height * 100);
+  await pressedRank.waitFor({ state: "detached" });
+  await page.mouse.up();
+  // Hold the pointer still while the wheel moves two more rows underneath it.
+  for (const pick of [true, false]) {
+    await targetRow(312).evaluate((el) =>
+      el.scrollIntoView({ block: "center" }),
+    );
+    const point = async (id) => {
+      const r = await targetRow(id)
+        .locator(pick ? ".studioPick" : ".studioRank")
+        .boundingBox();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    };
+    const from = await point(310),
+      to = await point(312);
+    const preview = (id) =>
+      dialog.locator(
+        `[data-studio-task="long${id}"]` +
+          (pick ? ' .studioPick[aria-pressed="true"]' : ".after"),
+      );
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+    await preview(312).waitFor();
+    await page.mouse.wheel(0, to[1] - from[1]);
+    await page.waitForFunction(
+      ([x, y]) =>
+        document.elementFromPoint(x, y)?.closest("[data-studio-task]")?.dataset
+          .studioTask === "long314",
+      to,
+    );
+    await preview(314).waitFor();
+    const selected = () =>
+      dialog
+        .locator('.studioRow:has(.studioPick[aria-pressed="true"])')
+        .evaluateAll((rows) => rows.map((r) => r.dataset.studioTask));
+    const range = pick && (await selected());
+    await page.mouse.up();
+    if (pick) {
+      await dialog.locator(".studioAssign").waitFor();
+      assert.deepEqual(
+        range,
+        [310, 311, 312, 313, 314].map((i) => "long" + i),
+      );
+      assert.deepEqual(await selected(), range);
+      await page.keyboard.press("Escape");
+      await dialog.locator(".studioAssign").waitFor({ state: "hidden" });
+    } else {
+      await dialog
+        .locator('[data-studio-task="long314"] + [data-studio-task="long310"]')
+        .waitFor();
+      await button("撤销", dialog).click();
+    }
   }
   await targetRow(310).scrollIntoViewIfNeeded();
   await targetRow(310).locator(".studioPick").focus();
@@ -978,14 +1161,27 @@ try {
   await targetRow(150).scrollIntoViewIfNeeded();
   await toggle.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await toggle.click();
+  const riskButton = dialog.getByRole("button", { name: /项需核对/ });
+  await riskButton.press("Enter");
+  await page.keyboard.press("Escape");
+  assert.ok(
+    await riskButton.evaluate((el) => el === document.activeElement),
+    "取消风险核对应回到原入口",
+  );
   for (const n of [499, 150]) {
-    await dialog.getByRole("button", { name: /项需核对/ }).click();
+    await riskButton.click();
     await dialog
       .locator(".studioPanelBody .studioListBtn")
       .filter({ hasText: "长列表" + n })
       .click();
     const target = targetRow(n).locator(".studioBar");
     await target.waitFor();
+    assert.ok(
+      await targetRow(n)
+        .locator(".studioName")
+        .evaluate((el) => el === document.activeElement),
+      "选择风险后焦点应留在目标任务，而非返回核对入口",
+    );
     const bounds = await target.evaluate((el) => {
       const view = el.closest(".studioView"),
         r = el.getBoundingClientRect();
@@ -1008,8 +1204,72 @@ try {
     assert.ok(bounds, "跨月、折叠批次和未排期风险均应定位到可见任务条");
   }
   await page.setViewportSize({ width: 1400, height: 860 });
+  async function rebaseRemoteEdit({ data, revision }, action) {
+    await call("save", {
+      revision,
+      data,
+      action,
+      planning: true,
+      resources: true,
+      featureTree: true,
+      dualDelivery: true,
+      dependencyTree: true,
+      phaseDependencies: true,
+      phaseDeadlines: true,
+      studio: true,
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await button("核对新版本", dialog).click();
+    await button("重算并核对", dialog).click();
+  }
+  // Row 150 is selected. Folding during linking preserves that member while
+  // only row 50 represents the batch. Scroll far enough to virtualize it.
+  await button("连依赖", dialog).click();
+  await toggle.click();
+  await button("结束连线", dialog).click();
+  await dialog.locator(".studioView").evaluate((el) => (el.scrollTop = 0));
+  // Move the keyboard cursor away from the fold control without changing
+  // the selection. The cursor keeps its own neighbouring rows mounted.
+  await targetRow(1).locator(".studioName").focus();
+  await targetRow(49).locator(".studioName").waitFor({ state: "detached" });
+  const calendarEdit = await call("read");
+  calendarEdit.data.calendar["2027-07-17"] = true;
+  await rebaseRemoteEdit(calendarEdit, "另一端调整远期工作日");
+  assert.match(await dialog.locator(".studioSummary").innerText(), /长列表150/);
+  assert.ok(
+    await targetRow(50)
+      .locator(".studioName")
+      .evaluate((name) => {
+        const r = name.getBoundingClientRect();
+        return (
+          document.activeElement === name &&
+          name.contains(
+            document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+          )
+        );
+      }),
+    "原任务隐藏在折叠批次时，回到汇总行并保留当前任务",
+  );
   await targetRow(499).scrollIntoViewIfNeeded();
   await targetRow(499).locator(".studioName").click();
+  // The selected task disappears in the next version. Replaying the other
+  // edits should leave the controls inactive until a new target is chosen.
+  const remoteEdit = await call("read");
+  const remoteProject = remoteEdit.data.projects[0];
+  remoteProject.rootTasks = remoteProject.rootTasks.filter(
+    (t) => t.id !== "long499",
+  );
+  remoteProject.studio.order = remoteProject.studio.order.filter(
+    (id) => id !== "long499",
+  );
+  await rebaseRemoteEdit(remoteEdit, "另一端移除当前任务");
+  await dialog.locator(".studioSummary").getByText("请重新选择任务").waitFor();
+  const manage = dialog.getByRole("button", { name: /^(管理批次|单项操作)$/ });
+  assert.ok(await manage.isDisabled());
+  assert.equal(await dialog.locator(".studioBar.ghost").count(), 0);
+  await targetRow(498).locator(".studioName").click();
+  assert.ok(await manage.isEnabled());
+  assert.match(await dialog.locator(".studioSummary").innerText(), /长列表498/);
   await button("退出沉浸排期", dialog).click();
   await button("放弃草稿", dialog).click();
   await page.route("**/api/plan", async (route) => {

@@ -27,8 +27,8 @@ for (const swap of ["release", false, true])
       };
       if (swap === "release") {
         await row("a").locator(".studioName").click();
-        await btn("管理批次").click();
-        await btn("清除整批日期与人选，保留依赖").click();
+        await btn("单项操作").click();
+        await btn("清除本项日期与人选，保留依赖").click();
         await row("a").locator(".studioPick").click();
         await btn("分给周宁").click();
         await row("a").locator(".studioName").click();

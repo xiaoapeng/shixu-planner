@@ -26,8 +26,8 @@ for (const field of ["优先级", "批次", "固定投入"]) {
       } else if (field === "批次") {
         await row("a").locator(".studioName").click();
         await btn("管理批次").click();
-        await btn("全部拆为单项").click();
-        expected.batches = [["a"], ["b"]];
+        await btn("解散").click();
+        expected.batches = [];
       } else {
         // Extending Friday through Saturday preserves the one working day.
         await row("c").locator(".studioFixed").click();

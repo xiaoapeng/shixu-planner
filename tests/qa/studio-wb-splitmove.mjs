@@ -20,7 +20,7 @@ for (const remote of [false, true])
         await btn("整体平移").click();
         if (date === "2027-01-06") {
           await btn("管理批次").click();
-          await btn("全部拆为单项").click();
+          await btn("解散").click();
         }
       }
       await btn("预览更改").click();
@@ -53,6 +53,6 @@ for (const remote of [false, true])
         after.rootTasks.slice(0, 2).map((t) => t.start),
         [p.rootTasks[0].start, "2027-01-07"],
       );
-      assert.deepEqual(after.studio.batches, [["a"], ["b"]]);
+      assert.deepEqual(after.studio.batches, []);
     },
   );

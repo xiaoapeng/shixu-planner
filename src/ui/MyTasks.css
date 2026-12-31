@@ -86,6 +86,20 @@
 .mineRisk {
   color: #bb392d;
 }
+.mineOtherDays {
+  padding: 0 12px 6px;
+  font-size: 13px;
+  color: var(--mine-copy);
+}
+.mineOtherDays summary {
+  cursor: pointer;
+  min-height: 36px;
+  padding: 8px 6px;
+}
+.mineOtherDays .plain {
+  min-height: 40px;
+  padding-inline: 6px;
+}
 .mineWave,
 .mineStrip {
   display: grid;

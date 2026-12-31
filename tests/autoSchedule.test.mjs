@@ -196,6 +196,42 @@ test("未排齐的外部前置、空分支、未知工作量会阻塞本链，�
   assert.equal(rows.find((r) => r.id === "独立").start, d(4));
   apply(data, rows);
 });
+test("同名的前置项按路径和编号说明开工日、缺失日期与原排期冲突", () => {
+  const item = task("验收", { predecessors: [edge("b"), edge("c")] });
+  const b = task("b", { name: "开发", owner: "甲", start: d(4) });
+  const c = task("c", { name: "开发", owner: "乙", start: d(7) });
+  const { p, data } = setup(item, b, c);
+  const dates = () => proposeDate(data, p, item, options);
+  const label = "项目甲 / 开发 · 编号 c";
+  assert.equal(dates().start, d(8));
+  assert.ok(dates().reason.includes(label), dates().reason);
+  c.start = "";
+  assert.ok(dates().blocked.includes(label), dates().blocked);
+  c.start = d(7);
+  item.start = d(5);
+  data.people = [{ id: "甲", name: "甲", windows: [], rate: 1 }];
+  const [fixed] = planUnassigned(data, p, {
+    ...options,
+    ids: [item.id],
+    members: ["甲"],
+  });
+  assert.ok(fixed.blocked.includes(label), fixed.blocked);
+});
+
+test("自动排期对重复继承的里程碑只提示一次，同名同日附编号", () => {
+  const { p, data } = setup();
+  p.marks = ["mb", "mc"].map((id) => ({ id, name: "上线", date: d(4) }));
+  const item = task("联调", { days: 3, milestoneId: "mb" });
+  const feature = { id: "f", name: "交付", tasks: [item], milestoneId: "mb" };
+  p.features = [feature];
+  const warnings = () => planUnassigned(data, p, options)[0].warnings;
+  assert.deepEqual(warnings(), ["晚于里程碑「上线（mb）」2027-01-04"]);
+  feature.milestoneId = "mc";
+  assert.deepEqual(warnings(), [
+    "晚于里程碑「上线（mb）」2027-01-04",
+    "晚于里程碑「上线（mc）」2027-01-04",
+  ]);
+});
 test("双阶段交付沿用开发和修复曲线，区分开发准出与完整交付，列出超期风险", () => {
   const { p, data } = setup(
     task("开发", {

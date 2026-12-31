@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { studio } from "./studio-wb-fixture.mjs";
 const failed = [];
-for (const kind of ["fix", "detach", "one"])
+for (const kind of ["fix", "detach"])
   for (const order of ["abc", "acb", "cba"])
     await studio(
       (p, data) => {
@@ -31,10 +31,7 @@ for (const kind of ["fix", "detach", "one"])
           await btn("将本项设为固定投入").click();
           await dialog.getByLabel("固定结束日期").fill("2027-01-04");
           await btn("应用固定投入").click();
-        } else
-          await btn(
-            kind === "one" ? "将本项独立成批" : "移出批次，保留人选和日期",
-          ).click();
+        } else await btn("仅移出这项").click();
         const remote = (await read()).data;
         remote.projects[0].studio = {
           order: [...order, "d"],

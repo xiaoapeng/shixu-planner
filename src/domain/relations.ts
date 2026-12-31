@@ -8,7 +8,7 @@ import type {
 } from "./plan.ts";
 import { phaseRanges } from "./overhead.ts";
 import { indexTree, type TreeNode } from "./tree.ts";
-import { pathLabeler } from "./names.ts";
+import { pathLabeler, phaseNames } from "./names.ts";
 // A round trip through unlink/link may reorder both the property and
 // the predecessors. Neither affects the constraints or the saved work.
 function relation(edge: Predecessor) {
@@ -48,11 +48,13 @@ export function dependencyGraph(
   priority?: readonly string[],
 ) {
   const nodes = new Map<string, Node>();
+  let phases: ReturnType<typeof phaseNames> | undefined;
   const cutoffs = new Map<
     string,
     {
       id: string;
       name: string;
+      path: string;
       source: PhaseSource;
       target: Node;
       advance: number;
@@ -73,7 +75,7 @@ export function dependencyGraph(
     degree.set(b, (degree.get(b) ?? 0) + 1);
   }
   const marks = new Map(
-    projects.map((p) => [p, new Set(p.marks.map((x) => x.id))]),
+    projects.map((p) => [p, new Map(p.marks.map((m) => [m.id, m]))]),
   );
   // A phase supplies fixed dates. It has no exit, scheduled work or incoming rules.
   const sources = new Map<string, Source>();
@@ -138,6 +140,7 @@ export function dependencyGraph(
       cutoffs.set(target.id, {
         id: source.id,
         name: source.name,
+        path: (phases ??= phaseNames(projects)).get(source.id)!.path,
         source,
         target,
         advance: cutoff.advance,
@@ -196,31 +199,59 @@ export function dependencyGraph(
       );
     }
   }
-  const queue = [...sources.keys()].map(entry).filter((id) => !degree.has(id));
-  const order: Node[] = [];
   // Always propagate fixed dates and summary nodes first. After each chosen
   // leaf, newly unblocked leaves compete by the user's original priority.
-  const ranked = priority && new Map(priority.map((id, i) => [exit(id), i]));
-  const ready = new Uint8Array(priority?.length ?? 0);
-  let cursor = 0;
-  while (true) {
-    let id: string;
-    if (cursor < queue.length) id = queue[cursor++];
-    else {
-      const next = ready.indexOf(1);
-      if (next < 0) break;
-      ready[next] = 0;
-      id = exit(priority![next]);
+  function topologicalOrder(
+    queue: string[],
+    pending: Map<string, number>,
+    ranking?: readonly string[],
+  ) {
+    const order: Node[] = [];
+    const ranked = ranking && new Map(ranking.map((id, i) => [exit(id), i]));
+    const ready = new Uint8Array(ranking?.length ?? 0);
+    // The full walk starts with entries. A projected walk starts with
+    // ranked exits, so even the first choice must respect priority.
+    if (ranked && !queue.length)
+      for (const [key, rank] of ranked)
+        if (pending.get(key) === 0) ready[rank] = 1;
+    let cursor = 0;
+    while (true) {
+      let id: string;
+      if (cursor < queue.length) id = queue[cursor++];
+      else {
+        const next = ready.indexOf(1);
+        if (next < 0) break;
+        ready[next] = 0;
+        id = exit(ranking![next]);
+      }
+      if (id.startsWith("-")) order.push(nodes.get(id.slice(1))!);
+      for (const to of graph.get(id) ?? []) {
+        const n = pending.get(to)! - 1;
+        pending.set(to, n);
+        if (n !== 0) continue;
+        const rank = ranked?.get(to);
+        if (rank === undefined) queue.push(to);
+        else ready[rank] = 1;
+      }
     }
-    if (id.startsWith("-")) order.push(nodes.get(id.slice(1))!);
-    for (const to of graph.get(id) ?? []) {
-      const n = degree.get(to)! - 1;
-      degree.set(to, n);
-      if (n !== 0) continue;
-      const rank = ranked?.get(to);
-      if (rank === undefined) queue.push(to);
-      else ready[rank] = 1;
-    }
+    return order;
+  }
+  const queue = [...sources.keys()].map(entry).filter((id) => !degree.has(id));
+  const order = topologicalOrder(queue, degree, priority);
+  // In the validated DAG, all events unreachable from a ranked exit
+  // finish before the first ranked leaf is chosen. Count only edges in
+  // the reachable subgraph, including paths that leave and re-enter the
+  // project through other tasks or summaries. Map iteration visits new keys.
+  function rankLeaves(ids: readonly string[]) {
+    const pending = new Map<string, number>();
+    for (const id of ids) pending.set(exit(id), 0);
+    for (const id of pending.keys())
+      for (const to of graph.get(id) ?? [])
+        pending.set(to, (pending.get(to) ?? 0) + 1);
+    const selected = new Set(ids);
+    return topologicalOrder([], pending, ids)
+      .filter((node) => selected.has(node.id))
+      .map((node) => node.id);
   }
   if (order.length !== nodes.size) {
     // Follow one remaining incoming edge until we find the actual loop.
@@ -252,15 +283,33 @@ export function dependencyGraph(
         "。请调整前置项或上级节点",
     );
   }
-  function successors(id: string | string[]) {
+  function successors(
+    id: string | string[],
+    changes?: ReadonlyMap<string, ReadonlyMap<string, boolean>>,
+  ) {
     const pending = Array.isArray(id) ? id.map(entry) : [entry(id)],
       visited = new Set(pending);
-    for (const k of pending)
-      for (const child of graph.get(k) ?? [])
-        if (!visited.has(child)) {
-          pending.push(child);
-          visited.add(child);
-        }
+    function visit(child: string) {
+      if (visited.has(child)) return;
+      pending.push(child);
+      visited.add(child);
+    }
+    for (const k of pending) {
+      // A dependency goes from exit to entry. Removing one must never
+      // remove the structural exit-to-exit link to a summary.
+      const edits = changes && k.startsWith("-") && changes.get(k.slice(1));
+      for (const child of graph.get(k) ?? []) {
+        if (
+          edits &&
+          child.startsWith("+") &&
+          edits.get(child.slice(1)) === false
+        )
+          continue;
+        visit(child);
+      }
+      if (edits)
+        for (const [target, active] of edits) if (active) visit(entry(target));
+    }
     return new Set(
       pending.filter((x) => x.startsWith("-")).map((x) => x.slice(1)),
     );
@@ -269,11 +318,16 @@ export function dependencyGraph(
     return lineage(id).flatMap((n) => incoming.get(n.id) ?? []);
   }
   function milestones(id: string) {
-    return lineage(id).flatMap((n) =>
-      n.value.milestoneId
-        ? n.project.marks.filter((m) => m.id === n.value.milestoneId)
-        : [],
-    );
+    // Bindings remain visible in lineage. Each project index returns one
+    // object per ID, so a repeated binding imposes only one delivery target.
+    const result: Project["marks"] = [];
+    for (const n of lineage(id)) {
+      const key = n.value.milestoneId;
+      if (!key) continue;
+      const mark = marks.get(n.project)!.get(key);
+      if (mark && !result.includes(mark)) result.push(mark);
+    }
+    return result;
   }
   // An upper bound must not become a predecessor: it cannot delay a
   // successor, and the same stage may also supply a start constraint.
@@ -305,6 +359,7 @@ export function dependencyGraph(
     nodes,
     sources,
     order,
+    rankLeaves,
     lineage,
     relatives,
     successors,
@@ -315,6 +370,26 @@ export function dependencyGraph(
   };
 }
 export type Graph = ReturnType<typeof dependencyGraph>;
+
+// Resolve the full graph before filtering to the binding constraint or to
+// changed rows. Unconstrained plans never need to index display names.
+export function dependencyNames(graph: Graph, prior?: Graph) {
+  let label: ReturnType<typeof pathLabeler> | undefined;
+  const resolved = new Map<Source, { path: string; short: string }>();
+  return (source: Source, full = false) => {
+    let row = resolved.get(source);
+    if (!row) {
+      label ??= pathLabeler([
+        ...graph.sources.values(),
+        ...(prior?.sources.values() ?? []),
+      ]);
+      const { name, path, repeated } = label(source);
+      row = { path, short: repeated || name !== source.name ? path : name };
+      resolved.set(source, row);
+    }
+    return full ? row.path : row.short;
+  };
+}
 
 // Preserve the actual parent when previewing a draft, including a pending move.
 export function draftProjects(

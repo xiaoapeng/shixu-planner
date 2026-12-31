@@ -1,6 +1,7 @@
 import { baselineComparison } from "./Impact";
 import { projectBaseline, baselineNode } from "../domain/baselines";
 import React, { useId, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { CalendarCheck, Plus, X } from "lucide-react";
 import { schedule, validDate, type Skill, type Task } from "../domain/plan";
 import { today } from "../runtime";
@@ -8,6 +9,7 @@ import { proposeDate } from "../domain/autoSchedule";
 import { draftRisk } from "../domain/dependencies";
 import { criticalTasks, recommend } from "../domain/staffing";
 import { Avatar, Select, usePlan } from "./common";
+import { milestoneLabels } from "./taskLabels";
 import "./Staffing.css";
 
 function useSkillEntry() {
@@ -229,6 +231,7 @@ function Preview({
 
 export function Staffing({
   active,
+  appliedDay,
   checkDependencies,
   parent,
   task,
@@ -236,9 +239,10 @@ export function Staffing({
   can,
 }: {
   active: boolean;
+  appliedDay?: string;
   checkDependencies: () => void;
   task: Task;
-  update: (task: Task) => void;
+  update: (task: Task, day?: string) => boolean;
   parent?: string;
   can: boolean;
 }) {
@@ -261,6 +265,11 @@ export function Staffing({
   const originalTarget = useMilestone ? milestone.date : node?.due || p.to;
   const useStage = !!deadline && deadline.date <= originalTarget;
   const defaultDate = useStage ? deadline.date : originalTarget;
+  const markId = useMilestone && !useStage ? milestone.id : "";
+  const markName = useMemo(
+    () => (markId ? milestoneLabels(p.marks)(markId, true) : ""),
+    [p.marks, markId],
+  );
   const target = targetDate ?? defaultDate;
   const [relaxRelease, relax] = useState(false);
   const releaseTarget =
@@ -277,6 +286,7 @@ export function Staffing({
   const staffFrom =
     unassigned && validDate(from) && from < p.from ? p.from : from;
   const [expired, setExpired] = useState(false);
+  const stale = !!appliedDay && appliedDay !== now;
   const dates = useMemo(
     () =>
       active && unassigned
@@ -347,16 +357,17 @@ export function Staffing({
   function apply(patch: Partial<Task>) {
     if (today() !== now) {
       setExpired(true);
-      return;
+      return false;
     }
     setExpired(false);
     const next = { ...task, ...patch };
-    update(next);
+    if (!update(next, now)) return false;
     setApplied(next);
+    return true;
   }
   return (
     <div className="staffing">
-      {expired && (
+      {(expired || stale) && (
         <p className="red" role="alert">
           日期已变，已重新计算。请核对后再次应用。
         </p>
@@ -431,20 +442,48 @@ export function Staffing({
             )
           ) : !can ? (
             <small>仅预览，当前不可应用。</small>
-          ) : task.start === dates.start ? (
+          ) : task.start === dates.start && !stale ? (
             <b role="status">
               {applied === task
                 ? "已应用到草稿，保存后生效。"
                 : "与当前开始日期一致"}
             </b>
           ) : (
-            <button
-              className="primary"
-              type="button"
-              onClick={() => apply({ start: dates.start })}
-            >
-              应用日期到草稿
-            </button>
+            <>
+              <small>
+                以上是建议日期，尚未应用。
+                {stale
+                  ? "草稿仍保留 " + task.start + "，请核对后重新应用。"
+                  : task.start
+                    ? "直接保存会保留原开始日期 " + task.start + "。"
+                    : "直接保存会保留未排期状态。"}
+              </small>
+              <div className="flex wrap">
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => apply({ start: dates.start })}
+                >
+                  应用日期到草稿
+                </button>
+                <button
+                  className="primary"
+                  type="button"
+                  onClick={(e) => {
+                    const form = e.currentTarget.form;
+                    let accepted = false;
+                    // Commit the draft edit first so native validation, dependency
+                    // review and save recovery all see the same chosen date.
+                    flushSync(() => {
+                      accepted = apply({ start: dates.start });
+                    });
+                    if (accepted && form?.isConnected) form.requestSubmit();
+                  }}
+                >
+                  采用 {dates.start} 开始并保存
+                </button>
+              </div>
+            </>
           )}
         </section>
       )}
@@ -473,45 +512,50 @@ export function Staffing({
             </label>
           </div>
 
-          {applied === task && task.owner && (
+          {!stale && applied === task && task.owner && (
             <strong className="earlier" role="status">
               已应用到草稿 · {m.memberNames.get(task.owner)} · 保存后生效
             </strong>
           )}
-          {pick && suggestion && !dates?.blocked && !alreadyChosen && (
-            <div className="quickStaff">
-              <strong>
-                {task.owner ? "按当前负责人排期" : "同时选择负责人"}
-              </strong>
-              <p>
-                {m.memberNames.get(pick.person.id)} ·{" "}
-                {pick.person.role || "未设角色"}
-                {!pick.roleMatch && "（角色不同）"}
-              </p>
-              <p>
-                {suggestion.start} 至 {suggestion.end}
-                {suggestion.release && " · 准出 " + suggestion.release}
-              </p>
-              {!task.role && !task.skills?.length && !task.owner && (
-                <small>未限定角色和技能，建议先核对候选人。</small>
-              )}
-              {(suggestion.start < p.from || suggestion.end > p.to) && (
-                <p className="red">
-                  超出项目周期 {p.from} 至 {p.to}
+          {pick &&
+            suggestion &&
+            !dates?.blocked &&
+            (!alreadyChosen || stale) && (
+              <div className="quickStaff">
+                <strong>
+                  {task.owner ? "按当前负责人排期" : "同时选择负责人"}
+                </strong>
+                <p>
+                  {m.memberNames.get(pick.person.id)} ·{" "}
+                  {pick.person.role || "未设角色"}
+                  {!pick.roleMatch && "（角色不同）"}
                 </p>
-              )}
-              <small>根据全组可用时间重新分配逐日投入，保存后占用人力。</small>
-              {can && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => apply(suggestion.patch)}
-                >
-                  {task.owner ? "应用负责人排期" : "采用推荐人选和日期"}
-                </button>
-              )}
-            </div>
-          )}
+                <p>
+                  {suggestion.start} 至 {suggestion.end}
+                  {suggestion.release && " · 准出 " + suggestion.release}
+                </p>
+                {!task.role && !task.skills?.length && !task.owner && (
+                  <small>未限定角色和技能，建议先核对候选人。</small>
+                )}
+                {(suggestion.start < p.from || suggestion.end > p.to) && (
+                  <p className="red">
+                    超出项目周期 {p.from} 至 {p.to}
+                  </p>
+                )}
+                <small>
+                  根据全组可用时间重新分配逐日投入，保存后占用人力。
+                </small>
+                {can && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => apply(suggestion.patch)}
+                  >
+                    {task.owner ? "应用负责人排期" : "采用推荐人选和日期"}
+                  </button>
+                )}
+              </div>
+            )}
           <strong className="staffCompare">按技能和可用时间匹配成员</strong>
         </>
       )}
@@ -559,9 +603,9 @@ export function Staffing({
           <small>
             默认交期取
             {useStage
-              ? "阶段截止「" + deadline.name + "」"
+              ? "阶段截止「" + deadline.path + "」"
               : useMilestone
-                ? "里程碑「" + milestone.name + "」"
+                ? "里程碑「" + markName + "」"
                 : node?.due
                   ? label
                   : "项目结束日"}{" "}

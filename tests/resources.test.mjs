@@ -5,7 +5,10 @@ import { analyze, fitCapacity } from "../src/domain/plan.ts";
 import { connect } from "../portable/sqlite.mjs";
 import { handle } from "../src/server/service.ts";
 import { report } from "../src/server/automation.ts";
-import { protectionError } from "../src/domain/protection.ts";
+import {
+  protectionError,
+  sameRedoProtections,
+} from "../src/domain/protection.ts";
 
 const from = "2027-01-04";
 const to = "2027-01-08";
@@ -266,6 +269,123 @@ test("非法工时、混用模式、无效日期和悬空阶段不写入", async
     assert.equal(res.status, 400, JSON.stringify(patch));
   }
   assert.equal((await call("read")).revision, first.revision);
+});
+test("重做按编号核对保护和执行事实，忽略树序与基线字段顺序", () => {
+  const before = setup();
+  const p = before.projects[0];
+  p.review = { baseline: 2, original: 1 };
+  p.freezeUntil = from;
+  p.rootTasks = [
+    { ...task, id: "a", locked: true },
+    { ...task, id: "b", locked: true, actual: from },
+    {
+      ...task,
+      id: "c",
+      delivery: {
+        repair: 0.2,
+        testDays: 1,
+        unit: "work",
+        strategy: "after",
+        actual: from,
+        repairing: true,
+      },
+    },
+  ];
+  const next = structuredClone(before);
+  const q = next.projects[0];
+  q.review = { original: 1, baseline: 2 };
+  q.features.push({
+    id: "release",
+    name: "发布",
+    color: 1,
+    tasks: [q.rootTasks.splice(1, 1)[0]],
+  });
+  next.people.reverse();
+  assert.ok(sameRedoProtections(before, next));
+  for (const edit of [
+    (p) => (p.rootTasks[0].locked = false),
+    (p) => (p.rootTasks[0].id = "new"),
+    (p) => (p.features[0].tasks[0].actual = to),
+    (p) => (p.rootTasks[1].delivery.actual = to),
+    (p) => (p.rootTasks[1].delivery.repairing = false),
+    (p) => p.review.baseline++,
+    (p) => (p.review.actual = to),
+    (p) => (p.freezeUntil = to),
+    (p) => (p.id = "other"),
+    (_, d) => d.people.pop(),
+  ]) {
+    const changed = structuredClone(next);
+    edit(changed.projects[0], changed);
+    assert.equal(sameRedoProtections(before, changed), false, String(edit));
+    assert.equal(sameRedoProtections(changed, before), false, String(edit));
+  }
+});
+
+test("项目改名、调序和局部修改不重算未变的锁定与冻结投入", () => {
+  const before = setup();
+  const p = before.projects[0];
+  p.freezeUntil = to;
+  p.rootTasks = Array.from({ length: 120 }, (_, i) => ({
+    ...task,
+    id: "work" + i,
+    days: 2,
+    locked: i % 2 === 0,
+  }));
+  const after = structuredClone(before);
+  const q = after.projects[0];
+  q.name = "新名称";
+  q.rootTasks.reverse();
+  let reads = 0;
+  const calendar = () =>
+    new Proxy(
+      {},
+      {
+        get(obj, k) {
+          if (typeof k === "string" && k.startsWith("2027-")) reads++;
+          return Reflect.get(obj, k);
+        },
+      },
+    );
+  before.calendar = calendar();
+  after.calendar = calendar();
+  assert.equal(protectionError(before, after), undefined);
+  assert.equal(protectionError(after, before), undefined);
+  assert.equal(reads, 0, "名称和行序不影响排期");
+  q.rootTasks[0].profile = [0.5];
+  assert.match(protectionError(before, after), /已冻结至/);
+  assert.ok(reads > 0 && reads < 20, "只比较已改变的任务");
+  delete q.rootTasks[0].profile;
+  q.rootTasks.push({ ...task, id: "extra" });
+  assert.match(protectionError(before, after), /已冻结至/);
+  assert.match(protectionError(after, before), /已冻结至/);
+  q.rootTasks.pop();
+  after.calendar[from] = false;
+  assert.match(protectionError(before, after), /已锁定/);
+});
+
+test("冻结期内补班、改休都指出具体的同名项目和公共投入，期外可调整", () => {
+  const d = setup();
+  const p = d.projects[0];
+  p.freezeUntil = from;
+  p.rootTasks = [];
+  p.overheads = [
+    { ...duty, scope: "custom", from, to: from },
+    { ...duty, id: "later", scope: "custom", from: to, to },
+  ];
+  d.projects.push({ ...p, id: "other", overheads: [] });
+  const rest = structuredClone(d);
+  rest.calendar[from] = false;
+  for (const [before, after] of [
+    [d, rest],
+    [rest, d],
+  ]) {
+    const error = protectionError(before, after);
+    assert.match(error, /研发 · 编号 rd \/ 公共投入 \/ 软件看护 · 编号 duty/);
+    assert.match(error, /已冻结至 2027-01-04/);
+  }
+  const outside = structuredClone(d);
+  outside.calendar[to] = false;
+  assert.equal(protectionError(d, outside), undefined);
 });
 test("冻结区内事件和等待日期受保护，锁定任务不能改成另一种工期", () => {
   const d = setup(),

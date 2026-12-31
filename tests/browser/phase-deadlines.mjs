@@ -164,7 +164,9 @@ try {
   );
   await button("投入排期", dialog).click();
   const summary = dialog.locator(".phaseSummary");
-  assert.match(await summary.innerText(), /需求分析 → 设计开发/);
+  assert.ok(
+    (await summary.innerText()).includes("智能座舱 2.0 / 需求分析 → 智能座舱 2.0 / 设计开发"),
+  );
   await summary.click();
   await tile("alphas1").click();
   await more();
@@ -296,7 +298,7 @@ try {
   await impact.waitFor();
   assert.match(
     await impact.innerText(),
-    /继承「用户与账号」.*联调测试.*间隔 1 个工作日.*2027-01-19/,
+    /继承「智能座舱 2.0 \/ 用户与账号」.*车联服务平台 \/ 项目阶段 \/ 联调测试.*间隔 1 个工作日.*2027-01-19/,
   );
   await impact.getByRole("radio", { name: /仅保存原修改/ }).check();
   const inherited = await commit("保留风险并保存");

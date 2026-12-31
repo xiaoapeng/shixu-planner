@@ -16,8 +16,14 @@ import {
 import { batchCapacity } from "./batchCapacity.ts";
 import { indexTree } from "./tree.ts";
 import { minimumTail } from "./delivery.ts";
-import { walkDependencyDates } from "./dependencies.ts";
-import { dependencyGraph, draftProjects, type Rule } from "./relations.ts";
+import { milestoneCaptions } from "./names.ts";
+import { dependencyDateWalker } from "./dependencies.ts";
+import {
+  dependencyGraph,
+  dependencyNames,
+  draftProjects,
+  type Rule,
+} from "./relations.ts";
 
 export type DateProposal = {
   id: string;
@@ -70,14 +76,12 @@ function guard(
   if (task.mode === "unknown") return "待估算，请先补充工作量";
   if (task.mode) return "事件或等待请直接指定日期";
   if (task.owner) return "已指定负责人，请按成员可用人力排期";
-  if (
-    !(
-      task.days >= 0.01 &&
-      task.days <= 3000 &&
-      task.rate >= 0.01 &&
-      task.rate <= 1
-    )
-  )
+  if (!(
+    task.days >= 0.01 &&
+    task.days <= 3000 &&
+    task.rate >= 0.01 &&
+    task.rate <= 1
+  ))
     return "请核对工作量和每日投入";
   if (original?.start) {
     const first = (fixed ?? schedule(original, calendar)).slots[0]?.day;
@@ -161,15 +165,7 @@ function firstFit(
   return fits(plan) ? plan : undefined;
 }
 
-function sourceName(rule: Rule, project: Project) {
-  return (
-    (rule.source.project.id === project.id
-      ? ""
-      : rule.source.project.name + " / ") + rule.source.name
-  );
-}
-
-function explain(rule: Rule, date: string, p: Project) {
+function explain(rule: Rule, date: string, sourceName: (rule: Rule) => string) {
   const { source, type, lag } = rule;
   const event =
     type[0] === "S"
@@ -183,7 +179,7 @@ function explain(rule: Rule, date: string, p: Project) {
   const wait = days ? "后的第 " + days + " 个工作日" : "当天";
   return (
     "「" +
-    sourceName(rule, p) +
+    sourceName(rule) +
     "」" +
     event +
     wait +
@@ -194,15 +190,47 @@ function explain(rule: Rule, date: string, p: Project) {
   );
 }
 
+function planningSequence(
+  projects: Project[],
+  project: Project,
+  calendar: Calendar,
+  priority?: readonly string[],
+) {
+  const graph = dependencyGraph(projects, priority);
+  // All batches in one sequence schedule tasks from the same project.
+  let captions: ReturnType<typeof milestoneCaptions> | undefined;
+  const name = dependencyNames(graph);
+  return {
+    graph,
+    advance: dependencyDateWalker(graph, calendar),
+    markName(id: string) {
+      return (captions ??= milestoneCaptions(project.marks)).get(id)!.short;
+    },
+    sourceName({ source }: Rule) {
+      return name(source, source.project.id !== project.id);
+    },
+  };
+}
+
 function plan(
   projects: Project[],
   project: Project,
   calendar: Calendar,
   tasks: Task[],
   { today, from }: Options,
-  original?: Task,
-  match?: ReturnType<typeof batchCapacity>,
-  priority?: readonly string[],
+  {
+    original,
+    match,
+    priority,
+    refitScheduled,
+    sequence,
+  }: {
+    original?: Task;
+    match?: ReturnType<typeof batchCapacity>;
+    priority?: readonly string[];
+    refitScheduled?: boolean;
+    sequence?: ReturnType<typeof planningSequence>;
+  },
 ): DateProposal[] {
   if (!tasks.length) return [];
   const fail = (message: string) => tasks.map((t) => stop(t, message));
@@ -219,12 +247,16 @@ function plan(
   const targets = new Set(tasks);
   const proposals: DateProposal[] = [];
   const dates: string[] = [];
-  const graph = dependencyGraph(projects, priority);
-  walkDependencyDates(graph, calendar, (task, limits) => {
+  const { graph, advance, markName, sourceName } =
+    sequence ?? planningSequence(projects, project, calendar, priority);
+  const through = sequence ? tasks.at(-1)!.id : undefined;
+  const refitted = refitScheduled ? new Set<Task>() : undefined;
+  advance(through, (task, limits) => {
     if (!targets.has(task)) return;
     // Only explicitly selected batch items can be assigned in place.
     // A blocked item still supplies its saved dates to downstream work.
-    const fixed = priority && task.start ? schedule(task, calendar) : undefined;
+    let fixed = priority && task.start ? schedule(task, calendar) : undefined;
+    let earliest = base;
     const blocked = guard(
       task,
       fixed ? task : original,
@@ -246,7 +278,7 @@ function plan(
       const row = stop(
         task,
         "前置「" +
-          sourceName(rule, project) +
+          sourceName(rule) +
           "」" +
           (event ? "推算后超出日期范围" : "日期待定，请先为前置项安排日期"),
       );
@@ -269,28 +301,57 @@ function plan(
         proposals.push(stop(task, "无法核对原排期，请检查投入曲线和日期范围"));
         return;
       }
+      // A delay in the selected work can move a successor. It must not
+      // authorize auto-correction of unrelated, pre-existing conflicts.
+      const start = first < limits.start && limits.opening;
+      const finish = fixed.end < limits.finish && limits.closing;
       const violation =
-        first < limits.start && limits.opening
-          ? explain(limits.opening.rule, limits.start, project)
-          : fixed.end < limits.finish && limits.closing
-            ? explain(limits.closing.rule, limits.finish, project)
-            : "";
+        (start || finish) &&
+        [start, finish].find(
+          (constraint) =>
+            constraint &&
+            (!refitted?.size ||
+              !constraint.rule.source.leaves.some((t) => refitted.has(t))),
+        );
       if (violation) {
         proposals.push(
-          stop(task, "原排期不满足前置依赖。" + violation + "。请先核对排期。"),
+          stop(
+            task,
+            "原排期不满足前置依赖。" +
+              explain(violation.rule, violation.date, sourceName) +
+              "。请先核对排期。",
+          ),
         );
         return;
       }
+      // A predecessor in this same selection may have been delayed by
+      // refitting. Never pull a successor ahead of its first saved effort.
+      if (first > earliest) earliest = first;
+      if (start || finish) fixed = undefined;
     }
     const deadline = graph.deadlines(task.id, calendar)[0];
-    const assignment = match?.(
-      task,
-      base,
-      limits.start,
-      limits.finish,
-      fixed,
-      deadline ?? null,
-    );
+    const reserve = () =>
+      match?.(
+        task,
+        earliest,
+        limits.start,
+        limits.finish,
+        fixed,
+        deadline ?? null,
+      );
+    let assignment = reserve();
+    // A failed fixed reservation consumes no capacity. Reuse the same
+    // ledger so all previously accepted bookings are counted exactly once.
+    if (
+      fixed &&
+      refitScheduled &&
+      assignment &&
+      "capacityConflict" in assignment &&
+      assignment.capacityConflict
+    ) {
+      fixed = undefined;
+      assignment = reserve();
+    }
     if (assignment && "blocked" in assignment) {
       proposals.push(stop(task, assignment.blocked));
       return;
@@ -311,16 +372,17 @@ function plan(
       proposals.push(stop(task, phaseLimitError(deadline, result.end)));
       return;
     }
+    if (task.start && !fixed) refitted?.add(task);
     const warnings: string[] = assignment?.warnings ?? [];
     if (result.end > project.to) warnings.push("晚于项目结束日 " + project.to);
     for (const mark of graph.milestones(task.id))
       if (result.end > mark.date)
-        warnings.push("晚于里程碑「" + mark.name + "」" + mark.date);
+        warnings.push("晚于里程碑「" + markName(mark.id) + "」" + mark.date);
     const reasons: string[] = [];
     if (limits.opening)
-      reasons.push(explain(limits.opening.rule, limits.start, project));
+      reasons.push(explain(limits.opening.rule, limits.start, sourceName));
     if (limits.closing)
-      reasons.push(explain(limits.closing.rule, limits.finish, project));
+      reasons.push(explain(limits.closing.rule, limits.finish, sourceName));
     if (!fixed && base === thaw)
       reasons.push("冻结期结束后，最早可于 " + base + " 开始");
     else if (
@@ -363,6 +425,35 @@ function plan(
     : fail("项目或执行项已变化，请重新打开");
 }
 
+// Each candidate owns a fresh ledger. The batches are disjoint slices of
+// the studio's dependency-ordered leaves, all undated and already checked.
+export function planPendingBatches(
+  data: Data,
+  project: Project,
+  batches: Task[][],
+  owner: string,
+  today: string,
+) {
+  const priority = batches.flat().map((t) => t.id);
+  const sequence = planningSequence(
+    data.projects,
+    project,
+    data.calendar,
+    priority,
+  );
+  const match = batchCapacity(data, [owner]);
+  let index = 0;
+  return (from: string) =>
+    plan(
+      data.projects,
+      project,
+      data.calendar,
+      batches[index++],
+      { today, from },
+      { match, priority, sequence },
+    );
+}
+
 export function proposeDate(
   data: Data,
   project: Project,
@@ -379,7 +470,9 @@ export function proposeDate(
       task,
       options.parent,
     );
-    return plan(projects, project, data.calendar, [task], options, original)[0];
+    return plan(projects, project, data.calendar, [task], options, {
+      original,
+    })[0];
   } catch (e) {
     return stop(task, e instanceof Error ? e.message : "请核对依赖关系");
   }
@@ -410,7 +503,11 @@ export function scheduledUnassignedTasks(project: Project): Task[] {
 export function planUnassigned(
   data: Data,
   project: Project,
-  options: Options & { ids?: readonly string[]; members?: readonly string[] },
+  options: Options & {
+    ids?: readonly string[];
+    members?: readonly string[];
+    refitScheduled?: boolean;
+  },
 ): DateProposal[] {
   // A view may pass a project copy enriched with display-only baseline fields.
   const current = data.projects.find((p) => p.id === project.id) ?? project;
@@ -433,16 +530,11 @@ export function planUnassigned(
         .slice()
         .sort((a, b) => Number(!!b.start) - Number(!!a.start))
         .map((t) => t.id);
-    return plan(
-      data.projects,
-      current,
-      data.calendar,
-      tasks,
-      options,
-      undefined,
+    return plan(data.projects, current, data.calendar, tasks, options, {
       match,
       priority,
-    );
+      refitScheduled: options.refitScheduled,
+    });
   } catch (e) {
     return tasks.map((task) =>
       stop(task, e instanceof Error ? e.message : "请核对依赖关系"),

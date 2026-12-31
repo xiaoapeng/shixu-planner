@@ -99,7 +99,11 @@ export function reconcileStudio(before: Data | undefined, next: Data) {
   const graph = studioGraph(next);
   for (const project of next.projects) {
     if (!project.studio) continue;
-    const normalized = normalizeStudio(next, project, graph);
+    // Older plans and clients can contain one-item ranges. Validate those
+    // strictly in their original representation, without rewriting unrelated
+    // projects. New edits keep only groups with at least two members.
+    const legacy = project.studio.batches.some((group) => group.length === 1);
+    const normalized = normalizeStudio(next, project, graph, legacy);
     const supplied = studioSignature(project.studio);
     if (supplied === studioSignature(normalized)) continue;
     // A task editor can change the tree or reassign work without editing the
@@ -111,8 +115,32 @@ export function reconcileStudio(before: Data | undefined, next: Data) {
           project.name +
           "」沉浸排期的优先级、连续批次或固定投入与执行项不一致",
       );
-    project.studio = normalized;
+    project.studio = legacy
+      ? normalizeStudio(next, project, graph)
+      : normalized;
   }
+}
+
+// Reconciliation only splits existing groups. Index the original membership
+// once, then collect surviving groups in their new priority order.
+export function studioBatchSplits(before: string[][], after: string[][]) {
+  const batches = before.filter((group) => group.length > 1);
+  const survivors = batches.map(() => [] as string[][]);
+  const byMember = new Map<string, string[][]>();
+  batches.forEach((group, i) => {
+    for (const id of group) byMember.set(id, survivors[i]);
+  });
+  for (const group of after) {
+    if (group.length < 2) continue;
+    byMember.get(group[0])?.push(group);
+    for (const id of group) byMember.delete(id);
+  }
+  return batches.flatMap((members, i) => {
+    const groups = survivors[i];
+    if (groups.length === 1 && groups[0].length === members.length) return [];
+    const detached = members.filter((id) => byMember.has(id));
+    return [{ number: i + 1, detached, groups }];
+  });
 }
 
 // A new local edge can connect two cross-project paths and thereby change
@@ -123,6 +151,13 @@ export function affectedStudioLayouts(data: Data, current: string) {
   const graph = studioGraph(data);
   return others.flatMap((project) => {
     const before = project.studio!;
+    const legacy = before.batches.some((group) => group.length === 1);
+    if (
+      legacy &&
+      studioSignature(before) ===
+        studioSignature(normalizeStudio(data, project, graph, true))
+    )
+      return [];
     const after = normalizeStudio(data, project, graph);
     return studioSignature(before) === studioSignature(after)
       ? []

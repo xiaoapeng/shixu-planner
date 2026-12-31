@@ -1,4 +1,5 @@
 import { protectionError } from "../domain/protection.ts";
+import { samePlanValue } from "../domain/planValue.ts";
 import { reconcileStudio } from "../domain/studioReconcile.ts";
 import { overheadItem } from "../domain/overhead.ts";
 import { z } from "zod";
@@ -451,8 +452,7 @@ export function authorize(old: Data, next: Data, me: Member) {
     d.projects.map((p) => (me.projects.includes(p.id) ? p.id : p)),
   ];
   check(
-    me.projects.length &&
-      JSON.stringify(restricted(old)) === JSON.stringify(restricted(next)),
+    me.projects.length && samePlanValue(restricted(old), restricted(next)),
     "当前账号没有该操作的编辑权限",
     403,
   );

@@ -94,6 +94,12 @@ for (const change of process.env.STUDIO_RESIZE_CONTROLS
           }
           assert.ok(!conflict, change);
           await btn("预览更改").click();
+          const summary = dialog.locator(".studioExistingRisks summary");
+          if (action === "extend" && to === sun) {
+            await summary.waitFor();
+            assert.match(await summary.innerText(), /已有风险 1 项/);
+            await summary.click();
+          }
           const preview = await dialog.locator(".studioPanelBody").innerText();
           const overload =
             action !== "rate" && (action === "extend" || to === sun);

@@ -395,6 +395,50 @@ test("有台账的执行项加子项、撤销、合并，历史和当前反馈�
   makeLeaf(next.projects[0], task.id, 1);
   assertTask(await call(owner, "save", { data: next }), task.id);
 });
+test("双阶段旧计划仅交付字段换序时，唯一子项原样接续台账，逐日投入仍须一致", async (t) => {
+  const { splitNode } = await import("../src/domain/tree.ts");
+  const { call, data, task, db } = await setup(t);
+  task.delivery = {
+    repair: 0.2,
+    testDays: 2,
+    unit: "work",
+    strategy: "custom",
+    profile: [0.12, 0.08],
+  };
+  await call(owner, "save", { data });
+  await call(dev, "logEffort", log);
+  const stored = await call(owner, "read");
+  const old = stored.data.projects[0].features[0].tasks[1];
+  old.delivery = Object.fromEntries(Object.entries(old.delivery).reverse());
+  await db.write(
+    "UPDATE teams SET data=?,work_delta='{}',revision=revision+1 WHERE id='demo'",
+    JSON.stringify(stored.data),
+  );
+  const source = await call(owner, "read");
+  const next = structuredClone(source.data);
+  const child = splitNode(next.projects[0], task.id, "sub").tasks[0];
+  await call(viewer, "save", { data: next }, 403);
+  await call(owner, "save", { data: next, revision: source.revision - 1 }, 409);
+  for (const change of [
+    { profile: [0.08, 0.12] },
+    { testDays: 3 },
+    { profile: [0.1, 0.12] },
+  ]) {
+    child.delivery = { ...old.delivery, ...change };
+    await call(owner, "save", { data: next }, 400);
+  }
+  const pending = await call(owner, "read");
+  assert.equal(pending.revision, source.revision);
+  assert.deepEqual(pending.work, source.work);
+  child.delivery = old.delivery;
+  const split = await call(owner, "save", { data: next });
+  assert.equal(split.revision, source.revision + 1);
+  assert.deepEqual(split.work.ledger, [
+    { ...source.work.ledger[0], task: "sub" },
+  ]);
+  const restored = await call(owner, "save", { data: source.data });
+  assert.deepEqual(restored.work.ledger, source.work.ledger);
+});
 test("有台账的工作不能移交给其他人、其他项目或多个可能的继承项", async (t) => {
   const { splitNode } = await import("../src/domain/tree.ts");
   const { call, data, task } = await setup(t);

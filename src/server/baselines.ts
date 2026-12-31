@@ -1,5 +1,6 @@
 import { deriveBaseline, type BaselineMap } from "../domain/baselines.ts";
 import type { Data, Project } from "../domain/plan.ts";
+import { samePlanValue } from "../domain/planValue.ts";
 import { indexTree, workLineage } from "../domain/tree.ts";
 import { readSnapshots, snapshotDates } from "./snapshots.ts";
 import { check, validate } from "./validate.ts";
@@ -211,9 +212,7 @@ export async function protectBaselines(
     team.revision,
   );
   check(
-    previous &&
-      JSON.stringify(next) ===
-        JSON.stringify(validate(JSON.parse(previous.data))),
+    previous && samePlanValue(next, validate(JSON.parse(previous.data))),
     reused
       ? "该编号已用于历史计划或投入，请使用新编号。"
       : "特性承诺由项目基线统一管理，不能修改历史日期或拆分来源。请刷新后重试",

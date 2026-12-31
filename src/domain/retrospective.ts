@@ -4,7 +4,7 @@ import {
   fmt,
   forecastDue,
   week,
-  compareDue,
+  dueComparator,
   type Data,
   type Item,
 } from "./plan.ts";
@@ -110,12 +110,12 @@ function compareDate(
   baseline: string | undefined,
   expected: string | undefined,
   actual: string | undefined,
-  snapshot?: Data,
+  compare: ReturnType<typeof dueComparator>,
   forecast = expected,
 ) {
   const due = actual || forecast;
   return {
-    ...compareDue(snapshot && baseline, due, snapshot?.calendar ?? {}),
+    ...compare(baseline, due),
     expected,
     forecast,
     actual,
@@ -140,6 +140,7 @@ export function reviewProject(
     baseline,
     projected,
   );
+  const compare = dueComparator(baseline?.calendar ?? {});
   const entries = ledger.filter((e) => e.project === id);
   const records = new Map<string, LedgerEntry[]>();
   for (const entry of entries) {
@@ -195,7 +196,7 @@ export function reviewProject(
             node?.release,
             item.release,
             item.task.delivery.actual,
-            baseline,
+            compare,
           )
         : undefined,
       delivery:
@@ -204,7 +205,7 @@ export function reviewProject(
               node?.due,
               item.end,
               item.task.actual,
-              baseline,
+              compare,
               forecastDue(item.task, item.end),
             )
           : undefined,
@@ -277,11 +278,7 @@ export function reviewProject(
   const estimate = incomplete ? null : fmt((actual ?? 0) + remaining);
   const forecast =
     timing.length && timing.every(Boolean) ? timing.sort().at(-1) : undefined;
-  const eta = compareDue(
-    base?.project.to,
-    deliveredOn ?? forecast,
-    baseline?.calendar ?? {},
-  );
+  const eta = compare(base?.project.to, deliveredOn ?? forecast);
   return {
     current,
     base,

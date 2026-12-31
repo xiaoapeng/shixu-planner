@@ -13,6 +13,10 @@ export type Revision = {
   at: number;
   reason: string;
 };
+export type VersionData = {
+  data: Data;
+  projectOwners?: { id: string; name: string }[];
+};
 export type AdminDirectoryData = {
   accounts: { id: string; name: string; pending: boolean }[];
   groups: {
@@ -39,7 +43,7 @@ type Responses = {
     firstBaselines: Record<string, string>;
     hasMore?: boolean;
   };
-  version: { data: Data };
+  version: VersionData;
   publish: State;
   snapshot: State;
   list: {

@@ -42,7 +42,7 @@ for (const jump of [true, false])
         await btn("分给周宁").click();
         await focus("a");
         await btn("管理批次").click();
-        await btn("移出批次，保留人选和日期").click();
+        await btn("仅移出这项").click();
         await focus("d");
         await btn("确认落位").click();
         await focus("a");

@@ -33,7 +33,7 @@ for (const risk of [false, true])
           height: width === 568 ? 320 : 844,
         });
         await row("a").locator(".studioName").click();
-        assert.ok(await btn("管理批次").isDisabled());
+        assert.ok(await btn("单项操作").isDisabled());
         assert.ok(await btn("预览更改").isDisabled());
         statuses.push({
           width,

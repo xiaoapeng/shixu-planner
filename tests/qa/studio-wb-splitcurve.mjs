@@ -33,7 +33,7 @@ for (const extra of [false, true])
         await btn("按余量重排").click();
         if (d === "2027-01-08") {
           await btn("管理批次").click();
-          await btn("全部拆为单项").click();
+          await btn("解散").click();
         }
       }
       await btn("预览更改").click();

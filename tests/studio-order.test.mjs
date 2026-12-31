@@ -106,6 +106,50 @@ test("成员与任务在界面折叠空白后同名，改派和历史按编号�
   }
 });
 
+test("排期、改派和版本对比按显示效果区分同名项，保留原文与表情", () => {
+  for (const [left, right] of [
+    ["开发", "开\u200b发"],
+    ["开发", "开\u2060发"],
+    ["开发", "开\ufeff发"],
+    ["Café", "Cafe\u0301"],
+    ["Café", "Cafe\u200b\u0301"],
+  ]) {
+    const d = data("a", "b", "c");
+    const [a, b, c] = tasks(d);
+    a.name = d.people[0].name = left;
+    b.name = d.people[1].name = right;
+    c.name = "👩‍💻";
+    const input = structuredClone(d);
+    const ctx = makeStudio(d, d.projects[0], day(1));
+    assert.equal(ctx.person("dev"), left + " · 编号 dev");
+    assert.equal(ctx.person("test"), right + " · 编号 test");
+    assert.equal(ctx.label("c", true), c.name);
+    for (const t of [a, b]) {
+      assert.ok(ctx.label(t.id, true).endsWith(t.name + " · 编号 " + t.id));
+      assert.ok(ctx.dependencyPath(t.id).endsWith(t.name + "（" + t.id + "）"));
+      assert.equal(workLabels(d).get(t.id).name, t.name + " · 编号 " + t.id);
+    }
+    assert.deepEqual(d, input);
+  }
+});
+
+test("同形人名跨版本按不同编号查重，区分手写编号和待分配提示", () => {
+  const before = [{ id: "a", name: "开发" }];
+  const after = [{ id: "b", name: "开\u200b发" }];
+  assert.equal(memberLabels(before, after).get("a"), "开发 · 编号 a");
+  assert.equal(memberLabels(after, before).get("b"), "开\u200b发 · 编号 b");
+  assert.equal(
+    memberLabels(before, [{ ...after[0], id: "a" }]).get("a"),
+    "开发",
+  );
+  const names = memberLabels([
+    { id: "c", name: "开发 · 编\u200b号 a" },
+    { id: "d", name: "待\u200b分配" },
+  ]);
+  assert.equal(names.get("c"), "「开发 · 编\u200b号 a」 · 编号 c");
+  assert.equal(names.get("d"), "待\u200b分配 · 编号 d");
+});
+
 test("路径与短名称按界面可见空白核对，不会混淆同名父级下的任务", () => {
   const d = data("a", "b", "c");
   const p = d.projects[0];
@@ -212,19 +256,30 @@ test("划选按优先级分段，拆出中项、批量拆分、同人相邻合�
     ["d"],
   ]);
   const first = groupStudioTasks(d, "p", ["a", "b", "e", "c"]);
-  assert.deepEqual(layout(first).batches, [["a", "b", "c"], ["e"]]);
+  const independent = { order: [..."abcde"], fixed: [], batches: [] };
+  assert.deepEqual(layout(first), {
+    ...independent,
+    batches: [["a", "b", "c"]],
+  });
   const split = splitStudioBatch(first, "p", "b");
-  assert.deepEqual(layout(split).batches, [["a"], ["b"], ["c"], ["e"]]);
+  assert.deepEqual(layout(split), independent);
   const merged = mergeStudioBatches(split, "p", "a", "b");
-  assert.deepEqual(layout(merged).batches, [["a", "b"], ["c"], ["e"]]);
+  assert.deepEqual(layout(merged), { ...independent, batches: [["a", "b"]] });
   assert.throws(() => mergeStudioBatches(merged, "p", "b", "e"), /相邻/);
+  assert.throws(() => mergeStudioBatches(merged, "p", "a", "b"), /不同/);
+  assert.throws(() => mergeStudioBatches(merged, "p", "c", "c"), /不同/);
+  assert.deepEqual(
+    layout(mergeStudioBatches(merged, "p", "b", "c")),
+    layout(first),
+  );
   const detached = splitStudioBatch(first, "p", "b", "detach");
-  assert.deepEqual(layout(detached).batches, [["a"], ["c"], ["e"]]);
+  assert.deepEqual(layout(detached), independent);
   assert.deepEqual(
     layout(splitStudioBatch(first, "p", "a", "all")),
     layout(split),
   );
-  assert.deepEqual(tasks(detached), tasks(d));
+  for (const plan of [first, split, merged, detached])
+    assert.deepEqual(tasks(plan), tasks(d));
   assert.equal(layout(d), undefined);
 });
 
@@ -233,22 +288,67 @@ test("改派、日期状态变化及固定投入引起分段，工作日历改�
   const before = groupStudioTasks(d, "p", ["a", "b", "c", "d", "e"]);
   tasks(before)[3].owner = "test";
   tasks(before)[4].start = "";
-  assert.deepEqual(normalizeStudio(before, before.projects[0]).batches, [
-    ["a", "b", "c"],
-    ["d"],
-    ["e"],
-  ]);
-  assert.throws(() => mergeStudioBatches(before, "p", "c", "d"), /人/);
+  assert.deepEqual(normalizeStudio(before, before.projects[0]), {
+    order: [..."abcde"],
+    fixed: [],
+    batches: [["a", "b", "c"]],
+  });
+  assert.throws(() => mergeStudioBatches(before, "p", "c", "d"), /负责人/);
+  tasks(before)[4].owner = "test";
+  assert.throws(() => mergeStudioBatches(before, "p", "d", "e"), /未排期/);
   const period = { from: day(2), to: day(8), rate: 0.1 };
   Object.assign(tasks(before)[1], { start: period.from, days: 0.5, rate: 0.1 });
   const fixed = markStudioFixed(before, "p", "b", period);
   assert.deepEqual(layout(fixed).fixed, [{ id: "b", ...period }]);
-  assert.deepEqual(layout(fixed).batches, [["a"], ["c"], ["d"], ["e"]]);
+  assert.deepEqual(layout(fixed).batches, []);
+  assert.deepEqual(layout(fixed).order, [..."abcde"]);
   assert.throws(() => groupStudioTasks(fixed, "p", ["b"]), /固定/);
+  assert.throws(() => mergeStudioBatches(fixed, "p", "a", "b"), /固定/);
+  assert.throws(() => mergeStudioBatches(fixed, "p", "b", "c"), /固定/);
   assert.deepEqual(layout(markStudioFixed(fixed, "p", "b", null)).fixed, []);
   fixed.calendar[day(3)] = true;
   assert.deepEqual(normalizeStudio(fixed, fixed.projects[0]).fixed, []);
   assert.throws(() => markStudioFixed(fixed, "p", "b", period), /固定/);
+});
+
+test("固定投入按区间复用工作日数，逐项核对投入率和总量，改历后重新计算", () => {
+  const rows = [
+    // 起止日相同，日投入不同。周六补班时共六天，否则五天。
+    ["a", 4, 9, 0.1, 0.6],
+    ["b", 4, 8, 0.2, 1],
+    ["c", 4, 9, 0.2, 1.2],
+    ["d", 4, 9, 0.1, 0.5],
+    ["e", 4, 9, 0.101, 0.6],
+    ["f", 2, 3, 0.1, 0.1],
+    ["g", 2, 3, 0.2, 0.2],
+  ];
+  const order = rows.map(([id]) => id);
+  const d = data(...order);
+  const p = d.projects[0];
+  const fixed = rows.map(([id, start, end, rate, days], i) => {
+    const from = day(start);
+    Object.assign(tasks(d)[i], { start: from, rate, days });
+    return { id, from, to: day(end), rate };
+  });
+  p.studio = { order, fixed, batches: [] };
+  let scans = 0;
+  d.calendar = new Proxy(
+    { [day(9)]: true },
+    {
+      ownKeys(target) {
+        scans++;
+        return Reflect.ownKeys(target);
+      },
+    },
+  );
+  const ids = () => normalizeStudio(d, p).fixed.map((item) => item.id);
+  assert.deepEqual(ids(), ["a", "b", "c"]);
+  assert.equal(scans, 1);
+  d.calendar[day(9)] = false;
+  d.calendar[day(3)] = true;
+  scans = 0;
+  assert.deepEqual(ids(), ["b", "d", "f", "g"]);
+  assert.equal(scans, 1);
 });
 
 test("反向连线移动整批及受牵连的下游，内部反向只移动本批成员，禁止越过前置", () => {
@@ -306,6 +406,83 @@ test("继承、汇总与跨项目依赖回到同一项目时保持前置在上�
   assert.throws(() => moveStudioPriority(d, "p", "last", "a"), /前置/);
   assert.throws(() => unlinkStudioTasks(d, "p", "first", "a"), /直接|继承/);
   assert.throws(() => linkStudioTasks(d, "p", "last", "remote"), /本项目/);
+});
+
+test("连续调序不重复扫描外项目，跨项目汇总依赖仍约束整组双向移动", () => {
+  const d = data("a", "b", "c", "d", "e", "f");
+  const p = d.projects[0];
+  const q = project("q", ["remote"]);
+  d.projects.push(q);
+  p.rootTasks = [task("last")];
+  p.rootTasks[0].predecessors = [edge("q-feature")];
+  const batches = [
+    ["a", "b"],
+    ["c", "d"],
+    ["e", "f"],
+  ];
+  p.studio = { order: [..."abcdef", "last"], batches, fixed: [] };
+  let reads = 0;
+  Object.defineProperty(q.features[0], "predecessors", {
+    get() {
+      reads++;
+      return [edge("p-feature")];
+    },
+  });
+  const base = { data: d, pid: "p", day: day(1), revision: 2 };
+  const move = (id, target) => ({ kind: "priority", id, target });
+  const actions = batches.map(([id, target]) => move(id, target));
+  const original = structuredClone(p);
+  const commands = replay(base, actions, true).actions;
+  reads = 0;
+  replay(base, commands.slice(0, 1));
+  const single = reads;
+  reads = 0;
+  const past = [];
+  const result = replay(base, commands, false, past);
+  assert.equal(reads, single);
+  assert.deepEqual(result.project.studio.order, [..."badcfe", "last"]);
+  assert.deepEqual(past.map((item) => item.project.studio.order), [
+    [..."abcdef", "last"],
+    [..."bacdef", "last"],
+    [..."badcef", "last"],
+  ]);
+  const completed = { ...base, data: { ...d, projects: [result.project, q] } };
+  const saved = structuredClone(result.project);
+  reads = 0;
+  replay(completed, commands.slice(0, 1));
+  const once = reads;
+  reads = 0;
+  assert.deepEqual(replay(completed, commands).actions, []);
+  assert.deepEqual(result.project, saved);
+  assert.equal(reads, once);
+  for (const invalid of [move("last", "c"), move("a", "last")])
+    assert.throws(
+      () => replay(base, [...actions, invalid], true),
+      /第 4 步.*last.*前置/,
+    );
+  assert.deepEqual(p, original);
+});
+
+test("调序中新增、解除前置后立即按新关系检查，重复移动不改写撤销快照", () => {
+  const d = data("a", "b", "c", "d", "e", "f");
+  tasks(d)[5].predecessors = [edge("e")];
+  const base = { data: d, pid: "p", day: day(1), revision: 2 };
+  const first = { kind: "priority", id: "a", target: "b" };
+  const second = { kind: "priority", id: "d", target: "c" };
+  const link = { kind: "link", id: "c", target: "d" };
+  assert.throws(
+    () => replay(base, [first, link, second], true),
+    /第 3 步.*d.*前置/,
+  );
+  tasks(d)[3].predecessors = [edge("c")];
+  const changes = [first, { ...link, kind: "unlink" }, second];
+  const result = replay(base, changes, true);
+  const again = [...result.actions, result.actions.at(-1)];
+  const past = [];
+  const restored = replay(base, again, true, past);
+  assert.deepEqual(restored.project.studio.order, [..."badcef"]);
+  assert.deepEqual(restored.actions, result.actions);
+  assert.deepEqual(past[2].project.studio.order, [..."bacdef"]);
 });
 
 test("调序受阻指出批次中真正受前置限制的同名执行项", () => {
@@ -383,9 +560,168 @@ test("预览要明确告知跨项目依赖引发的其他项目调序和拆批�
   assert.deepEqual(affectedStudioLayouts(d, "p"), []);
   const [impact] = affectedStudioLayouts(linked, "p");
   assert.equal(impact.project.id, "q");
+  assert.deepEqual(impact.before.batches, [["x", "z"]]);
   assert.deepEqual(impact.after.order, ["z", "y", "x"]);
-  assert.deepEqual(impact.after.batches, [["z"], ["x"]]);
+  assert.deepEqual(impact.after.batches, []);
   assert.deepEqual(linked, snapshot);
+});
+
+test("跨项目连线导致多处拆批时，预览和保存各只构建一次完整依赖图", async () => {
+  const { affectedStudioLayouts, reconcileStudio } = await import(
+    "../src/domain/studioReconcile.ts"
+  );
+  const before = data("a", "b");
+  const peers = Array.from({ length: 8 }, (_, i) => {
+    const ids = ["x", "z", "w", "y"].map((id) => id + i);
+    const p = project("q" + i, ids);
+    p.features[0].tasks[0].predecessors = [edge("b")];
+    p.studio = {
+      order: ids,
+      batches: [ids.slice(0, 3), ...(i === 0 ? [ids.slice(3)] : [])],
+      fixed: [],
+    };
+    return p;
+  });
+  tasks(before)[0].predecessors = peers.map((_, i) => edge("y" + i));
+  before.projects.push(...peers, project("unrelated", ["outside"]));
+  const linked = linkStudioTasks(before, "p", "a", "b");
+  const original = structuredClone(linked);
+  const saved = structuredClone(linked);
+  const expected = peers.map((p) => normalizeStudio(linked, p));
+  function scans(plan, run) {
+    let reads = 0;
+    const outside = plan.projects.at(-1).features[0].tasks[0];
+    Object.defineProperty(outside, "predecessors", {
+      configurable: true,
+      get() {
+        reads++;
+        return undefined;
+      },
+    });
+    run();
+    return reads;
+  }
+  const single = scans(linked, () => studioGraph(linked));
+  assert.ok(single > 0);
+  const previewReads = scans(linked, () => {
+    const changes = affectedStudioLayouts(linked, "p");
+    assert.deepEqual(
+      changes.map((c) => c.after),
+      expected,
+    );
+    assert.deepEqual(linked, original);
+  });
+  const saveReads = scans(saved, () => reconcileStudio(before, saved));
+  assert.deepEqual(
+    saved.projects.slice(1, -1).map((p) => p.studio),
+    expected,
+  );
+  assert.equal(previewReads, single);
+  assert.equal(saveReads, single);
+  const { authorize } = await import("../src/server/validate.ts");
+  const projects = ["p", ...peers.map((p) => p.id)];
+  assert.throws(
+    () => authorize(before, saved, { projects: projects.slice(0, -1) }),
+    { status: 403, message: "当前账号没有该操作的编辑权限" },
+  );
+  assert.doesNotThrow(() => authorize(before, saved, { projects }));
+});
+
+test("共享图调序等价于完整图独立计算，先释放外部前置，再按项目优先级挑选", () => {
+  const d = data("a", "b");
+  const p = project("q", ["z", "w"]);
+  const external = project("later", ["gate"]);
+  // The global walk delays z until the external project runs. For q alone
+  // its gate is immediately available, while y must still precede x via a,b.
+  p.features[0].tasks[0].predecessors = [edge("gate")];
+  p.features.push(
+    { id: "source", name: "汇总", color: 0, tasks: [task("y")] },
+    {
+      id: "target",
+      name: "继承",
+      color: 1,
+      predecessors: [edge("b")],
+      tasks: [task("x")],
+    },
+  );
+  tasks(d)[0].predecessors = [edge("source")];
+  tasks(d)[1].predecessors = [edge("a")];
+  p.studio = {
+    order: ["x", "z", "w", "y"],
+    batches: [["x", "z", "w"]],
+    fixed: [],
+  };
+  d.projects.push(p, external);
+  const expected = normalizeStudio(d, p);
+  assert.deepEqual(expected.order, ["z", "w", "y", "x"]);
+  assert.deepEqual(expected.batches, [["z", "w"]]);
+  const graph = studioGraph(d);
+  assert.notDeepEqual(
+    graph.order.filter((n) => n.task && n.project.id === p.id).map((n) => n.id),
+    expected.order,
+  );
+  for (const q of [...d.projects, ...d.projects.toReversed()])
+    assert.deepEqual(normalizeStudio(d, q, graph), normalizeStudio(d, q));
+  assert.throws(() => linkStudioTasks(d, "q", "x", "y"), /循环依赖/);
+});
+
+test("跨项目拆批按成员核对，组数不变也能看见移出、解散和拆分", async () => {
+  const { studioBatchSplits } = await import("../src/domain/studioReconcile.ts");
+  const before = [
+    ["legacy"],
+    ["x", "z", "w"],
+    ["a", "b"],
+    ["c", "d", "e", "f", "g"],
+    ["h", "i"],
+  ];
+  const after = [
+    ["i", "h"],
+    ["f", "g"],
+    ["z", "w"],
+    ["c", "d"],
+  ];
+  const snapshot = structuredClone({ before, after });
+  assert.deepEqual(studioBatchSplits(before, after), [
+    { number: 1, detached: ["x"], groups: [["z", "w"]] },
+    { number: 2, detached: ["a", "b"], groups: [] },
+    { number: 3, detached: ["e"], groups: [["f", "g"], ["c", "d"]] },
+  ]);
+  assert.deepEqual(studioBatchSplits([["a", "b"]], [["b", "a"]]), []);
+  assert.deepEqual(studioBatchSplits([["a"]], []), []);
+  assert.deepEqual({ before, after }, snapshot);
+});
+
+test("旁系项目仅有旧单项格式差异时不误报，真实调序及拆批仍与保存一致", async () => {
+  const { affectedStudioLayouts, reconcileStudio } = await import(
+    "../src/domain/studioReconcile.ts"
+  );
+  const before = data("a", "b");
+  const other = project("q", ["x", "z", "y"]);
+  before.projects.push(other);
+  tasks(before)[0].predecessors = [edge("y")];
+  other.features[0].tasks[0].predecessors = [edge("b")];
+  other.studio = {
+    order: ["x", "z", "y"],
+    batches: [["x", "z"], ["y"]],
+    fixed: [],
+  };
+  const renamed = structuredClone(before);
+  renamed.projects[0].name = "本项目改名";
+  assert.deepEqual(affectedStudioLayouts(renamed, "p"), []);
+  reconcileStudio(before, renamed);
+  assert.deepEqual(renamed.projects[1], other);
+  const linked = linkStudioTasks(before, "p", "a", "b");
+  const impacts = affectedStudioLayouts(linked, "p");
+  assert.equal(impacts.length, 1);
+  assert.equal(impacts[0].project.id, "q");
+  assert.deepEqual(impacts[0].after, {
+    order: ["z", "y", "x"],
+    batches: [],
+    fixed: [],
+  });
+  const saved = structuredClone(linked);
+  reconcileStudio(before, saved);
+  assert.deepEqual(saved.projects[1].studio, impacts[0].after);
 });
 
 test("调序重算按原方向定位，已生效时跳过，保留无关顺序和任务变更", () => {
@@ -585,12 +921,12 @@ test("历史按同批任务编号展示成员变动，批次序号和大小相�
 });
 
 test("历史对比按版本复用旧计划的依赖图，双方都有布局时不建图", () => {
-  const old = data("a");
-  old.projects.push(project("q", ["b"]), project("r", ["c"]));
+  const old = data("a", "aa");
+  old.projects.push(project("q", ["b", "bb"]), project("r", ["c", "cc"]));
   const next = structuredClone(old);
   for (const p of next.projects) {
-    const id = p.features[0].tasks[0].id;
-    p.studio = { order: [id], batches: [[id]], fixed: [] };
+    const order = p.features[0].tasks.map((t) => t.id);
+    p.studio = { order, batches: [order.slice()], fixed: [] };
   }
   let scans = 0;
   function track(data) {
@@ -614,12 +950,19 @@ test("历史对比按版本复用旧计划的依赖图，双方都有布局时�
     [next, old],
   ]) {
     scans = 0;
-    assert.equal(studioChanges(track(left), track(right)).size, 3);
+    const changes = studioChanges(track(left), track(right));
+    assert.deepEqual([...changes.keys()], ["a", "aa", "b", "bb", "c", "cc"]);
+    for (const change of changes.values()) assert.ok(change.batch);
     assert.equal(scans, 1);
   }
   scans = 0;
   assert.equal(studioChanges(track(next), track(next)).size, 0);
   assert.equal(scans, 0);
+  const legacy = structuredClone(next);
+  for (const p of legacy.projects)
+    p.studio.batches = p.studio.order.map((id) => [id]);
+  assert.equal(studioChanges(old, legacy).size, 0);
+  assert.equal(studioChanges(legacy, old).size, 0);
 });
 
 test("历史按整批成员比较，逆序不算换批，等量互换成员时两批全列出", () => {
@@ -1126,6 +1469,85 @@ test("跨批次调序冲突命中非把手成员时仍标出原操作步号", ()
     /第 1 步未完成。.*「b」.*「e」.*冲突/,
   );
   assert.equal(layout(remote.data).order.join(""), "abecd");
+});
+
+test("另一端同时调整两组的内部顺序，追溯整组移动仍指向中间的原操作", () => {
+  const d = data(..."abcdefghi");
+  d.projects[0].studio = {
+    order: [..."abcdefghi"],
+    batches: [[..."ab"], [..."cd"]],
+    fixed: [],
+  };
+  const base = { data: d, pid: "p", day: day(1), revision: 1 };
+  const remote = structuredClone(base);
+  remote.revision++;
+  layout(remote.data).order = [..."baedcfghi"];
+  const local = replay(
+    base,
+    [
+      { kind: "priority", id: "f", target: "g" },
+      { kind: "priority", id: "a", target: "c" },
+      { kind: "priority", id: "h", target: "i" },
+    ],
+    true,
+  );
+  assert.throws(
+    () => replay(remote, rebaseActions(base, local)),
+    /第 2 步未完成。.*「b」与「e」.*冲突/,
+  );
+  assert.equal(layout(remote.data).order.join(""), "baedcfghi");
+  assert.equal(local.project.studio.order.join(""), "cdabegfih");
+});
+
+test("追溯遗漏和额外调序时，按原稿标出冲突步号且不逐步重扫外部项目", () => {
+  const d = data(..."abcdefuvw");
+  for (const t of tasks(d)) t.start = "";
+  const pairs = [[..."ab"], [..."cd"], [..."ef"]];
+  d.projects[0].studio = { order: [..."abcdefuvw"], batches: [], fixed: [] };
+  const q = project("q", ["outside"]);
+  let reads = 0;
+  Object.defineProperty(q.features[0], "predecessors", {
+    get() {
+      reads++;
+      return [];
+    },
+  });
+  d.projects.push(q);
+  const base = { data: d, pid: "p", day: day(1), revision: 1 };
+  for (const saved of [false, true]) {
+    const p = structuredClone(d.projects[0]);
+    p.studio.order = [..."abcdefuwv"];
+    if (saved) p.studio.batches = pairs;
+    const remote = {
+      ...base,
+      revision: 2,
+      data: { ...d, projects: [p, q] },
+    };
+    for (const target of ["v", "w"]) {
+      function conflict(n) {
+        const actions = pairs.slice(0, n).flatMap(([a, b]) => [
+          { kind: "assign", ids: [a, b], owner: "test" },
+          { kind: "priority", id: a, target: b },
+          { kind: "assign", ids: [b, a], owner: "dev" },
+        ]);
+        actions.push({ kind: "priority", id: "u", target });
+        const local = replay(base, actions, true);
+        local.stepOffset = 2;
+        const commands = rebaseActions(base, local);
+        reads = 0;
+        const peer = target === "v" ? "w" : "v";
+        assert.throws(
+          () => replay(remote, commands),
+          new RegExp(
+            `第 ${actions.length + 2} 步未完成。.*「u」与「${peer}」.*冲突`,
+          ),
+        );
+        return reads;
+      }
+      assert.equal(conflict(3), conflict(0));
+    }
+    assert.equal(p.studio.order.join(""), "abcdefuwv");
+  }
 });
 
 test("借用远端已移动的中间目标时，不能逆转他人顺序或扩大本地调整", () => {
@@ -2103,17 +2525,25 @@ test("跨端调序后重算分人，不能把分开的批次合并，也不能�
     layout(latest.data).order = [...order];
     const before = structuredClone(latest);
     try {
-      return replay(latest, rebaseActions(base, draft)).project.studio.batches;
+      const project = replay(latest, rebaseActions(base, draft)).project;
+      assert.deepEqual(project.studio.order, [...order]);
+      assert.deepEqual(
+        project.features[0].tasks,
+        tasks(latest.data).map((t) =>
+          ids.includes(t.id) ? { ...t, owner: "dev" } : t,
+        ),
+      );
+      return project.studio.batches;
     } finally {
       assert.deepEqual(latest, before);
     }
   };
   assert.throws(() => reassign(["a", "c"], "acbd"), /第 1 步.*批次/);
   assert.throws(() => reassign(["a", "b"], "acbd"), /第 1 步.*批次/);
-  assert.deepEqual(reassign(["a", "c"], "adcb"), [["a"], ["c"]]);
-  assert.deepEqual(reassign(["a", "c"], "cbad"), [["c"], ["a"]]);
+  assert.deepEqual(reassign(["a", "c"], "adcb"), []);
+  assert.deepEqual(reassign(["a", "c"], "cbad"), []);
   tasks(base.data)[2].start = day(25);
-  assert.deepEqual(reassign(["a", "c"], "acbd"), [["a"], ["c"]]);
+  assert.deepEqual(reassign(["a", "c"], "acbd"), []);
 });
 
 test("另一端完成同一分人，批内或批间顺序变化均保留远端顺序和后续草稿", () => {
@@ -2388,7 +2818,11 @@ test("分人再清除、整批移回不覆盖异端指派和日期，独立调�
     const next = replay(latest, rebaseActions(base, draft));
     assert.deepEqual(next.project.studio.order, ["a", "b", "d", "c"]);
     assert.deepEqual(next.project.features[0].tasks, tasks(latest.data));
-    assert.deepEqual(next.project.studio.batches, layout(latest.data).batches);
+    assert.deepEqual(next.project.studio.batches, move ? [["a", "b"]] : []);
+    assert.deepEqual(
+      layout(latest.data).batches,
+      move ? [["a", "b"]] : [["a"]],
+    );
     assert.equal(next.actions.length, 1);
   }
 });
@@ -2805,4 +3239,31 @@ test("选人仅计算共享成员和候选人的外部公共投入，保存仍�
     assert.equal(booked.projects[1], bg);
     assert.deepEqual(d, before);
   }
+});
+
+test("单项不成组，解散与移出都保留任务，旧单项与独立任务仍可合并", () => {
+  const d = data("a", "b", "c");
+  d.projects[0].studio = {
+    order: ["a", "b", "c"],
+    batches: [["a"], ["b", "c"]],
+    fixed: [],
+  };
+  const snapshot = structuredClone(d);
+  assert.deepEqual(makeStudio(d, d.projects[0], day(1)).layout.batches, [
+    ["b", "c"],
+  ]);
+  const all = mergeStudioBatches(d, "p", "a", "b");
+  assert.deepEqual(layout(all).batches, [["a", "b", "c"]]);
+  const split = splitStudioBatch(all, "p", "c", "one");
+  assert.deepEqual(layout(split).batches, [["a", "b"]]);
+  for (const mode of ["all", "detach"]) {
+    const apart = splitStudioBatch(all, "p", "b", mode);
+    assert.deepEqual(layout(apart).batches, []);
+    assert.deepEqual(tasks(apart), tasks(d));
+    assert.deepEqual(layout(groupStudioTasks(apart, "p", ["b"])).batches, []);
+    assert.deepEqual(layout(mergeStudioBatches(apart, "p", "a", "b")).batches, [
+      ["a", "b"],
+    ]);
+  }
+  assert.deepEqual(d, snapshot);
 });

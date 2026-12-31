@@ -18,7 +18,7 @@
 | poll | group、revision、admin、setup，可选 viewer（上次读取的 me.id，仅供缓存比较）。身份和版本未变返回 same，变化后重新按当前身份读取 |
 | report | group，可选 project、owner、from 和 to。返回汇总节点完工日、任务工期、各人投入、冲突及负荷。loads 各行按成员 ID、日期、可用人日、已排人日排列。owner 过滤负荷及冲突。查询负荷须同时提供起止日期，最多 366 天 |
 | versions | group。按组版本倒序返回 versions（每项含 revision、by、at、reason）和 firstBaselines（按节点 ID 索引首次明确设定的基线日期）。可选 limit（整数 2–200）时另返回 hasMore，下一页传 beforeRevision 为上一页末条版本号（不含）。历史手动填写日期涵盖全部留存版本，仅供追溯 |
-| version | group、revision，返回该版本的 data，含当时的人力与日历。可选 project 指定项目编号，此时 projects 仅含该项目，calendar 保留，people 为空数组。无此快照或版本中无该项目返回 404 |
+| version | group、revision，返回该版本的 data，含当时的人力与日历。可选 project 指定项目编号，此时 projects 仅含该项目，calendar 保留，people 为空数组。响应另含顶层 projectOwners 数组，只列该项目的执行项和公共投入在快照中引用的成员编号 id 与当时的姓名 name。无此快照或版本中无该项目返回 404 |
 | snapshot | group、revision、reason，按当前正式计划保存评审快照并返回新状态，不能同时传入 data 或 ops |
 | preview | group、ops、planning，按最终计划做权限检查与 report，不写入。可带 revision 检查版本和 report 的筛选参数。协调试排另用完整方案预演，见下文 |
 | publish | group、revision、reason、data、planning、featureTree，按原版本一次性发布协调试排，返回新状态 |

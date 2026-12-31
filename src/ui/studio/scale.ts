@@ -1,6 +1,7 @@
 import { diff, work, type Calendar } from "../../domain/calendar.ts";
 import type { Mark } from "../../domain/plan.ts";
 import { ruler } from "../../domain/timeline.ts";
+import type { RowPorts } from "./studioWires.ts";
 
 // The board already has the projected columns. A hidden date falls on the
 // leading boundary of the next visible day, including either end of the axis.
@@ -49,7 +50,8 @@ export function markerLabels(
   const width = days.length * cell;
   const minimum = 72;
   for (const [index, marks] of groups) {
-    const left = Math.max(0, Math.min(width - 80, index * cell));
+    const anchor = index * cell;
+    const left = Math.max(0, Math.min(width - 80, anchor));
     const previous = labels.at(-1);
     if (previous && left - previous.left < minimum) {
       previous.marks.push(...marks);
@@ -59,11 +61,139 @@ export function markerLabels(
         left,
         width: width - left,
         marks: [...marks],
-        showDate: marks[0].date !== days[index],
+        showDate: left < anchor || marks[0].date !== days[index],
       });
     }
   }
   return labels;
+}
+
+type DeadlineLabel = {
+  left: number;
+  width: number;
+  dates: string[];
+  below?: boolean;
+};
+type DeadlineLine = { left: number; dates: string[]; label?: DeadlineLabel };
+const singleDateWidth = 64;
+
+// Prefer the date itself, then the opposite side of the bar. When both
+// sides have an endpoint, use the spare space between adjacent labels.
+function avoidPorts(labels: DeadlineLabel[], width: number, ports: RowPorts) {
+  if (!ports.top.length && !ports.bottom.length) return;
+  // Once grouping is known, individual dates no longer need space for "+N".
+  for (const label of labels) {
+    if (label.dates.length !== 1 || label.width <= singleDateWidth) continue;
+    label.left += (label.width - singleDateWidth) / 2;
+    label.width = singleDateWidth;
+  }
+  const occupied = { top: 0, bottom: 0 };
+  labels.forEach((label, i) => {
+    const slot = label.width;
+    const pad = slot / 2 + 8;
+    const prev = labels[i - 1],
+      next = labels[i + 1];
+    const first = Math.max(
+      prev ? prev.left + prev.width + 2 : 0,
+      label.left - pad,
+    );
+    const last = Math.min(
+      next ? next.left - 2 - slot : width - slot,
+      label.left + pad,
+    );
+    const candidates = [label.left];
+    // At an outer edge the slot is already pushed in by half its width.
+    // Leave just enough space for a port on the last (or first) working day.
+    if (ports.top.length && ports.bottom.length) {
+      const center = label.left + slot / 2;
+      let left = label.left,
+        right = label.left;
+      for (const side of [ports.top, ports.bottom]) {
+        for (const x of side) {
+          if (Math.abs(x - center) >= pad) continue;
+          left = Math.min(left, x - pad - slot / 2);
+          right = Math.max(right, x + pad - slot / 2);
+        }
+      }
+      // Adjacent labels can stagger above and below the bar. Keep their
+      // centers in date order and leave the next date's slot available.
+      if (
+        left >= 0 &&
+        left < label.left &&
+        (!prev || left + slot / 2 > prev.left + prev.width / 2)
+      )
+        candidates.push(left);
+      if (right + slot <= (next ? next.left - 2 : width) && right > label.left)
+        candidates.push(right);
+      candidates.sort(
+        (a, b) => Math.abs(a - label.left) - Math.abs(b - label.left),
+      );
+    }
+    let best = -1;
+    positions: for (const left of [...candidates, first, last]) {
+      const center = left + slot / 2;
+      for (const side of ["top", "bottom"] as const) {
+        if (left < occupied[side]) continue;
+        const gap = ports[side].reduce(
+          (distance, x) => Math.min(distance, Math.abs(x - center)),
+          pad,
+        );
+        if (gap > best) {
+          label.left = left;
+          label.below = side === "bottom";
+          best = gap;
+        }
+        if (best === pad) break positions;
+      }
+    }
+    occupied[label.below ? "bottom" : "top"] = label.left + slot + 2;
+  });
+}
+
+// Dates arrive in chronological order. A hidden Sunday and the preceding
+// Friday can share a line. Nearby lines only share the date label.
+export function deadlineLayout(
+  dates: string[],
+  days: string[],
+  cell: number,
+  first: string,
+  last: string,
+  ports?: RowPorts,
+) {
+  const width = days.length * cell;
+  // A single date needs no room for the additional "+N" count.
+  const slot = Math.min(dates.length === 1 ? singleDateWidth : 92, width);
+  const lines: DeadlineLine[] = [];
+  let previous = -1,
+    label: DeadlineLabel | undefined;
+  for (const date of dates) {
+    if (date < first || date > last) continue;
+    const index = boundary(days, date, true);
+    const edge = index * cell;
+    if (index !== previous) {
+      lines.push({
+        left: Math.max(0, Math.min(edge - 1, width - 2)),
+        dates: [],
+      });
+      previous = index;
+    }
+    const line = lines[lines.length - 1];
+    line.dates.push(date);
+    if (date === days[index - 1]) continue;
+    const left = Math.max(0, Math.min(width - slot, edge - slot / 2));
+    if (!label || left >= label.left + slot + 2) {
+      label = { left, width: slot, dates: [] };
+      line.label = label;
+    }
+    label.dates.push(date);
+  }
+  if (ports)
+    avoidPorts(
+      lines.flatMap((l) => (l.label ? [l.label] : [])),
+      width,
+      ports,
+    );
+  return lines;
 }
 
 type Columns = { offset: number; count: number };

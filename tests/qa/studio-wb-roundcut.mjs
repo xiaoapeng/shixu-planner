@@ -32,7 +32,7 @@ for (const reload of [false, true])
       assert.deepEqual(await order(), [..."bac"]);
       await row("b").locator(".studioName").click();
       await btn("管理批次").click();
-      await btn("移出批次，保留人选和日期").click();
+      await btn("仅移出这项").click();
       await row("a").locator(".studioName").click();
       await btn("管理批次").click();
       await btn("清除整批日期与人选，保留依赖").click();

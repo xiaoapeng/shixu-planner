@@ -22,6 +22,31 @@ export function composing(event: KeyboardEvent) {
   return event.isComposing || event.keyCode === 229;
 }
 
+// A modal can take focus or close between two keydowns of one physical
+// press. Never let the repeat activate the button that just received focus.
+export function guardButtonRepeats() {
+  const held = new Map<string, EventTarget | null>();
+  const down = (event: KeyboardEvent) => {
+    const { key, target } = event;
+    if ((key !== "Enter" && key !== " ") || composing(event)) return;
+    if (!event.repeat) held.set(key, target);
+    else if (target instanceof HTMLButtonElement && target !== held.get(key)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  const up = (event: KeyboardEvent) => held.delete(event.key);
+  const clear = () => held.clear();
+  window.addEventListener("keydown", down, true);
+  window.addEventListener("keyup", up, true);
+  window.addEventListener("blur", clear);
+  return () => {
+    window.removeEventListener("keydown", down, true);
+    window.removeEventListener("keyup", up, true);
+    window.removeEventListener("blur", clear);
+  };
+}
+
 export function undoShortcut(e: KeyboardEvent, editing: boolean) {
   return (
     !editing &&

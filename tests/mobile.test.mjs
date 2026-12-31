@@ -48,22 +48,17 @@ test("统一登录禁止配对旁路，HTTPS 仅允许同源退出，旧会话�
   const { request } = await import("node:https");
   const { once } = await import("node:events");
   const db = connect();
-  const { phone, control, stop, certificate } = mobileServers(
-    db,
-    "127.0.0.1",
-    18789,
-    18790,
-  );
+  const servers = mobileServers(db, "127.0.0.1", 0, 0);
+  const { phone, control, stop, certificate } = servers;
   t.after(() => {
     stop();
     db.close();
   });
-  control.listen(18790, "127.0.0.1");
+  control.listen(0, "127.0.0.1");
   await once(control, "listening");
-  phone.listen(18789, "127.0.0.1");
+  phone.listen(0, "127.0.0.1");
   await once(phone, "listening");
-  const local = "http://127.0.0.1:18790",
-    mobile = "https://127.0.0.1:18789";
+  const { local, mobile } = servers;
   const page = await fetch(local);
   assert.equal(page.headers.get("referrer-policy"), "same-origin");
   const visit = (path, cookie = "", form) =>

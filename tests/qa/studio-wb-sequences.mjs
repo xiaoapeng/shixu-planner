@@ -1,8 +1,12 @@
+import { receiptAction } from "../../src/ui/studio/receipt.ts";
+import { studioLabels } from "../../src/domain/studioOrder.ts";
+import { indexTree } from "../../src/domain/tree.ts";
 import assert from "node:assert/strict";
 import { reconcileStudio } from "../../src/domain/studioReconcile.ts";
 import { validate } from "../../src/server/validate.ts";
 import { schedule } from "../../src/domain/plan.ts";
 import { sample } from "../../src/domain/sample.ts";
+import { createPreviewSession } from "../../src/ui/studio/previewSession.ts";
 import {
   captureIntent,
   projectSignature,
@@ -12,13 +16,32 @@ import {
   rebaseActions,
   replayWithSteps,
 } from "../../src/ui/studio/draft.ts";
+const named = process.env.STUDIO_SEQUENCE_LABELS === "1";
+const special = [
+  "前",
+  "前、中",
+  "后",
+  "中、后",
+  "接口 → 「交付」",
+  "接口 · 开发准出",
+];
+let captions = 0;
+const kinds = new Set();
 function freezePlan(value) {
   if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
   for (const item of Object.values(value)) freezePlan(item);
   Object.freeze(value);
 }
-const day = (n) => "2027-01-" + String(n).padStart(2, "0");
+// Keep the weekday of each fixture day, including the two fixed intervals.
+const anchor = process.env.STUDIO_SEQUENCE_FRIDAY || "2027-01-01";
+const startUTC = Date.parse(anchor + "T00:00:00Z");
+assert.equal(new Date(startUTC).getUTCDay(), 5);
+const dates = Array.from({ length: 31 }, (_, i) =>
+  new Date(startUTC + i * 86400000).toISOString().slice(0, 10),
+);
+const day = (n) => dates[n - 1];
 const mixed = process.env.STUDIO_MIXED === "1";
+const estimates = process.env.STUDIO_ESTIMATES === "1";
 const stepsPerTrial = Number(process.env.STUDIO_STEPS || 44);
 const trials = Number(process.env.STUDIO_TRIALS || 40);
 const receipts = process.env.STUDIO_RECEIPTS === "1";
@@ -51,7 +74,7 @@ for (let seed = Number(process.env.STUDIO_FROM || 1); seed <= trials; seed++) {
     phases: [],
     rootTasks: keys.map((id, i) => ({
       id,
-      name: id,
+      name: named ? special[i] : id,
       days: 0.47,
       rate: 0.47,
       owner: i < 4 ? "p2" : "",
@@ -127,6 +150,9 @@ for (let seed = Number(process.env.STUDIO_FROM || 1); seed <= trials; seed++) {
     data.projects.push(q);
   }
   const base = { data, pid: p.id, day: day(1), revision: 2 };
+  const session = process.env.STUDIO_PREVIEW_SESSION
+    ? createPreviewSession(data, p, base.day)
+    : undefined;
   let current = data,
     actions = [];
   const snapshot = structuredClone(data);
@@ -152,6 +178,14 @@ for (let seed = Number(process.env.STUDIO_FROM || 1); seed <= trials; seed++) {
     );
     const combined = available.filter((k) => k === id || k === target);
     const raw = pick([
+      // Opt in so existing seed numbers still reproduce the same operations.
+      ...(estimates
+        ? Array.from({ length: 6 }, () => ({
+            kind: "effort",
+            id,
+            days: pick([0.15, 0.2, 0.29, 0.47, 0.65, 0.8, 1, 1.12, 1.41]),
+          }))
+        : []),
       ...(mixed
         ? [
             { kind: "assign", ids: combined, owner },
@@ -199,6 +233,43 @@ for (let seed = Number(process.env.STUDIO_FROM || 1); seed <= trials; seed++) {
       continue;
     }
     assert.deepEqual(current, before);
+    if (session) {
+      const ctx = session.board(project);
+      const tag = JSON.stringify({ seed, step: i, raw });
+      const expected = next.projects[0];
+      if (raw.kind === "move") {
+        const ghost = session.preview(ctx, raw);
+        assert.deepEqual(ghost.project, expected, tag);
+        assert.equal(
+          session.resolve(ctx, { ...raw, ids: raw.ids.slice() }),
+          ghost.project,
+          tag,
+        );
+        // The final pointer position can differ from the last preview.
+        const drop = { ...raw, start: day(14) };
+        let actual;
+        try {
+          actual = run(current, p.id, base.day, drop).projects[0];
+        } catch (e) {
+          assert.throws(() => session.resolve(ctx, drop), {
+            message: e.message,
+          });
+        }
+        if (actual) assert.deepEqual(session.resolve(ctx, drop), actual, tag);
+      }
+      assert.deepEqual(session.resolve(ctx, command), expected, tag);
+      assert.equal(
+        session.signature(expected),
+        projectSignature(expected),
+        tag,
+      );
+      assert.equal(
+        session.changed(expected),
+        projectSignature(expected) !== projectSignature(p),
+        tag,
+      );
+      assert.deepEqual(current, before, tag);
+    }
     if (projectSignature(next.projects[0]) === projectSignature(project))
       continue;
     if (projectSignature(project) === projectSignature(p)) actions = [];
@@ -226,6 +297,16 @@ for (let seed = Number(process.env.STUDIO_FROM || 1); seed <= trials; seed++) {
       projectSignature(restored.project),
       projectSignature(current.projects[0]),
     );
+    if (named) {
+      const title = studioLabels(indexTree(p));
+      const describe = (cmd) => receiptAction(cmd, title);
+      assert.deepEqual(restored.actions.map(describe), actions.map(describe));
+      for (const cmd of actions) {
+        kinds.add(cmd.kind);
+        assert.ok(!describe(cmd).includes("undefined"));
+        captions++;
+      }
+    }
     assert.equal(past.length, Math.min(30, actions.length));
     if (receipts && restored.actions.length > 1) {
       const cuts = new Set([
@@ -393,7 +474,17 @@ for (let seed = Number(process.env.STUDIO_FROM || 1); seed <= trials; seed++) {
           e.owner = "p0";
           break;
         case 5:
-          Object.assign(f, { owner: "p2", start: day(15) });
+          // An existing fixed booking must move with its interval.
+          if (process.env.STUDIO_EXISTING_FIXED)
+            remote.data = run(remote.data, remote.pid, remote.day, {
+              kind: "fix",
+              id: f.id,
+              owner: "p2",
+              from: day(15),
+              to: day(20),
+              rate: f.rate,
+            });
+          else Object.assign(f, { owner: "p2", start: day(15) });
           break;
       }
       remote.data = validate(
@@ -707,7 +798,9 @@ for (let seed = Number(process.env.STUDIO_FROM || 1); seed <= trials; seed++) {
   }
 }
 console.log({
+  ...(named && { captions, kinds: [...kinds] }),
   stepsPerTrial,
+  estimates,
   mixed,
   calendar,
   tails,

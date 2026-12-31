@@ -1,0 +1,70 @@
+.studioPanel.manage {
+  width: min(300px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  box-shadow:
+    0 10px 40px #14213c23,
+    0 2px 7px #14213c12;
+}
+.studioPanel.manage.atPointer {
+  transform: none;
+}
+.studioShell .studioScrim.transparent {
+  background: transparent;
+}
+.manage .panelTitle {
+  padding: 5px 9px 5px 16px;
+  font-size: 14px;
+}
+.manage .studioPanelBody {
+  padding: 6px;
+}
+.manage .studioPanelBody button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 14px;
+  text-align: left;
+}
+.manage .studioPanelBody button:enabled:is(:hover, :focus-visible) {
+  background: #eef4ff;
+  color: var(--blue);
+}
+.manage .studioPanelBody button small {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.manage .studioPanelBody button svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  flex: none;
+}
+.studioScope,
+.studioMenuDanger {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  margin-top: 4px;
+}
+.studioScope {
+  padding: 9px 11px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.studioMenuPair {
+  display: flex;
+}
+.manage .studioPanelBody p {
+  margin: 5px 10px;
+  font-size: 12px;
+}
+.manage .studioMenuDanger button:enabled:is(:hover, :focus-visible) {
+  color: var(--alert-text);
+  background: #fff2ee;
+}

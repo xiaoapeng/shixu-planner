@@ -1,5 +1,5 @@
-body:has(> .sessionLock[open]) > :not(.sessionLock),
-body:has(> .sessionLock[open]) > :not(.sessionLock) * {
+body[data-session-locked] > :not(.sessionLock),
+body[data-session-locked] > :not(.sessionLock) * {
   visibility: hidden !important;
 }
 dialog.sessionLock {

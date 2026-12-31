@@ -80,10 +80,7 @@ await studio(
     await dialog.waitFor({ state: "hidden" });
     const saved = await read();
     assert.equal(saved.revision, original.revision + 1);
-    assert.deepEqual(saved.data.projects[0].studio.batches, [
-      ["a", "b"],
-      ["d"],
-    ]);
+    assert.deepEqual(saved.data.projects[0].studio.batches, [["a", "b"]]);
     assert.deepEqual(
       saved.data.projects[0].studio.fixed,
       original.data.projects[0].studio.fixed,

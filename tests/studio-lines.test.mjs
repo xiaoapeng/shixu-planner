@@ -4,7 +4,15 @@ import { wireLanes } from "../src/ui/studio/wireLanes.ts";
 import { dateWindow } from "../src/domain/timeline.ts";
 import { makeStudio, riskDate } from "../src/ui/studio/draft.ts";
 import { rowGeometry, studioWindow } from "../src/ui/studio/studioWindow.ts";
-import { studioWires, wireMarkerScale } from "../src/ui/studio/studioWires.ts";
+import {
+  deadlinePorts,
+  insetWirePort,
+  overdrawnWires,
+  wireDrawing,
+  wireKey,
+  studioWires,
+  wireMarkerScale,
+} from "../src/ui/studio/studioWires.ts";
 
 const first = "2027-01-27",
   last = "2027-02-03";
@@ -41,6 +49,87 @@ function wires(
 }
 
 const edge = { id: "a", target: "d", type: "FS", from: days[1], to: days[2] };
+test("同一天内靠得极近的直连保留两侧和逐条命中，分层、拐弯和日期边界仍单独绘制", () => {
+  const [base] = wires([{ ...edge, bad: false }], 34);
+  const fan = Array.from({ length: 512 }, (_, i) => ({
+    ...base,
+    id: "source-" + i,
+    lane: undefined,
+    x: 45,
+    u: 56 + i / 256,
+  }));
+  const skipped = overdrawnWires(fan, 1, 200);
+  assert.ok(skipped.size > 400);
+  assert.ok(!skipped.has(fan[0]) && !skipped.has(fan.at(-1)));
+  let last = fan[0];
+  for (const line of fan) {
+    if (!skipped.has(line)) last = line;
+    assert.ok(line.u - last.u <= 0.125);
+  }
+  for (const diff of [
+    { bad: true },
+    { lit: !base.lit },
+    { x: 44 },
+    { lane: 50 },
+    { to: days[1] },
+    { from: days[0] },
+    { a: { ...base.a, y: 0 } },
+    { b: { ...base.b, y: 0 } },
+    { u: 56.8 },
+  ]) {
+    const varied = [...fan];
+    varied[7] = { ...varied[7], ...diff };
+    const mask = overdrawnWires(varied, 1, 200);
+    for (const i of [6, 7, 8]) assert.ok(!mask.has(varied[i]));
+  }
+  assert.equal(overdrawnWires(fan.slice(0, 40), 1, 200).size, 0);
+  assert.equal(overdrawnWires(fan, 0.01, 200).size, 0);
+  assert.equal(overdrawnWires(fan, 1, 60).size, 0);
+  assert.equal(
+    overdrawnWires(
+      fan.map((e) => ({ ...e, lane: 66 })),
+      1,
+      200,
+    ).size,
+    0,
+  );
+});
+test("密集折叠只共用同层同轨迹的箭头，点击能还原每条依赖", () => {
+  const [base] = wires([{ ...edge, bad: false }], 34);
+  const stack = Array.from({ length: 64 }, (_, i) => ({
+    ...base,
+    id: "s" + i,
+    lane: 0,
+  }));
+  const other = [
+    { x: base.x + 0.001 },
+    { u: base.u - 0.001 },
+    { a: { ...base.a, y: base.a.y + 1 } },
+    { b: { ...base.b, y: base.b.y - 1 } },
+    { lane: undefined },
+    { lane: 0.001 },
+    { lit: true },
+    { bad: true },
+    { bad: true, lit: true },
+  ].map((diff, i) => ({ ...stack[0], id: "other" + i, ...diff }));
+  const lines = [
+    ...stack.slice(0, -1),
+    ...other.slice(0, 6),
+    stack.at(-1),
+    ...other.slice(6),
+  ];
+  const { paths, covered } = wireDrawing(lines, true);
+  assert.deepEqual(paths, lines.slice(63), "保留最上层原有的绘制位置");
+  assert.equal(covered.size, 1);
+  assert.deepEqual(
+    new Set(covered.get(wireKey(stack.at(-1)))),
+    new Set(stack.slice(0, -1).map(wireKey)),
+  );
+  assert.equal(wireDrawing(lines, false).paths, lines, "展开时走原路径");
+  const small = stack.slice(0, 2);
+  assert.equal(wireDrawing(small, true).paths, small);
+});
+
 test("缩放连线的开工、准出、交付分别落在对应列，普通列宽保留原来位置", () => {
   for (const cell of [0.003, 0.5, 3, 8, 12, 17, 23, 34, 87.2, 300]) {
     for (const type of ["SS", "FS", "FF", "SF"]) {
@@ -92,6 +181,27 @@ test("折叠行同日汇入的多条箭头按顺序留在当日，相关过滤�
       assert.deepEqual([left, right], [2 * cell + 8, 3 * cell - 8]);
   }
 });
+test("折叠行的截止标签可避让上下方的连线，同批成员共用实际端点", () => {
+  const lines = wires(
+    [
+      edge,
+      { ...edge, id: "c", target: "b" },
+      { ...edge, id: "d", target: "a", from: "2027-01-26" },
+    ],
+    12,
+    { folded: true },
+  );
+  const [down, up] = lines;
+  assert.equal(up.b, down.a);
+  const boxes = new Map([
+    ["a", down.a],
+    ["d", down.b],
+  ]);
+  const ports = deadlinePorts(lines, boxes, ["a", "d"]);
+  assert.deepEqual(ports.get(down.a), { top: [], bottom: [down.x, up.u] });
+  assert.deepEqual(ports.get(down.b), { top: [down.u], bottom: [] });
+  assert.equal(deadlinePorts(lines, boxes, []).size, 0);
+});
 test("仅区间内隐藏的日期吸附到相邻工作日边界，未排期项沿用占位条", () => {
   for (const cell of [0.003, 34, 120]) {
     for (const [date, boundary] of [
@@ -111,6 +221,31 @@ test("仅区间内隐藏的日期吸附到相邻工作日边界，未排期项�
     const [empty] = wires([{ ...edge, from: "", to: "" }], cell);
     assert.equal(empty.x, 64);
     assert.equal(empty.u, 12);
+  }
+});
+
+test("首尾隐藏日期仍按真实边界定位，箭头与点击区完整留在图内", () => {
+  for (const cell of [3.5, 7, 17, 34, 87.2]) {
+    const width = cell * days.length;
+    const radius = 4 * wireMarkerScale(cell);
+    for (const [day, boundary] of [
+      [first, 0],
+      [last, width],
+    ]) {
+      const [line] = wires([{ ...edge, type: "FF", from: day, to: day }], cell);
+      for (const x of [line.x, line.u]) {
+        assert.equal(x, boundary);
+        const marker = insetWirePort(x, width, radius);
+        const hit = insetWirePort(x, width, 6);
+        assert.ok(marker >= radius && marker <= width - radius);
+        assert.ok(Math.abs(marker - x) <= radius + 1e-10);
+        assert.ok(hit >= 6 && hit <= width - 6);
+        assert.ok(Math.abs(marker - hit) + radius <= 6 + 1e-10);
+      }
+    }
+    const [middle] = wires([{ ...edge, from: "2027-01-31" }], cell);
+    assert.equal(insetWirePort(middle.x, width, radius), 2 * cell);
+    assert.equal(insetWirePort(middle.x, width, 6), 2 * cell);
   }
 });
 

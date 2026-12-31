@@ -11,6 +11,7 @@ import {
 import { wheelAction } from "./shortcuts";
 import { trackDrag } from "./drag";
 import { startTouch, type TouchEdit } from "./touch";
+import { readZoom, writeZoom, type ZoomValue } from "./zoomPreferences";
 
 type Zoom = (
   direction: number,
@@ -28,11 +29,29 @@ export function useAxisGestures(
 ) {
   const motion = useRef({ wheel: 0, horizontal: 0, time: 0, dragging: false });
   const current = useRef({ columns: count, pan, zoom });
-  const cancel = useRef<(() => void) | undefined>(undefined);
+  const cancel = useRef<(() => boolean) | undefined>(undefined);
+  const mounted = useRef<HTMLDivElement | null>(null);
+  // A press alone is not a drag. Only consume Escape for an active gesture.
+  const cancelGesture = React.useCallback(() => {
+    const stop = cancel.current;
+    cancel.current = undefined;
+    return stop?.() ?? false;
+  }, []);
   React.useLayoutEffect(() => {
+    // A suspended studio keeps the camera but removes its ruler. Document
+    // listeners can otherwise pan the replacement with the previous press.
+    if (mounted.current !== root.current) {
+      cancelGesture();
+      mounted.current = root.current;
+    }
     current.current = { columns: count, pan, zoom };
   });
-  React.useLayoutEffect(() => () => cancel.current?.(), []);
+  React.useLayoutEffect(
+    () => () => {
+      cancelGesture();
+    },
+    [cancelGesture],
+  );
   function touch(
     e: React.PointerEvent<HTMLElement>,
     edit?: TouchEdit,
@@ -40,7 +59,7 @@ export function useAxisGestures(
   ) {
     if (disabled || !root.current || !e.isPrimary) return;
     e.stopPropagation();
-    cancel.current?.();
+    cancelGesture();
     cancel.current = startTouch(
       root.current,
       e.nativeEvent,
@@ -64,12 +83,17 @@ export function useAxisGestures(
       const hovered = e.target.closest<HTMLElement>(
         ruler + ",.loadPlot,.lane,[data-axis-track]",
       );
+      // Wires and capacity cells use the ruler's geometry for panning and
+      // zooming, but leave ordinary vertical scrolling to the browser.
+      const action = wheelAction(e, hovered?.matches(ruler) ?? false);
+      if (action === "scroll") return;
+      const overDates = hovered ?? e.target.closest("[data-axis-overlay]");
       const track =
         hovered ??
-        (e.ctrlKey || e.metaKey ? el!.querySelector<HTMLElement>(ruler) : null);
+        (overDates || e.ctrlKey || e.metaKey
+          ? el!.querySelector<HTMLElement>(ruler)
+          : null);
       if (!track) return;
-      const action = wheelAction(e, track.matches(ruler));
-      if (action === "scroll") return;
       if (e.cancelable) e.preventDefault();
       const rect = track.getBoundingClientRect();
       if (e.timeStamp - state.time > 180) {
@@ -94,8 +118,6 @@ export function useAxisGestures(
         Math.abs(state.wheel) < (e.ctrlKey && Math.abs(e.deltaY) < 4 ? 8 : 35)
       )
         return;
-      // Overlay elements share the ruler's dates, not necessarily its width.
-      const overDates = hovered || e.target.closest("[data-axis-overlay]");
       zoom(
         -Math.sign(state.wheel),
         overDates ? (e.clientX - rect.left) / rect.width : 0.5,
@@ -123,24 +145,27 @@ export function useAxisGestures(
         pan(delta);
       }
     };
+    cancelGesture();
     motion.current.dragging = true;
-    trackDrag(
+    cancel.current = trackDrag(
       e,
       move,
       move,
       () => {
+        cancel.current = undefined;
         motion.current.dragging = false;
       },
       e.currentTarget.hasAttribute("data-axis-ruler") &&
         e.currentTarget !== e.target,
     );
   }
-  return { grab, touch };
+  return { grab, touch, cancelGesture };
 }
 export function useTimeline(
   root: React.RefObject<HTMLDivElement | null>,
+  page: "schedule" | "workload",
   span: Span,
-  change: (s: Span) => void,
+  change: (s: Span, restored?: boolean) => void,
   limit: number,
   disabled = false,
   fit?: Span,
@@ -163,14 +188,42 @@ export function useTimeline(
   // One pinch uses the span at touchdown. Ignore sub-cell motion, but
   // allow pinching back to that original span without lifting a finger.
   const lastSpan = useRef(span);
+  const manual = useRef<Span | undefined>(undefined);
+  const pinch = useRef<{
+    span: Span;
+    prior?: ZoomValue<"schedule" | "workload">;
+  } | undefined>(undefined);
   React.useLayoutEffect(() => {
     lastSpan.current = span;
-  }, [span]);
+    // Only a deliberate zoom can replace a preference. Use the actual
+    // rendered column count, including folded gaps, after the change.
+    const next = manual.current;
+    manual.current = undefined;
+    if (next?.first !== first || next.count !== count) return;
+    if (page === "schedule" && first === fit?.first && count === fit.count)
+      writeZoom(s.me.id, page, "全局");
+    else if (page === "workload" && count === 14)
+      writeZoom(s.me.id, page, "双周");
+    else writeZoom(s.me.id, page, columns);
+  }, [span, page, first, count, fit, columns, s.me.id]);
   const zoom: Zoom = (dir, at, magnification) => {
     const next = win.zoom(dir, at, limit, fit, magnification);
     const previous = lastSpan.current;
     if (next.count === previous.count && next.first === previous.first) return;
     lastSpan.current = next;
+    if (magnification !== undefined) {
+      // The pinch handler closes over its starting span. A return to that
+      // span restores both the preset button and the saved preference.
+      if (pinch.current?.span !== span)
+        pinch.current = { span, prior: readZoom(s.me.id, page) };
+      if (next.count === span.count && next.first === span.first) {
+        manual.current = undefined;
+        writeZoom(s.me.id, page, pinch.current.prior);
+        change(span, true);
+        return;
+      }
+    }
+    manual.current = next;
     change(next);
   };
   const { grab, touch } = useAxisGestures(root, columns, pan, zoom, disabled);

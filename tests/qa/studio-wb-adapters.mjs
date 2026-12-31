@@ -159,7 +159,76 @@ async function exercise(db) {
   );
   const combined = await phaseWrites(db, manager, flags, false);
   assert.deepEqual(await phaseWrites(db, manager, flags, true), combined);
-  return [...[first, second, third].map((x) => x.data), combined];
+  const receipts = await sameNameReceipts(db, manager, flags, placed);
+  return [...[first, second, third].map((x) => x.data), combined, receipts];
+}
+
+async function sameNameReceipts(db, manager, flags, placed) {
+  const group = "receipts";
+  const peer = { ...manager, id: "peer" },
+    reader = { ...manager, id: "observer", manager: false };
+  const call = async (op, body = {}, status = 200, who = manager) => {
+    const r = await handle(db, who, { op, group, viewer: who.id, ...body });
+    const x = await r.json();
+    assert.equal(r.status, status, x.error || op);
+    return x;
+  };
+
+  await db.write(
+    "INSERT INTO teams(id,name,revision,data,members,history) VALUES(?, '同名回执',7,?,?,'[]')",
+    group,
+    JSON.stringify(placed),
+    JSON.stringify([manager, peer, reader]),
+  );
+  const initial = await call("read");
+
+  const snapshots = [];
+  for (let i = 0; i < 4; i++) {
+    const [writer, other] = i % 2 ? [peer, manager] : [manager, peer];
+    const revision = initial.revision + i;
+    const changed = structuredClone(placed);
+    changed.projects[0].name = "计划" + i;
+    const req = {
+      ...flags,
+      revision,
+      data: changed,
+      action: "沉浸排期 · 项目",
+      studioDay: today(),
+      writeId: crypto.randomUUID(),
+    };
+    const previous = await call("read", {}, 200, writer);
+    await call("save", { ...req, writeId: crypto.randomUUID() }, 403, reader);
+    await call("save", { ...req, studioDay: "2027-02-29" }, 400, writer);
+    const unchanged = await call("read", {}, 200, writer);
+    assert.equal(unchanged.revision, revision);
+    assert.deepEqual(unchanged.data, previous.data);
+    assert.equal(unchanged.confirmedWrite, previous.confirmedWrite);
+    const saved = await call("save", req, 200, writer);
+    await call("save", { ...req, writeId: crypto.randomUUID() }, 409, other);
+    assert.equal(saved.revision, revision + 1);
+    for (const op of ["read", "poll"]) {
+      const ours = await call(op, { revision }, 200, writer);
+      const theirs = await call(op, { revision }, 200, other);
+      assert.equal(ours.confirmedWrite, req.writeId);
+      assert.equal(theirs.confirmedWrite, undefined);
+      const visible = await call(op, { revision }, 200, reader);
+      assert.equal(visible.confirmedWrite, undefined);
+      assert.deepEqual(visible.data, ours.data);
+      assert.equal(ours.me.id, writer.id);
+      assert.equal(theirs.me.id, other.id);
+      assert.deepEqual(ours.data, changed);
+      assert.deepEqual(theirs.data, ours.data);
+      assert.deepEqual(theirs.history, ours.history);
+      assert.ok(
+        ours.history.every((row) => !Object.hasOwn(row, "confirmation")),
+      );
+    }
+    const prior = await call("version", { revision }, 200, other);
+    assert.deepEqual(prior.data, snapshots.at(-1) ?? initial.data);
+    snapshots.push(saved.data);
+  }
+  console.log("同名成员交替写入，回执仅返回给提交者", snapshots.length);
+  return snapshots;
 }
 
 async function phaseWrites(db, manager, flags, reverse) {

@@ -12,6 +12,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  padding-inline-end: var(--studio-gutter);
   overscroll-behavior: contain;
   scroll-padding: 94px 12px 46px var(--label);
   border-block: 1px solid var(--edge);
@@ -172,6 +173,7 @@
 /* Keep the grid origin aligned with the first execution item for hit tests. */
 .studioGrid {
   position: relative;
+  isolation: isolate;
   flex: 1 0 auto;
   background: linear-gradient(to right, var(--grid-line) 1px, transparent 1px)
     var(--label) 0 / var(--col) 100%;
@@ -347,6 +349,8 @@
 }
 .studioView .studioName {
   align-self: stretch;
+  /* Leave room for the focus outline at either sticky edge of the grid. */
+  margin-block: 1px;
   flex-direction: column;
   align-items: start;
   min-width: 0;
@@ -417,6 +421,9 @@
 .studioDeadline span {
   position: absolute;
   top: -6px;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
   padding-inline: 3px;
   border-radius: 3px;
   white-space: nowrap;
@@ -426,6 +433,28 @@
   color: #874309;
   background: #fff1dc;
   pointer-events: none;
+}
+.studioDeadline span:has(button) {
+  z-index: 1;
+  padding: 0;
+}
+.studioDeadline span.below {
+  top: auto;
+  bottom: -6px;
+}
+.studioDeadline .studioScaleLabel {
+  display: block;
+  max-width: 100%;
+  padding: 0 3px;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: help;
+}
+.studioDeadline .studioScaleLabel:is(:hover, [aria-expanded="true"]) {
+  background: #ffe1a9;
 }
 .studioTrack .studioBar {
   gap: 0;
@@ -549,13 +578,24 @@
   position: absolute;
   inset-block: 0;
   pointer-events: none;
-  z-index: 2;
+  color: #687d9b;
 }
-.studioEdges {
-  display: block;
+.studioEdges > svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  color: #687d9b;
+  z-index: 2;
+}
+/* During a gesture only the guide stays above the tasks. Hit-test the rows
+   without changing pointer-events on thousands of individual SVG paths. */
+.studioView[data-gesture-active] .studioPaths {
+  z-index: -1;
+}
+/* Firefox repaints every path under the modal on each keystroke. Keep
+   the exact hit geometry mounted and only skip dense, covered layers. */
+.studioMain[data-reviewing-edges] .studioPaths[data-dense] {
+  display: none;
 }
 .studioEdges g:is(.hot, :hover) {
   color: var(--blue);
@@ -572,6 +612,7 @@
 .studioEdges .outline {
   stroke: white;
   stroke-width: 5px;
+  pointer-events: none;
 }
 .studioEdges :is(.hot, .danger, :hover) > .wire {
   stroke-width: 2.4px;
@@ -586,11 +627,12 @@
 .studioEdges .hit {
   stroke: transparent;
   stroke-width: 12px;
-  pointer-events: stroke;
-  cursor: pointer;
 }
-.studioView[data-gesture-active] .hit {
-  pointer-events: none;
+/* At the outer edges the tap area sits slightly inwards. Keep the
+   painted arrow and source dot clickable all the way to their tips. */
+.studioEdges g {
+  pointer-events: visiblePainted;
+  cursor: pointer;
 }
 
 .studioBalance {
@@ -640,7 +682,7 @@
 }
 @media (max-width: 680px) {
   .studioView {
-    --label: min(243px, 65vw);
+    --label: min(243px, 65vw, 100vw - 102px - var(--studio-gutter));
     --rail: 63px;
     --rank: 25px;
     --owner: 36px;
@@ -783,5 +825,52 @@
   }
   .studioWindowLabel small {
     margin-top: 0;
+  }
+}
+
+.studioName:hover strong,
+.studioName:focus-visible strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.studioDays button:not([aria-disabled="true"]):hover {
+  background-color: #daeaff;
+  color: #123b83;
+}
+.studioPickOnly {
+  display: contents;
+}
+.studioSolo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.studioSolo .studioPick,
+.studioSolo .studioHandle {
+  width: 32px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.studioSolo .studioHandle {
+  color: #647896;
+  border-radius: 7px;
+}
+.studioSolo .studioHandle:enabled:hover {
+  color: var(--blue);
+  background: #e8f0ff;
+}
+.studioSolo .studioHandle svg {
+  display: block;
+}
+@media (max-width: 680px) {
+  .studioSolo {
+    gap: 1px;
+  }
+  .studioSolo .studioHandle,
+  .studioSolo .studioPick {
+    width: 28px;
   }
 }

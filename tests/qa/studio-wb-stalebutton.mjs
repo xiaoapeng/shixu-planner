@@ -20,7 +20,7 @@ await studio(
       if (visible) await page.keyboard.press("Escape");
       return visible;
     };
-    const batch = await check("管理批次");
+    const batch = await check("单项操作");
     await row("c").locator(".studioName").click();
     const single = await check("单项操作");
     assert.ok(batch && single, "不可打开面板时应置灰或隐藏入口");

@@ -1,5 +1,6 @@
 import { studio } from "./studio-wb-fixture.mjs";
 import assert from "node:assert/strict";
+import { analyze } from "../../src/domain/plan.ts";
 const start = "2027-01-29",
   failures = [];
 for (const mode of ["one", "batch", "multi", "reverse"])
@@ -29,6 +30,7 @@ for (const mode of ["one", "batch", "multi", "reverse"])
         });
       },
       async ({ btn, dialog, row, read, page, openStudio }) => {
+        const before = await read();
         if (mode === "batch") await row("a").locator(".studioOwner").click();
         else {
           const [a, b] = mode === "reverse" ? ["b", "a"] : ["a", "b"];
@@ -39,10 +41,11 @@ for (const mode of ["one", "batch", "multi", "reverse"])
               .click({ modifiers: ["Shift"] });
         }
         const person = btn("分给周宁");
-        await person.getByText(/无法分配|保留原排期/).waitFor();
+        const refit = amount > 0.6 && mode !== "one";
+        await person.getByText(refit ? "按余量改派" : "保留原排期").waitFor();
         const date = (await dialog.locator(".studioPanelBody").innerText())
           .split("\n")
-          .find((x) => x.includes("人力余量"));
+          .find((x) => x.includes("首个投入日"));
         const label = await person.innerText();
         console.log({ mode, amount, date, label });
         if (
@@ -50,23 +53,37 @@ for (const mode of ["one", "batch", "multi", "reverse"])
           !label.includes(amount === 0.6 ? "余 0.4 人日" : "余 0.39 人日")
         )
           failures.push({ mode, amount });
-        if (amount > 0.6 && mode !== "one") {
-          assert.ok(await person.isDisabled());
-          assert.equal((await read()).revision, 2);
-          return;
-        }
+        assert.ok(await person.isEnabled());
+        if (refit) assert.match(label, /2\/1 完成/);
         await person.click();
         await btn("预览更改").click();
+        assert.equal((await read()).revision, 2);
         await btn("确认保存").click();
         await dialog.waitFor({ state: "hidden" });
         await page.reload();
         await openStudio();
         await row("a").waitFor();
         const latest = await read();
+        assert.equal(latest.revision, before.revision + 1);
+        assert.deepEqual(latest.data.projects[1], before.data.projects[1]);
         const [a, b] = latest.data.projects[0].rootTasks;
         assert.deepEqual(
           [a.start, b.start, a.owner, b.owner],
           [start, start, "p2", mode === "one" ? "p0" : "p2"],
+        );
+        const model = analyze(latest.data);
+        assert.deepEqual(model.conflicts, []);
+        assert.deepEqual(model.items.get("a").slots, [
+          { day: start, load: 0.2 },
+        ]);
+        assert.deepEqual(
+          model.items.get("b").slots,
+          refit
+            ? [
+                { day: start, load: 0.19 },
+                { day: "2027-02-01", load: 0.01 },
+              ]
+            : [{ day: start, load: 0.2 }],
         );
       },
     );

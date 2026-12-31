@@ -7,7 +7,7 @@ import {
   type Delivery,
 } from "./delivery.ts";
 export type { Delivery } from "./delivery.ts";
-import { memberLabels } from "./names.ts";
+import { memberLabels, phaseNames } from "./names.ts";
 import { overheadItems, phaseRanges, type Overhead } from "./overhead.ts";
 
 import {
@@ -367,7 +367,7 @@ export type Cell = {
   items: { item: Item; load: number }[];
 };
 export const key = (id: string, d: string) => id + "/" + d;
-export function analyze(data: Data) {
+export function analyze(data: Data, planFor = schedule) {
   const members = data.people;
   const people = new Map(members.map((p) => [p.id, p]));
   let labels: ReturnType<typeof memberLabels> | undefined;
@@ -400,7 +400,7 @@ export function analyze(data: Data) {
   for (const project of data.projects) {
     for (const feature of containers(project))
       for (const task of feature.tasks)
-        record({ project, feature, task, ...schedule(task, data.calendar) });
+        record({ project, feature, task, ...planFor(task, data.calendar) });
     if (project.overheads?.length)
       for (const item of overheadItems(project, data.calendar)) record(item);
   }
@@ -426,6 +426,7 @@ export function analyze(data: Data) {
     cells,
     errors,
     conflicts,
+    calendar: data.calendar,
     projects: data.projects,
   };
 }
@@ -487,6 +488,7 @@ export function frozenProposal(item: Item | undefined) {
 
 export type PhaseLimit = {
   name: string;
+  path?: string;
   date: string;
   source?: { project: Project };
 };
@@ -518,25 +520,28 @@ export function savedPhaseLimit(t: Task, m: Model, calendar: Calendar) {
       ),
     ),
   );
-  let earliest: PhaseLimit | undefined;
+  let earliest: (PhaseLimit & { id: string }) | undefined;
   for (const { id, advance } of gates) {
     const source = phases.get(id);
     if (!source) return { name: id, date: "" };
     const date = phaseDeadlineDate(source.phase.to, advance, calendar);
     if (!earliest || earliest.date > date)
-      earliest = { name: source.phase.name, date, source };
+      earliest = { id, name: source.phase.name, date, source };
   }
-  return earliest;
+  if (earliest)
+    return { ...earliest, path: phaseNames(projects).get(earliest.id)!.path };
 }
 
 export function phaseLimitLabel(limit: PhaseLimit) {
-  const project = limit.source ? limit.source.project.name + " / " : "";
-  return "阶段截止「" + project + limit.name + "」" + limit.date;
+  const path =
+    limit.path ??
+    (limit.source ? limit.source.project.name + " / " : "") + limit.name;
+  return "阶段截止「" + path + "」" + limit.date;
 }
 
 export function phaseLimitError(limit: PhaseLimit, end: string) {
   if (!limit.date)
-    return "无法计算阶段截止「" + limit.name + "」，请核对阶段设置。";
+    return "无法计算" + phaseLimitLabel(limit) + "，请核对阶段设置。";
   return (
     phaseLimitLabel(limit) +
     "，预计超期至 " +
@@ -794,13 +799,72 @@ export function projectEffort(items: Item[]) {
 
 // Workdays in (earlier, later]. Count complete weeks and apply only overrides in range.
 export function workdayDelta(from: string, to: string, calendar: Calendar) {
+  return workdayDistance(from, to, calendar);
+}
+
+function workdayAdjustment(day: string, calendar: Calendar) {
+  return Number(work(day, calendar)) - Number(natural(day));
+}
+
+// An inclusive counter for a single pass over many intervals in one calendar.
+export function workdayCounter(calendar: Calendar) {
+  return indexedWorkdays(calendar, "inclusive");
+}
+
+function indexedWorkdays(calendar: Calendar, mode: "inclusive" | "delta") {
+  const dates = Object.keys(calendar).sort();
+  const counts = new Map<string, number>();
+  // Lazy range sums over explicit dates. Overlapping intervals share whole
+  // subtrees, and short intervals never read overrides outside their bounds.
+  const sums = new Map<number, number>();
+  function adjustments(
+    a: string,
+    b: string,
+    left = 0,
+    right = dates.length - 1,
+    node = 1,
+  ): number {
+    if (left > right || dates[left] > b || dates[right] <= a) return 0;
+    const whole = dates[left] > a && dates[right] <= b;
+    const cached = whole ? sums.get(node) : undefined;
+    if (cached !== undefined) return cached;
+    const mid = (left + right) >>> 1;
+    const sum =
+      left === right
+        ? workdayAdjustment(dates[left], calendar)
+        : adjustments(a, b, left, mid, node * 2) +
+          adjustments(a, b, mid + 1, right, node * 2 + 1);
+    if (whole) sums.set(node, sum);
+    return sum;
+  }
+  return (from: string, to: string) => {
+    const interval = from + "/" + to;
+    let count = counts.get(interval);
+    if (count === undefined) {
+      const start = mode === "inclusive" ? add(from, -1) : from;
+      count = workdayDistance(start, to, calendar, adjustments);
+      counts.set(interval, count);
+    }
+    return count;
+  };
+}
+
+function workdayDistance(
+  from: string,
+  to: string,
+  calendar: Calendar,
+  adjustments?: (a: string, b: string) => number,
+) {
   if (from === to) return 0;
   const [a, b] = from < to ? [from, to] : [to, from];
   const days = diff(b, a);
   let n = Math.floor(days / 7) * 5;
   for (let k = 0; k < days % 7; k++) if (natural(add(b, -k))) n++;
-  for (const d in calendar)
-    if (d > a && d <= b) n += Number(work(d, calendar)) - Number(natural(d));
+  if (adjustments) n += adjustments(a, b);
+  else {
+    for (const d in calendar)
+      if (d > a && d <= b) n += workdayAdjustment(d, calendar);
+  }
   return n && from > to ? -n : n;
 }
 export function forecastDue(t: Task, end: string) {
@@ -815,8 +879,28 @@ export function compareDue(
   due: string | undefined,
   calendar: Calendar,
 ) {
-  const delta = baseline && due ? workdayDelta(baseline, due, calendar) : null;
+  return comparison(baseline, due, (a, b) => workdayDelta(a, b, calendar));
+}
+
+function comparison(
+  baseline: string | undefined,
+  due: string | undefined,
+  distance: (from: string, to: string) => number,
+) {
+  const delta = baseline && due ? distance(baseline, due) : null;
   return { baseline: baseline || "", due: due || "", delta };
+}
+
+// Scope the index to one snapshot. Unchanged or missing dates need no index.
+export function dueComparator(calendar: Calendar) {
+  let count: ReturnType<typeof indexedWorkdays> | undefined;
+  function distance(from: string, to: string) {
+    if (from === to) return 0;
+    count ??= indexedWorkdays(calendar, "delta");
+    return count(from, to);
+  }
+  return (baseline: string | undefined, due: string | undefined) =>
+    comparison(baseline, due, distance);
 }
 
 function gateDates(

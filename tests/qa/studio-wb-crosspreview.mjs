@@ -41,7 +41,7 @@ await studio(
     const q = (await read()).data.projects.find((q) => q.id === "q");
     console.log(q.studio);
     assert.deepEqual(q.studio.order, ["z", "y", "x"]);
-    assert.deepEqual(q.studio.batches, [["z"], ["x"]]);
+    assert.deepEqual(q.studio.batches, []);
     const labels = impact
       .split("\n")
       .filter((line) => line.includes("优先级"))

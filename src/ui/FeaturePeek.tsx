@@ -1,8 +1,15 @@
 import { projectBaseline, baselineNode } from "../domain/baselines";
-import { taskMeasure, taskOwner } from "./taskLabels";
+import { pathLabeler } from "../domain/names";
+import {
+  dependencyLabels,
+  quoteLabel,
+  taskMeasure,
+  taskOwner,
+} from "./taskLabels";
 import {
   createContext,
   useContext,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -81,10 +88,14 @@ type Follow = (node: Node, button: HTMLButtonElement) => void;
 const Navigation = createContext<Follow | null>(null);
 export function FeatureLink({
   node,
+  path = node.path,
   children,
+  describedBy,
 }: {
   node: Source;
+  path?: string;
   children?: ReactNode;
+  describedBy?: string;
 }) {
   const follow = useContext(Navigation);
   const text = children ?? node.name;
@@ -96,8 +107,9 @@ export function FeatureLink({
       className="peekLink"
       data-peek={node.id}
       onClick={(e) => follow(node, e.currentTarget)}
-      aria-label={"查看特性 · " + node.path}
-      title={"查看 " + node.path}
+      aria-label={"查看特性 · " + path}
+      aria-describedby={describedBy}
+      title={"查看 " + path}
       aria-haspopup="dialog"
     >
       <span>{text}</span>
@@ -128,20 +140,31 @@ export function FeaturePeekProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// A feature can occur both directly and through several ancestors. The
+// endpoints survive renames and insertions, unlike the row's position.
+function linkOrigin(button: HTMLButtonElement) {
+  return button.closest<HTMLElement>("[data-peek-edge]")?.dataset.peekEdge;
+}
+
 function FeaturePeek({ origin, close }: { origin: Target; close: () => void }) {
   const { s } = usePlan();
   type Entry = Target & {
-    anchor?: { id: string; position: number; offset: number; scroll: number };
+    anchor?: { id: string; edge?: string; offset: number; scroll: number };
   };
   const [trail, navigate] = useState<Entry[]>([origin]);
   const body = useRef<HTMLDivElement>(null);
   const current = trail[trail.length - 1];
   const plan = useMemo(() => groupSchedule(s.data), [s.data]);
   const node = plan.graph.nodes.get(current.id);
+  const labels = useMemo(
+    () => dependencyLabels(plan.graph.sources, node?.project.marks ?? []),
+    [plan, node?.project.marks],
+  );
   const previous =
     trail.length > 1
       ? plan.graph.nodes.get(trail[trail.length - 2].id)
       : undefined;
+  const previousName = previous ? labels.path(previous.id, true) : "已移除";
   // The dialog stays mounted across hops. Restore the exact trigger even if
   // a colleague's update has changed the height of the rows above it.
   useLayoutEffect(() => {
@@ -153,7 +176,7 @@ function FeaturePeek({ origin, close }: { origin: Target; close: () => void }) {
       a &&
       Array.from(
         dialog.querySelectorAll<HTMLButtonElement>("[data-peek]"),
-      ).filter((b) => b.dataset.peek === a.id)[a.position];
+      ).find((b) => b.dataset.peek === a.id && linkOrigin(b) === a.edge);
     dialog.scrollTop = a?.scroll ?? 0;
     if (link && a)
       dialog.scrollTop += link.getBoundingClientRect().top - top - a.offset;
@@ -167,11 +190,7 @@ function FeaturePeek({ origin, close }: { origin: Target; close: () => void }) {
     const dialog = button.closest("dialog")!;
     const anchor = {
       id: next.id,
-      position: Array.from(
-        dialog.querySelectorAll<HTMLButtonElement>("[data-peek]"),
-      )
-        .filter((b) => b.dataset.peek === next.id)
-        .indexOf(button),
+      edge: linkOrigin(button),
       offset:
         button.getBoundingClientRect().top - dialog.getBoundingClientRect().top,
       scroll: dialog.scrollTop,
@@ -189,10 +208,10 @@ function FeaturePeek({ origin, close }: { origin: Target; close: () => void }) {
           className="body featurePeek"
           ref={body}
           tabIndex={-1}
-          aria-label={node?.name || "特性不可用"}
+          aria-label={node ? labels.path(node.id) : "特性不可用"}
         >
           {node && node.project.id === current.project ? (
-            <SavedFeature node={node} plan={plan} />
+            <SavedFeature node={node} plan={plan} labels={labels} />
           ) : (
             <p className="hint" role="alert">
               该特性已删除或已移出原项目，无法查看详情。请返回原位置继续编辑。
@@ -204,11 +223,11 @@ function FeaturePeek({ origin, close }: { origin: Target; close: () => void }) {
             <button
               type="button"
               className="peekPrev"
-              title={"上一个 · " + (previous?.name || "已移除")}
+              title={"上一个 · " + previousName}
               onClick={() => navigate(trail.slice(0, -1))}
             >
               <ArrowLeft size={16} />
-              <span className="ell">上一个 · {previous?.name || "已移除"}</span>
+              <span className="ell">上一个 · {previousName}</span>
             </button>
           ) : (
             <span>只读 · 已保存的计划</span>
@@ -225,9 +244,11 @@ function FeaturePeek({ origin, close }: { origin: Target; close: () => void }) {
 function SavedFeature({
   node,
   plan,
+  labels,
 }: {
   node: Node;
   plan: ReturnType<typeof groupSchedule>;
+  labels: ReturnType<typeof dependencyLabels>;
 }) {
   const { m, s, showRest } = usePlan();
   const { graph, dates } = plan;
@@ -261,7 +282,17 @@ function SavedFeature({
   const phaseRules = incoming.filter((r) => r.source.phase);
   const lineage = graph.lineage(node.id);
   const downstream = lineage.flatMap((n) => graph.outgoing.get(n.id) ?? []);
-  const marks = graph.milestones(node.id);
+  const originLabel = pathLabeler(lineage);
+  function via(origin: Source, downstream = false) {
+    if (origin.id === node.id) return "";
+    const name = labels.path(origin.id, !originLabel(origin).repeated);
+    return (downstream ? " · 通过" : " · 继承自") + quoteLabel(name);
+  }
+  const marks = lineage.flatMap((origin) => {
+    const { milestoneId } = origin.value;
+    if (!milestoneId) return [];
+    return [{ id: origin.id, text: labels.mark(milestoneId) + via(origin) }];
+  });
   const deadlines = graph.deadlines(node.id, s.data.calendar);
   const path = lineage
     .slice(1)
@@ -286,7 +317,7 @@ function SavedFeature({
           <span>{[node.project.name, ...path].join(" / ")}</span>
         </div>
         <div className="peekHeading">
-          <h3>{node.name}</h3>
+          <h3>{labels.path(node.id, true)}</h3>
           <span>
             {node.kind} · {node.feature ? "汇总" : "执行项"}
           </span>
@@ -362,6 +393,7 @@ function SavedFeature({
             key={i.task.id}
             item={i}
             node={graph.nodes.get(i.task.id)!}
+            labels={labels}
             child={!!node.feature}
             axis={axis}
           />
@@ -375,14 +407,16 @@ function SavedFeature({
             <Edge
               key={JSON.stringify([r.target.id, r.id])}
               rule={r}
-              id={node.id}
+              path={labels.path(r.source.id)}
+              via={via(r.target)}
             />
           ))}
           {deadlines.map((d) => (
             <p key={d.target.id}>
-              阶段截止 · {d.source.project.name} / {d.name} · {d.date}
+              阶段截止 · {d.source.project.name} /{" "}
+              {labels.path(d.source.id, true)} · {d.date}
               {d.advance > 0 && " · 提前 " + d.advance + " 工作日"}
-              {d.target.id !== node.id && " · 继承自「" + d.target.name + "」"}
+              {via(d.target)}
             </p>
           ))}
         </section>
@@ -392,10 +426,8 @@ function SavedFeature({
           <GitBranch size={16} />
           依赖关系
         </h4>
-        {marks.map((mark, i) => (
-          <p key={i}>
-            里程碑 · {mark.name}　{mark.date}
-          </p>
+        {marks.map((mark) => (
+          <p key={mark.id}>里程碑 · {mark.text}</p>
         ))}
         {!rules.length && !downstream.length && !marks.length && (
           <p>暂无前置或后续依赖</p>
@@ -404,14 +436,16 @@ function SavedFeature({
           <Edge
             key={JSON.stringify(["in", r.target.id, r.id])}
             rule={r}
-            id={node.id}
+            path={labels.path(r.source.id)}
+            via={via(r.target)}
           />
         ))}
         {downstream.map((r) => (
           <Edge
             key={JSON.stringify(["out", r.target.id, r.id])}
             rule={r}
-            id={node.id}
+            path={labels.path(r.target.id)}
+            via={via(r.source, true)}
             downstream
           />
         ))}
@@ -423,11 +457,13 @@ function SavedFeature({
 function Booking({
   item,
   node,
+  labels,
   child,
   axis,
 }: {
   item: Item;
   node: Node;
+  labels: ReturnType<typeof dependencyLabels>;
   child: boolean;
   axis: ReturnType<typeof dateWindow> | null;
 }) {
@@ -439,7 +475,9 @@ function Booking({
     <div className="peekBooking">
       {child && (
         <div className="peekBookingHead">
-          <FeatureLink node={node} />
+          <FeatureLink node={node} path={labels.path(node.id)}>
+            {labels.path(node.id, true)}
+          </FeatureLink>
           <span>
             {taskOwner(task, m.memberNames.get(task.owner))} ·{" "}
             {taskMeasure(task)}
@@ -500,28 +538,34 @@ function Booking({
 }
 function Edge({
   rule,
-  id,
+  path,
+  via,
   downstream = false,
 }: {
   rule: Rule;
-  id: string;
+  path: string;
+  via: string;
   downstream?: boolean;
 }) {
   const related = downstream ? rule.target : rule.source;
-  const via = downstream ? rule.source : rule.target;
+  const details = useId();
   return (
-    <div className="peekRule">
+    <div
+      className="peekRule"
+      data-peek-edge={JSON.stringify([rule.source.id, rule.target.id])}
+    >
       <span>{related.phase ? "阶段" : downstream ? "后续" : "前置"}</span>
       <div>
-        <FeatureLink node={related}>{related.path}</FeatureLink>
-        <p>
+        <FeatureLink node={related} path={path} describedBy={details}>
+          {path}
+        </FeatureLink>
+        <p id={details}>
           {related.phase &&
             related.phase.from + " 至 " + related.phase.to + " · "}
           {rule.gate && "开发准出 · "}
           {relationLabels[rule.type]}（{rule.type}） ·{" "}
           {rule.lag ? "间隔 " + rule.lag + " 工作日" : "无额外间隔"}
-          {via.id !== id &&
-            (downstream ? " · 通过" : " · 继承自") + "「" + via.name + "」"}
+          {via}
         </p>
       </div>
     </div>

@@ -57,11 +57,71 @@ for (const rate of [0.81])
         await btn("预览更改").click();
         const impact = page.locator(".impact");
         for (let i = 0; i < 4; i++) {
-          await btn("确认保存").click();
+          const hold = i === 0 && !!process.env.STUDIO_IMPACT_REPEAT;
+          if (hold) {
+            await btn("确认保存").focus();
+            await page.keyboard.down("Enter");
+          } else if (process.env.STUDIO_IMPACT_FOCUS)
+            await btn("确认保存").press("Enter");
+          else await btn("确认保存").click();
           await impact.waitFor();
           await btn("保存并顺延 1 项", page).waitFor();
-          await page.keyboard.press("Escape");
+          if (hold) {
+            const focused = await page.evaluate(
+              () => document.activeElement.ariaLabel,
+            );
+            await page.keyboard.down("Enter");
+            await page.keyboard.up("Enter");
+            await page.evaluate(
+              () =>
+                new Promise((r) =>
+                  requestAnimationFrame(() => requestAnimationFrame(r)),
+                ),
+            );
+            const state = {
+              focused,
+              active: await page.evaluate(() => document.activeElement.tagName),
+              impact: await impact.isVisible(),
+              preview: await btn("确认保存").isVisible(),
+              revision: (await read()).revision,
+            };
+            console.log(JSON.stringify(state));
+            assert.equal(state.revision, before.revision);
+            assert.ok(state.impact);
+          }
+          if (process.env.STUDIO_IMPACT_FOCUS && i % 2)
+            await btn("返回调整", page).press("Enter");
+          else await page.keyboard.press("Escape");
           await impact.waitFor({ state: "hidden" });
+          if (process.env.STUDIO_IMPACT_FOCUS) {
+            await btn("确认保存").waitFor();
+            await page.waitForFunction(
+              () =>
+                document
+                  .querySelector(".studioShell")
+                  ?.getAttribute("aria-busy") !== "true",
+            );
+            await page.evaluate(
+              () =>
+                new Promise((r) =>
+                  requestAnimationFrame(() => requestAnimationFrame(r)),
+                ),
+            );
+            const inspect = () =>
+              dialog.evaluate((el) => ({
+                inside: el.contains(document.activeElement),
+                active: document.activeElement.tagName,
+                text:
+                  document.activeElement.ariaLabel ||
+                  document.activeElement.innerText.slice(0, 12),
+              }));
+            const state = await inspect();
+            await page.keyboard.press(
+              process.env.WB_ENGINE === "webkit" ? "Alt+Tab" : "Tab",
+            );
+            console.log(JSON.stringify({ i, state, next: await inspect() }));
+            assert.ok(state.inside);
+          }
           const preview = await btn("确认保存").isVisible();
           console.log({
             adjust,

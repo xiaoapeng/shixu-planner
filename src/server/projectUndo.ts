@@ -1,4 +1,5 @@
 import type { Data, Member } from "../domain/plan.ts";
+import { samePlanValue } from "../domain/planValue.ts";
 import { fingerprint } from "./tokens.ts";
 import { check } from "./validate.ts";
 
@@ -16,6 +17,22 @@ export function publicMembers(rows: StoredMember[]): Member[] {
   }));
 }
 
+// Validation can reorder object fields, including the fields of a task.
+// Keep every array in order, including the people, tasks and daily profiles.
+function planFingerprint(plan: Data) {
+  return fingerprint(
+    JSON.stringify(plan, (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((k) => [k, value[k]]),
+          )
+        : value,
+    ),
+  );
+}
+
 export async function pruneGrants(
   before: Data,
   next: Data,
@@ -25,7 +42,7 @@ export async function pruneGrants(
 ) {
   const remaining = new Set(next.projects.map((p) => p.id));
   if (before.projects.every((p) => remaining.has(p.id))) return;
-  const original = await fingerprint(JSON.stringify(before));
+  const original = await planFingerprint(before);
   for (const m of members) {
     const kept = m.projects.filter((id) => remaining.has(id));
     const changed = kept.length !== m.projects.length;
@@ -46,6 +63,7 @@ export async function restoreGrants(
   members: Member[],
   actor: Member,
   revision: number,
+  submitted?: unknown,
 ) {
   const owner = stored.find((m) => m.undoDeletion?.original);
   check(
@@ -58,8 +76,14 @@ export async function restoreGrants(
     "仅原操作人可撤销该次删除",
     403,
   );
+  // Earlier deletions used the stored order. The submitted order is only
+  // eligible if validation has not changed any part of the submitted plan.
+  const original = owner.undoDeletion.original;
   check(
-    owner.undoDeletion.original === (await fingerprint(JSON.stringify(next))),
+    original === (await planFingerprint(next)) ||
+      original === (await fingerprint(JSON.stringify(next))) ||
+      (samePlanValue(submitted, next) &&
+        original === (await fingerprint(JSON.stringify(submitted)))),
     "撤销时必须恢复原计划",
   );
   const byId = new Map(stored.map((m) => [m.id, m.undoDeletion]));

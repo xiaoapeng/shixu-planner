@@ -511,6 +511,48 @@ for (const evidence of [
   );
 }
 
+test("撤销删除公共投入允许日历和阶段投入的键换序，仍须完整恢复历史计划", async (t) => {
+  const call = setup(t);
+  const { data } = await call("read");
+  const { revision } = await call("join", {}, 200, guest);
+  data.calendar = { "2027-01-01": false, "2027-01-02": true };
+  data.projects[0].overheads = [
+    {
+      id: "support",
+      name: "支持",
+      owner: "p2",
+      scope: "project",
+      mode: "phases",
+      rates: { alphas0: 0.2, alphas1: 0.1 },
+    },
+  ];
+  const saved = await call("save", { data, revision });
+  delete data.projects[0].overheads;
+  const removed = await call("save", { data, revision: saved.revision });
+  const undo = structuredClone(saved.data);
+  undo.calendar = { "2027-01-02": true, "2027-01-01": false };
+  undo.projects[0].overheads[0].rates = { alphas1: 0.1, alphas0: 0.2 };
+  const request = { data: undo, revision: removed.revision };
+  await call("save", request, 403, guest);
+  await call("save", { data: undo, revision: saved.revision }, 409);
+  const invalid = structuredClone(undo);
+  invalid.projects[0].overheads[0].rates.alphas0 = 1.01;
+  await call("save", { ...request, data: invalid }, 400);
+  for (const change of [
+    (d) => (d.calendar["2027-01-01"] = true),
+    (d) => (d.projects[0].overheads[0].rates.alphas0 = 0.3),
+    (d) => d.projects[0].features[0].tasks.reverse(),
+  ]) {
+    const altered = structuredClone(undo);
+    change(altered);
+    await call("save", { ...request, data: altered }, 409);
+  }
+  assert.deepEqual((await call("read")).data, removed.data);
+  const restored = await call("save", request);
+  assert.equal(restored.revision, removed.revision + 1);
+  assert.deepEqual((await call("read")).data, saved.data);
+});
+
 test("同次保存不能把有台账的特性编号转给公共投入", async (t) => {
   const call = setup(t);
   const { data, revision } = await call("read");

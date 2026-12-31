@@ -46,7 +46,7 @@ for (const [day, next] of [
         });
         p.studio = { order: [..."abcd"], fixed: [], batches: [["a"], ["b"]] };
       },
-      async ({ page, dialog, btn, row, read }) => {
+      async ({ page, dialog, btn, row, read, openStudio }) => {
         await page.clock.setFixedTime(new Date(Date.now()));
         assert.equal(today(), day);
         await row("c").locator(".studioRank").press("ArrowDown");
@@ -55,6 +55,15 @@ for (const [day, next] of [
         const input = dialog.getByLabel("批次起点");
         await input.fill("");
         await input.fill(day);
+        if (process.env.STUDIO_ROLL_RELOAD) {
+          await btn("退出沉浸排期").click();
+          await btn("保留并退出").click();
+          await dialog.waitFor({ state: "hidden" });
+          await page.reload();
+          await openStudio();
+          await choose();
+          assert.equal(await input.inputValue(), day);
+        }
         await btn("全局").click();
         const tip = dialog.locator("[data-studio-zoom]").last();
         await tip.press("Enter");
@@ -73,9 +82,39 @@ for (const [day, next] of [
         assert.equal(await input.inputValue(), day);
         await btn("确认落位").click();
         await btn("预览更改").click();
-        await btn("确认保存").click();
+        const repeat = !!process.env.STUDIO_ROLL_REPEAT;
+        if (repeat) {
+          await btn("确认保存").focus();
+          await page.keyboard.down("Enter");
+        } else await btn("确认保存").click();
         const impact = page.locator(".impact");
         await impact.waitFor();
+        if (repeat) {
+          const active = () =>
+            page.evaluate(() => [
+              document.activeElement.tagName,
+              document.activeElement.ariaLabel,
+              document.activeElement.innerText?.slice(0, 30),
+            ]);
+          const before = await active();
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+          await page.evaluate(
+            () =>
+              new Promise((r) =>
+                requestAnimationFrame(() => requestAnimationFrame(r)),
+              ),
+          );
+          console.log({
+            before,
+            after: await active(),
+            impact: await impact.isVisible(),
+            revision: (await read()).revision,
+          });
+          assert.equal((await read()).revision, 2);
+          assert.ok(await impact.isVisible());
+        }
         await btn("保存并顺延 1 项", page).click();
         await dialog.waitFor({ state: "hidden" });
         const latest = await read(),

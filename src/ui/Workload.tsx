@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { usePlan, Avatar, Unit } from "./common";
 import { RestToggle, TimeRuler, ZoomButtons, useTimeline } from "./Timeline";
+import { readZoom, restoreSpan, writeZoom } from "./zoomPreferences";
 import {
   monthSpan,
   shiftSpan,
@@ -63,22 +64,28 @@ export function LoadWave({ cells, peak }: { cells: Cells; peak: number }) {
 }
 
 export function Workload() {
-  const { s, m, amount, open } = usePlan();
+  const { s, m, amount, open, showRest } = usePlan();
   const [display, setDisplay] = useState<"波形" | "热力" | "人员">("波形");
   const [expanded, expand] = useState<string[]>([]);
   const revealMemberRef = useRef<string | null>(null);
   const people = display === "人员";
   const heat = display !== "波形";
-  const [mode, view] = useState<"双周" | "月" | "自定义">("双周");
+  const [preferred] = useState(() => readZoom(s.me.id, "workload"));
+  const [mode, view] = useState<"双周" | "月" | "自定义">(
+    typeof preferred === "number" ? "自定义" : preferred ?? "双周",
+  );
   const [span, setSpan] = useState<Span>(() => {
-    return shiftSpan(
-      { first: loadStart(m.cells.values(), today()), count: 14 },
-      0,
-    );
+    const start = loadStart(m.cells.values(), today());
+    if (preferred === "月") return monthSpan(start);
+    if (typeof preferred === "number")
+      return restoreSpan(start, preferred, showRest ? null : s.data.calendar, 62);
+    return shiftSpan({ first: start, count: 14 }, 0);
   });
   const { first, count } = span;
-  function choose(d: string, v = mode) {
+  function choose(d: string, preset?: "双周" | "月") {
     if (!validDate(d)) return;
+    if (preset) writeZoom(s.me.id, "workload", preset);
+    const v = preset ?? mode;
     view(v);
     setSpan(
       v === "月"
@@ -93,9 +100,10 @@ export function Workload() {
   const [width, resize] = useState(960);
   const axis = useTimeline(
     scroll,
+    "workload",
     span,
-    (next) => {
-      view(next.count === 14 ? "双周" : "自定义");
+    (next, restored) => {
+      view(restored ? mode : next.count === 14 ? "双周" : "自定义");
       setSpan(next);
     },
     Math.min(62, Math.max(31, Math.floor(width / 12))),

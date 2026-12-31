@@ -4,6 +4,93 @@ import type { Studio } from "./draft.ts";
 export const wireKey = ({ id, target }: { id: string; target: string }) =>
   JSON.stringify([id, target]);
 
+export const wireLayer = (edge: { bad: boolean; lit: boolean }) =>
+  Number(edge.lit) + 2 * Number(edge.bad);
+
+export const DENSE_PATHS = 400;
+
+// Thousands of folded tasks can share the same start and converge within
+// a fraction of one pixel. Omit only interior ink covered by its neighbours.
+// Hit paths, titles, stacking order and the actual dates remain independent.
+export function overdrawnWires(
+  paths: ReturnType<typeof studioWires>,
+  scale: number,
+  width: number,
+) {
+  type Line = (typeof paths)[number];
+  const skipped = new Set<Line>();
+  if (paths.length <= DENSE_PATHS) return skipped;
+  const gap = scale / 8;
+  function adjacent(a: Line, b: Line) {
+    return (
+      a.a === b.a &&
+      a.b === b.b &&
+      a.lane === undefined &&
+      b.lane === undefined &&
+      a.x === b.x &&
+      a.from === b.from &&
+      a.to === b.to &&
+      wireLayer(a) === wireLayer(b) &&
+      a.u < b.u &&
+      b.u - a.u <= gap
+    );
+  }
+  let last = paths[0];
+  for (let i = 1; i + 1 < paths.length; i++) {
+    const line = paths[i];
+    // Stay on the short, direct curve. Near either outer edge the painted
+    // markers and their wider hit strokes can have different centres.
+    if (
+      line.x >= 6 &&
+      line.x <= width - 6 &&
+      line.u >= 6 &&
+      line.u <= width - 6 &&
+      Math.abs(line.u - line.x) < 34 &&
+      adjacent(last, line) &&
+      adjacent(line, paths[i + 1])
+    ) {
+      skipped.add(line);
+    } else last = line;
+  }
+  return skipped;
+}
+
+// A hidden date can route thousands of edges between the same two folded
+// rows along one path. Keep the topmost stroke in its original paint order.
+// The model and the deadline layout still use the complete edge list.
+export function wireDrawing(
+  lines: ReturnType<typeof studioWires>,
+  folded: boolean,
+) {
+  const covered = new Map<string, string[]>();
+  if (!folded || lines.length <= 40) return { paths: lines, covered };
+  const top = new Map<string, (typeof lines)[number]>();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const edge = lines[i];
+    // Use exact coordinates. Subpixel slots on the same day and distinct
+    // highlighting layers must remain separate even at overview scale.
+    const route = [
+      wireLayer(edge),
+      edge.a.y,
+      edge.b.y,
+      edge.x,
+      edge.u,
+      edge.lane,
+    ].join(":");
+    const front = top.get(route);
+    if (!front) {
+      top.set(route, edge);
+      continue;
+    }
+    const key = wireKey(front);
+    const others = covered.get(key);
+    if (others) others.push(wireKey(edge));
+    else covered.set(key, [wireKey(edge)]);
+  }
+  const paths = covered.size ? Array.from(top.values()).reverse() : lines;
+  return { paths, covered };
+}
+
 export type Box = {
   x: number;
   right: number;
@@ -13,9 +100,39 @@ export type Box = {
   outside?: boolean;
 };
 
+export type RowPorts = { top: number[]; bottom: number[] };
+
+// Folded tasks share a box. Use the same visible, filtered endpoints as
+// the SVG so a hidden dependency never displaces a deadline label.
+export function deadlinePorts(
+  lines: ReturnType<typeof studioWires>,
+  boxes: Map<string, Box>,
+  deadlineRows: string[],
+) {
+  const ports = new Map<Box, RowPorts>();
+  if (!deadlineRows.length || !lines.length) return ports;
+  for (const id of deadlineRows) {
+    const box = boxes.get(id);
+    if (box && !ports.has(box)) ports.set(box, { top: [], bottom: [] });
+  }
+  for (const { a, b, x, u } of lines) {
+    const down = a.y < b.y;
+    ports.get(a)?.[down ? "bottom" : "top"].push(x);
+    ports.get(b)?.[down ? "top" : "bottom"].push(u);
+  }
+  return ports;
+}
+
 // Keep the original markers while they fit. At smaller scales the widest
 // arrowhead (4 px per side) must fit the outermost slot's inset.
 export const wireMarkerScale = (cell: number) => Math.min(1, cell / 17);
+
+// Keep the calendar anchors in studioWires unchanged. Only the rendered
+// marker and its larger transparent hit area need room at the SVG edges.
+export function insetWirePort(x: number, width: number, radius: number) {
+  const pad = Math.min(width / 2, radius);
+  return Math.max(pad, Math.min(width - pad, x));
+}
 
 export function studioWires({
   edges,
@@ -88,8 +205,5 @@ export function studioWires({
         : i * cell + margin + ((cell - 2 * margin) * slot) / (count - 1);
     return { ...e, x, u, a, b, lane: lane(a, b, x, u), lit };
   });
-  return lines.sort(
-    (a, b) =>
-      Number(a.lit) + 2 * Number(a.bad) - Number(b.lit) - 2 * Number(b.bad),
-  );
+  return lines.sort((a, b) => wireLayer(a) - wireLayer(b));
 }

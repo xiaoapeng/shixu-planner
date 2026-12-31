@@ -10,6 +10,7 @@ import {
   validDate,
   work,
   workingDays,
+  schedule,
   range,
   diff,
 } from "../../domain/plan.ts";
@@ -17,12 +18,18 @@ import { reserved } from "../../domain/delivery.ts";
 import { planningWindow } from "../../domain/autoSchedule.ts";
 import { studioSignature } from "../../domain/studioReconcile.ts";
 import { indexTree } from "../../domain/tree.ts";
+import { labelKey } from "../../domain/names.ts";
 import { matchesRole } from "../../domain/staffing.ts";
 import {
   dependencyGraph,
   dependencySignature,
+  type Rule,
 } from "../../domain/relations.ts";
-import { dependencyLabels } from "../taskLabels.ts";
+import {
+  dependencyLabels,
+  dependencyTaskLabel,
+  quoteLabel,
+} from "../taskLabels.ts";
 import {
   groupSchedule,
   type DependencyRisk,
@@ -30,6 +37,8 @@ import {
 import { phaseRanges } from "../../domain/overhead.ts";
 import {
   assignStudio,
+  changeStudioEffort,
+  withStudioEffort,
   moveStudio,
   fixStudio,
   releaseStudio,
@@ -40,6 +49,7 @@ import {
   linkStudioTasks,
   unlinkStudioTasks,
   moveStudioPriority,
+  priorityShift,
   studioOrderIntent,
   studioLabels,
   normalizeStudio,
@@ -47,34 +57,92 @@ import {
   mergeStudioBatches,
 } from "../../domain/studioOrder.ts";
 
-function selectedBatches(layout: StudioLayout, selected: Set<string>) {
-  return layout.batches.filter((batch) => batch.some((id) => selected.has(id)));
-}
-function bookings(project: Project, layout: StudioLayout, ids: string[]) {
-  const { byId } = indexTree(project);
-  const fixed = new Map(layout.fixed.map((f) => [f.id, f]));
-  const items = ids.map((id) => {
+import {
+  type AssignmentCommand,
+  type Bookings,
+  assignmentResult,
+  bookings,
+  incomingTasks,
+  pendingReassignments,
+  reviewAssignment,
+  sameGroups,
+  selectedBatches,
+} from "./assignmentResult.ts";
+
+// A typed shift is only a proposal for the currently scheduled group.
+// Never transfer the input to a different group when a reply arrives.
+export function samePlacement(ctx: Studio, ids: string[], next: Project) {
+  const group = next.studio?.batches.find((g) => g.includes(ids[0]));
+  if (
+    (group &&
+      (group.length !== ids.length || group.some((id, i) => id !== ids[i]))) ||
+    (!group && ids.length !== 1) ||
+    next.studio?.fixed.some((entry) => entry.id === ids[0])
+  )
+    return false;
+  const { byId } = indexTree(next);
+  return ids.every((id) => {
+    const prior = ctx.task(id);
     const task = byId.get(id)?.task;
-    if (!task) throw Error("执行项已变化，请重新选择");
-    const period = fixed.get(id);
-    return {
-      owner: task.owner,
-      start: task.start,
-      fixed: period && [period.from, period.to, period.rate],
-    };
+    return (
+      !!task?.start && task.start === prior.start && task.owner === prior.owner
+    );
   });
-  return { items, batches: selectedBatches(layout, new Set(ids)) };
 }
 
-type Bookings = ReturnType<typeof bookings>;
+// Record the booking at form open, before any undo during version review.
+// For a fixed period the total is derived from the calendar.
+export function fixedTarget(task: Task, layout?: StudioLayout) {
+  const period = layout?.fixed.find((f) => f.id === task.id);
+  return JSON.stringify([
+    task.id,
+    task.lineage,
+    task.owner,
+    period ? [period.from, period.to, period.rate] : placementSignature(task),
+    layout?.batches.find(
+      (group) => group.length > 1 && group.includes(task.id),
+    ),
+  ]);
+}
+
+export function canResumeFixed(
+  { id, owner, target }: { id: string; owner: string; target: string },
+  next: Project,
+  { data, day }: Base,
+) {
+  const task = indexTree(next).byId.get(id)?.task;
+  return (
+    !!task &&
+    !task.delivery &&
+    fixedTarget(task, next.studio) === target &&
+    (!owner || data.people.some((person) => person.id === owner)) &&
+    !studioBlocked(task, next, data.calendar, day) &&
+    !frozenToLimit(next, data)
+  );
+}
+
+export function canResumeEffort(
+  { id, target }: { id: string; target: string },
+  next: Project,
+  { data, day }: Base,
+) {
+  const task = indexTree(next).byId.get(id)?.task;
+  return (
+    !!task &&
+    !next.studio?.fixed.some((f) => f.id === id) &&
+    fixedTarget(task, next.studio) === target &&
+    !studioBlocked(task, next, data.calendar, day)
+  );
+}
+
 export type Command =
   | {
-      kind: "assign";
-      ids: string[];
-      owner: string;
-      intent?: Bookings;
-      result?: string;
+      kind: "effort";
+      id: string;
+      days: number;
+      intent?: ReturnType<typeof estimateOf>;
     }
+  | AssignmentCommand
   | {
       kind: "move";
       ids: string[];
@@ -112,62 +180,52 @@ export type Command =
       intent?: ReturnType<typeof studioOrderIntent>;
     };
 
-// Assignment may split non-adjacent or dated selections into several batches.
-// Compare the actual result, including full membership of every touched batch.
-function assignmentResult(
+// The person and delivery settings identify the estimate. A preceding
+// placement may legitimately recalculate its dates and daily loads.
+function effortTask(tree: ReturnType<typeof indexTree>, id: string) {
+  const t = tree.byId.get(id)?.task;
+  if (!t) throw Error("原执行项已不存在，请重新选择");
+  return t;
+}
+
+function estimateTarget(t: Task, owner = t.owner) {
+  return JSON.stringify(
+    [t.lineage, owner, t.rate, t.delivery, t.mode],
+    comparable,
+  );
+}
+
+function estimateOf(t: Task, days: number) {
+  // A shorter estimate may trim the tail. The identical committed result
+  // can be skipped, but a different curve at the same total needs review.
+  const profile = JSON.stringify(t.profile ?? null);
+  const result = t.profile
+    ? JSON.stringify(withStudioEffort(t, days).profile ?? null)
+    : profile;
+  return {
+    days: t.days,
+    target: estimateTarget(t),
+    start: t.start,
+    profile,
+    ...(result !== profile && { result }),
+  };
+}
+
+export function recordResult(
+  cmd: Command,
   project: Project,
-  layout: StudioLayout,
-  ids: string[],
-) {
-  const selected = new Set(ids);
-  const { byId } = indexTree(project);
-  return JSON.stringify([
-    ids.map((id) => {
-      const task = byId.get(id)?.task;
-      return (
-        task && [
-          id,
-          task.owner,
-          task.start,
-          task.days,
-          task.rate,
-          task.profile,
-          task.delivery,
-          task.mode,
-        ]
-      );
-    }),
-    selectedBatches(layout, selected),
-    layout.fixed.filter((f) => selected.has(f.id)),
-  ]);
-}
-
-export function recordResult(cmd: Command, project: Project): Command {
+  tree?: ReturnType<typeof indexTree>,
+): Command {
   return cmd.kind === "assign"
-    ? { ...cmd, result: assignmentResult(project, project.studio!, cmd.ids) }
+    ? {
+        ...cmd,
+        result: assignmentResult(
+          tree ?? indexTree(project),
+          project.studio!,
+          cmd.ids,
+        ),
+      }
     : cmd;
-}
-
-// Reordering can join two formerly separate selections or split one, even
-// when neither version had batches before assigning. Compare memberships,
-// not the order of the batches or the priority inside each one.
-function sameGroups(original: string[][], current: string[][]) {
-  if (original.length !== current.length) return false;
-  const groupOf = new Map<string, string[]>();
-  for (const group of original) for (const id of group) groupOf.set(id, group);
-  return current.every((group) => {
-    const before = groupOf.get(group[0]);
-    return (
-      before?.length === group.length &&
-      group.every((id) => groupOf.get(id) === before)
-    );
-  });
-}
-
-// Keep the saved assignment encoding intact for existing drafts. Only
-// priorities can differ when recognizing a completed assignment.
-function savedGroups(result: string): string[][] {
-  return JSON.parse(result)[1];
 }
 
 function cutSource(command: Command) {
@@ -178,11 +236,15 @@ function cutSource(command: Command) {
 
 // Check the outcome as well as the input. In ABC, removing B separates
 // A and C. Repeating the same command after a reorder to ACB would join them.
-function checkRegroup(command: Command, layout: StudioLayout) {
+function checkRegroup(
+  command: Command,
+  layout: StudioLayout,
+  assignedGroups?: string[][],
+) {
   let expected: string[][];
   if (command.kind === "assign") {
-    if (!command.result || command.ids.length < 2) return;
-    expected = savedGroups(command.result);
+    if (!assignedGroups || command.ids.length < 2) return;
+    expected = assignedGroups;
   } else if (command.kind === "fix" || command.kind === "split") {
     const source = cutSource(command);
     if (!source || source.length < 3) return;
@@ -191,7 +253,10 @@ function checkRegroup(command: Command, layout: StudioLayout) {
       (group) => group.length,
     );
   } else return;
-  const current = selectedBatches(layout, new Set(expected.flat()));
+  const current = selectedBatches(
+    layout,
+    new Set(command.kind === "assign" ? command.ids : expected.flat()),
+  );
   if (!sameGroups(expected, current))
     throw Error(
       command.kind === "assign"
@@ -207,13 +272,21 @@ export function captureIntent(
   project: Project,
 ): Command {
   switch (command.kind) {
+    case "effort":
+      return {
+        ...command,
+        intent: estimateOf(
+          effortTask(indexTree(project), command.id),
+          command.days,
+        ),
+      };
     case "release":
     case "assign":
     case "fix":
       return {
         ...command,
         intent: bookings(
-          project,
+          indexTree(project),
           layout,
           command.kind === "fix" ? [command.id] : command.ids,
         ),
@@ -259,6 +332,7 @@ export function captureIntent(
 }
 
 export type Base = { data: Data; pid: string; day: string; revision: number };
+export const STUDIO_UNDO_LIMIT = 30;
 export type Draft = {
   project: Project;
   actions: Command[];
@@ -314,15 +388,35 @@ export function run(
     if (result === scope) return data;
     return scope === data
       ? result
-      : replace(data, result.projects.find((p) => p.id === pid)!);
+      : replace(
+          data,
+          result.projects.find((p) => p.id === pid)!,
+        );
   }
   return execute(data, pid, day, action);
 }
 
-function execute(data: Data, pid: string, day: string, action: Command): Data {
+function execute(
+  data: Data,
+  pid: string,
+  day: string,
+  action: Command,
+  layout?: StudioLayout,
+  dependents?: (ids: string[]) => Set<string>,
+): Data {
   switch (action.kind) {
+    case "effort":
+      return changeStudioEffort(data, pid, action.id, action.days, day, layout);
     case "assign":
-      return assignStudio(data, pid, action.ids, action.owner, day);
+      return assignStudio(
+        data,
+        pid,
+        action.ids,
+        action.owner,
+        day,
+        action.refit,
+        layout,
+      );
     case "move":
       return moveStudio(
         data,
@@ -353,6 +447,8 @@ function execute(data: Data, pid: string, day: string, action: Command): Data {
         action.id,
         action.target,
         action.intent,
+        layout,
+        dependents,
       );
     case "link":
       return linkStudioTasks(data, pid, action.id, action.target);
@@ -386,16 +482,165 @@ type PlacementCheck = { id: string; step: number } & (
 );
 type ReplayCommand = Command & {
   draftStep?: number;
+  effortOrigin?: Project[];
   originalLoads?: [string, string][];
   placementChecks?: PlacementCheck[];
   rankCheck?: { before: string[]; intended: string[]; origin: Base };
 };
+function reassignedDates(command: AssignmentCommand) {
+  if (!command.refit || !command.intent) return [];
+  return incomingTasks(command);
+}
+
 function changesRank(c: Command) {
   return c.kind === "priority" || c.kind === "link";
 }
 function loadSignature(task: Task | undefined) {
   return JSON.stringify([task?.days, task?.rate, task?.profile]);
 }
+
+// Only first placement, refitting and assigning dated work consult other
+// tasks' bookings. A manual shift preserves offsets within its own group.
+function scheduledTransfer(cmd: Command) {
+  if (cmd.kind === "move" && (!cmd.intent?.scheduled || cmd.refit))
+    return { owner: cmd.intent?.owner, ids: cmd.ids };
+  if (cmd.kind === "assign") {
+    const ids = incomingTasks(cmd);
+    if (ids.length) return { owner: cmd.owner, ids };
+  }
+}
+
+type EstimateGraph = ReturnType<typeof dependencyGraph>;
+
+// A scheduling step between two estimates must not silently move a successor
+// or take a different share of the assignee's day. Check both versions and
+// apply draft link changes up to each placement, never changes made later.
+function usesEstimate(
+  graph: EstimateGraph,
+  actions: ReplayCommand[],
+  id: string,
+  owner: string | undefined,
+  index: number,
+  match: number,
+) {
+  const links = new Map<string, Map<string, boolean>>();
+  let affected: Set<string> | undefined;
+  for (let i = 0; i < match; i++) {
+    const cmd = actions[i];
+    if (cmd.kind === "link" || cmd.kind === "unlink") {
+      const targets = links.get(cmd.id) ?? new Map<string, boolean>();
+      targets.set(cmd.target, cmd.kind === "link");
+      links.set(cmd.id, targets);
+      affected = undefined;
+    }
+    if (i <= index) continue;
+    const transfer = scheduledTransfer(cmd);
+    if (!transfer) continue;
+    if (transfer.owner === owner) return true;
+    affected ??= graph.successors(id, links);
+    for (const key of transfer.ids) if (affected.has(key)) return true;
+  }
+  return false;
+}
+
+// Undated transfers have no reservation. Track the owner at each estimate,
+// stopping at the first operation that can change dates or daily loads.
+function pendingAssignment(
+  actions: ReplayCommand[],
+  index: number,
+  task: Task,
+  old: ReturnType<typeof estimateOf>,
+) {
+  if (old.start || task.start) return;
+  let target = old.target;
+  const changes = new Map<number, string>();
+  for (let i = index + 1; i < actions.length; i++) {
+    const action = actions[i];
+    if (action.kind === "fix" && action.id === task.id) break;
+    if (!("ids" in action)) continue;
+    const pos = action.ids.indexOf(task.id);
+    if (pos < 0) continue;
+    if (action.kind !== "assign" || !action.result) break;
+    const before = action.intent?.items[pos];
+    if (
+      !before ||
+      before.start ||
+      before.fixed ||
+      estimateTarget(task, before.owner) !== target
+    )
+      break;
+    if (before.owner === action.owner) continue;
+    target = estimateTarget(task, action.owner);
+    changes.set(i, target);
+  }
+  const actual = estimateTarget(task);
+  if (changes.size && (actual === old.target || actual === target))
+    return { before: old.target, changes };
+}
+
+// Keep the matching step itself so locks, freezes and the exact curve are
+// checked normally. Intervening operations are still replayed in order.
+function matchingEffort(
+  actions: ReplayCommand[],
+  index: number,
+  id: string,
+  current: ReturnType<typeof estimateOf>,
+  graphs: () => { latest: EstimateGraph; original: EstimateGraph } | undefined,
+  assignment?: ReturnType<typeof pendingAssignment>,
+) {
+  let match = index;
+  let target = assignment?.before ?? current.target;
+  for (let i = index + 1; i < actions.length; i++) {
+    const next = actions[i];
+    if (next.kind !== "effort") {
+      // Including an existing owner's task in a selection can regroup it,
+      // but its own reservation stays put. Incoming work is checked below.
+      if (next.kind === "assign") {
+        const at = next.ids.indexOf(id);
+        if (at >= 0 && next.intent?.items[at]?.owner !== next.owner) {
+          const after = assignment?.changes.get(i);
+          if (!after) break;
+          target = after;
+        }
+      } else if (
+        (next.kind === "fix" && next.id === id) ||
+        ("ids" in next && next.ids.includes(id))
+      )
+        break;
+      continue;
+    }
+    if (next.id !== id) continue;
+    const saved = next.intent;
+    if (!saved || saved.target !== target || saved.start !== current.start)
+      break;
+    if (
+      next.days === current.days &&
+      (saved.result ?? saved.profile) === current.profile
+    )
+      match = i;
+  }
+  // Undated work has neither a reservation nor a delivery date. Only build
+  // dependency graphs for a real match spanning a capacity-based operation.
+  if (
+    current.start &&
+    match > index + 1 &&
+    actions.slice(index + 1, match).some(scheduledTransfer)
+  ) {
+    const pair = graphs();
+    if (!pair) return index;
+    // Earlier local edits may have reassigned this task before either
+    // estimate. Its owner now is the one that occupied the intermediate days.
+    const { latest, original } = pair;
+    const owner = latest.nodes.get(id)?.task?.owner;
+    if (
+      usesEstimate(latest, actions, id, owner, index, match) ||
+      usesEstimate(original, actions, id, owner, index, match)
+    )
+      return index;
+  }
+  return match;
+}
+
 export function replay(
   base: Base,
   actions: ReplayCommand[],
@@ -424,8 +669,7 @@ export function replayWithSteps(
     base,
     actions,
     restoringSameVersion ? "restore" : "rebase",
-    past,
-    onMove,
+    { past, onMove },
   );
   const checks = actions[0]?.placementChecks;
   if (checks?.length) {
@@ -508,15 +752,27 @@ function rankStep(
   if (ranks.length === 1) return ranks[0].draftStep;
   let previous = reversed(before);
   let changed: number | undefined;
-  let data = base.data;
-  for (const cmd of actions) {
-    data = run(data, base.pid, base.day, cmd);
-    if (!changesRank(cmd)) continue;
-    const current = reversed(
-      data.projects.find((p) => p.id === base.pid)!.studio?.order ?? before,
-    );
-    if (current !== previous) changed = cmd.draftStep;
+  function onRank(step: number, order: string[]) {
+    const current = reversed(order);
+    if (current !== previous) changed = step;
     previous = current;
+  }
+  // Each drag records both validated groups. Only move their rows, without
+  // recalculating intervening assignments and dates.
+  let order = before;
+  for (const cmd of ranks) {
+    if (cmd.kind !== "priority" || !cmd.intent) {
+      // A link can move any dependent row. Restore the whole sequence
+      // with the shared graph, without merging or recording undo again.
+      previous = reversed(before);
+      changed = undefined;
+      replaySteps(base, actions, "restore", { onRank });
+      return changed;
+    }
+    const shift = priorityShift(order, cmd.id, cmd.target, cmd.intent);
+    if (!shift) continue;
+    order = shift.order;
+    onRank(cmd.draftStep!, order);
   }
   return changed;
 }
@@ -593,8 +849,15 @@ function replaySteps(
   base: Base,
   actions: ReplayCommand[],
   mode: "restore" | "verify" | "rebase",
-  past?: Draft[],
-  onMove?: MoveObserver,
+  {
+    past,
+    onMove,
+    onRank,
+  }: {
+    past?: Draft[];
+    onMove?: MoveObserver;
+    onRank?: (step: number, order: string[]) => void;
+  } = {},
 ) {
   let data = base.data;
   const pending: Command[] = [];
@@ -603,28 +866,65 @@ function replaySteps(
   // A previous placement can move when other work consumes its old slot.
   // Only that locally derived date may differ, not the chosen owner or lock.
   const derivedDates = new Set<string>();
+  const derivedProfiles = new Set<string>();
   const matchedEdges = new Set<string>();
   const matchedOwners = new Set<string>();
+  const completedAssignments = new Set<number>();
+  const effortThrough = new Map<string, number>();
+  const matchedLoads = new Map<string, number>();
+  // Several estimates can refer to the same intermediate placement. Share
+  // graphs only within a replay and only for the same immutable plan.
+  let originalGraph: EstimateGraph | undefined;
+  let latestGraph: { projects: Project[]; graph: EstimateGraph } | undefined;
+  function estimateGraphs() {
+    const source = actions[0].effortOrigin;
+    if (!source) return;
+    originalGraph ??= dependencyGraph(source);
+    if (latestGraph?.projects !== data.projects)
+      latestGraph = {
+        projects: data.projects,
+        graph: dependencyGraph(data.projects),
+      };
+    return { original: originalGraph, latest: latestGraph.graph };
+  }
   let initialTree: ReturnType<typeof indexTree> | undefined;
+  // Only links change reachability during replay. Keep the graph local
+  // and use it solely for paths, never for task values or current rank.
+  let successors: EstimateGraph["successors"] | undefined;
+  function dependents(ids: string[]) {
+    successors ??= dependencyGraph(data.projects).successors;
+    return successors(ids);
+  }
+  // Already completed commands leave the plan untouched. Reuse the same
+  // normalized layout and task index until a step actually changes it.
+  let currentLayout: StudioLayout | undefined;
+  let currentTree: ReturnType<typeof indexTree> | undefined;
   let linkLabel: ReturnType<typeof studioLabels> | undefined;
   let step = 0;
   try {
     for (const [i, action] of actions.entries()) {
+      if (completedAssignments.has(i)) continue;
       const {
         draftStep,
+        effortOrigin: _effortOrigin,
         originalLoads,
         rankCheck: _rankCheck,
         placementChecks: _placementChecks,
         ...command
       } = action;
+      void _effortOrigin;
       void _rankCheck;
       void _placementChecks;
       step = draftStep ?? i + 1;
-      if (originalLoads) {
+      function checkLoads() {
+        if (!originalLoads) return;
         const project = base.data.projects.find((p) => p.id === base.pid);
         if (!project) throw Error("当前项目已移除");
         initialTree ??= indexTree(project);
         for (const [id, original] of originalLoads) {
+          // A preceding estimate already verified the new total, daily
+          // rate and exact curve. Other members still need their own check.
+          if (matchedLoads.has(id)) continue;
           const task = initialTree.byId.get(id)?.task;
           if (loadSignature(task) !== original)
             throw Error(
@@ -634,6 +934,9 @@ function replaySteps(
             );
         }
       }
+      // An identical completed reassignment can have a different profile
+      // than the initial version. Recognize that result before checking it.
+      if (command.kind !== "assign") checkLoads();
       let cmd: Command = command;
       if (
         cmd.kind !== "link" &&
@@ -645,15 +948,72 @@ function replaySteps(
         const project = data.projects.find((p) => p.id === base.pid);
         if (mode === "rebase" || !project)
           throw Error("旧草稿缺少操作范围，请核对最新计划");
-        cmd = captureIntent(cmd, normalizeStudio(data, project), project);
+        currentLayout ??= normalizeStudio(data, project);
+        cmd = captureIntent(cmd, currentLayout, project);
       }
       let beforeMove: ReturnType<typeof indexTree> | undefined;
+      let assignedGroups: string[][] | undefined;
+      if (cmd.kind === "priority" && !currentLayout) {
+        const project = data.projects.find((p) => p.id === base.pid);
+        if (!project) throw Error("当前项目已移除");
+        currentLayout = normalizeStudio(data, project);
+      }
+      if (cmd.kind === "effort") {
+        if (i < (effortThrough.get(cmd.id) ?? 0)) continue;
+        const project = data.projects.find((p) => p.id === base.pid);
+        if (!project) throw Error("当前项目已移除");
+        currentTree ??= indexTree(project);
+        const task = effortTask(currentTree, cmd.id);
+        const current = estimateOf(task, cmd.days);
+        const old = cmd.intent;
+        const changedLoad =
+          old && (current.days !== old.days || current.profile !== old.profile);
+        const assignment =
+          mode === "rebase" &&
+          old &&
+          (current.target !== old.target || changedLoad)
+            ? pendingAssignment(actions, i, task, old)
+            : undefined;
+        // Matching an intermediate value is not a receipt for our edit.
+        // A confirmed prefix has already been removed by rebaseActions.
+        if (matchedLoads.has(cmd.id) && current.days !== cmd.days)
+          throw Error("最新工作量只与草稿的中间步骤一致，请核对后重新估算");
+        if (mode === "rebase" && changedLoad) {
+          const match = matchingEffort(
+            actions,
+            i,
+            cmd.id,
+            current,
+            estimateGraphs,
+            assignment,
+          );
+          if (match > i) {
+            effortThrough.set(cmd.id, match);
+            continue;
+          }
+        }
+        if (
+          !old ||
+          (current.target !== old.target &&
+            !(assignment && current.days === cmd.days)) ||
+          (!derivedDates.has(cmd.id) && current.start !== old.start) ||
+          (!derivedProfiles.has(cmd.id) &&
+            current.profile !==
+              (current.days === cmd.days
+                ? (old.result ?? old.profile)
+                : old.profile)) ||
+          (current.days !== old.days && current.days !== cmd.days)
+        )
+          throw Error("原工作量、人选或排期已变化，请核对后重新估算");
+        currentLayout ??= normalizeStudio(data, project);
+        cmd = { ...cmd, intent: current };
+      }
       if (cmd.kind === "move") {
         // A shift preserves offsets from the earliest member. A changed
         // anchor could silently move every other task, even after a split.
         const project = data.projects.find((p) => p.id === base.pid);
         if (!project) throw Error("当前项目已移除");
-        beforeMove = indexTree(project);
+        beforeMove = currentTree ??= indexTree(project);
         const ids = cmd.ids;
         const { byId } = beforeMove;
         const starts = ids.map((id) => byId.get(id)?.task?.start ?? "");
@@ -679,23 +1039,48 @@ function replaySteps(
         const project = data.projects.find((p) => p.id === base.pid);
         if (!project) throw Error("当前项目已移除");
         const ids = cmd.kind === "fix" ? [cmd.id] : cmd.ids;
-        const layout = normalizeStudio(data, project);
-        const current = bookings(project, layout, ids);
+        const layout = currentLayout ??= normalizeStudio(data, project);
+        const tree = currentTree ??= indexTree(project);
+        const current = bookings(tree, layout, ids);
         const nextOwner = cmd.kind === "release" ? "" : cmd.owner;
-        if (
-          cmd.kind === "assign" &&
-          cmd.result &&
-          current.items.every((item) => item.owner === nextOwner)
-        ) {
-          const batches = savedGroups(cmd.result);
-          if (
-            sameGroups(batches, current.batches) &&
-            cmd.result ===
-              assignmentResult(project, { ...layout, batches }, ids)
-          ) {
-            for (const id of ids) matchedOwners.add(id);
+        const original = cmd.intent;
+        if (cmd.kind === "assign") {
+          const chain =
+            mode === "rebase"
+              ? pendingReassignments(actions, i, cmd, current)
+              : undefined;
+          const last = chain?.following.at(-1) ?? i;
+          const review = reviewAssignment(
+            chain?.command ?? cmd,
+            tree,
+            layout,
+            current,
+            (task) => {
+              if ((effortThrough.get(task.id) ?? 0) > last) return true;
+              // A receipt may have removed the earlier edit. Verify the
+              // later estimate and intervening use against the current task.
+              return (
+                mode === "rebase" &&
+                matchingEffort(
+                  actions,
+                  last,
+                  task.id,
+                  estimateOf(task, task.days),
+                  estimateGraphs,
+                ) > last
+              );
+            },
+          );
+          if (review && "changedOwners" in review) {
+            if (chain)
+              for (const step of chain.following) completedAssignments.add(step);
+            for (const id of review.changedOwners) matchedOwners.add(id);
             continue;
           }
+          if (chain)
+            throw Error("最新改派结果与草稿不同，请核对后重新选择执行项");
+          assignedGroups = review?.batches;
+          checkLoads();
         }
         if (
           ids.some(
@@ -704,7 +1089,6 @@ function replaySteps(
           )
         )
           throw Error("负责人已由其他版本指定，请核对后再改派或清除排期");
-        const original = cmd.intent;
         if (
           !original ||
           original.items.length !== current.items.length ||
@@ -727,7 +1111,7 @@ function replaySteps(
       if (cmd.kind === "link" || cmd.kind === "unlink") {
         const project = data.projects.find((p) => p.id === base.pid);
         if (!project) throw Error("当前项目已移除");
-        const { byId } = indexTree(project);
+        const { byId } = currentTree ??= indexTree(project);
         if (byId.get(cmd.id)?.task && byId.get(cmd.target)?.task) {
           const sourceId = cmd.id;
           const saved = byId
@@ -747,7 +1131,26 @@ function replaySteps(
           }
         }
       }
-      const next = run(data, base.pid, base.day, cmd);
+      // Assignment intent now contains the bookings just verified above.
+      // No incoming dated work means no ledger or scope projection is needed.
+      const next =
+        cmd.kind === "effort" ||
+        cmd.kind === "priority" ||
+        (cmd.kind === "assign" && !incomingTasks(cmd).length)
+          ? execute(data, base.pid, base.day, cmd, currentLayout, dependents)
+          : run(data, base.pid, base.day, cmd);
+      if (mode === "rebase" && cmd.kind === "effort" && next === data)
+        matchedLoads.set(cmd.id, cmd.days);
+      if (cmd.kind === "fix" && matchedLoads.has(cmd.id)) {
+        const project = next.projects.find((p) => p.id === base.pid)!;
+        if (
+          indexTree(project).byId.get(cmd.id)?.task?.days !==
+          matchedLoads.get(cmd.id)
+        )
+          throw Error(
+            "最新工作量只与草稿的中间步骤一致，固定投入会改变总量，请核对后重新设置",
+          );
+      }
       // A compacted sequence runs on the original version, but it can
       // change the groups left by a cut even if a later release hides it.
       if (
@@ -757,10 +1160,11 @@ function replaySteps(
         checkRegroup(
           command,
           next.projects.find((p) => p.id === base.pid)!.studio!,
+          assignedGroups,
         );
       if (cmd.kind === "link" && mode === "rebase") {
         const project = data.projects.find((p) => p.id === base.pid)!;
-        const before = normalizeStudio(data, project).order;
+        const before = (currentLayout ??= normalizeStudio(data, project)).order;
         const order = next.projects.find((p) => p.id === base.pid)!.studio!
           .order;
         let ranks: Map<string, number> | undefined;
@@ -779,22 +1183,37 @@ function replaySteps(
           });
         });
       }
-      if (cmd.kind === "move") for (const id of cmd.ids) derivedDates.add(id);
+      if (cmd.kind === "move" || cmd.kind === "assign") {
+        for (const id of cmd.kind === "move" ? cmd.ids : reassignedDates(cmd)) {
+          derivedDates.add(id);
+          if (cmd.kind === "assign" || cmd.refit || !cmd.intent?.scheduled)
+            derivedProfiles.add(id);
+        }
+      }
       if (next !== data) {
+        // Use the validated result order and groups, never the selection
+        // from before the edit. Priority alone leaves the task tree intact.
+        const edited = next.projects.find((p) => p.id === base.pid)!;
+        if (onRank && changesRank(cmd)) onRank(step, edited.studio!.order);
+        currentLayout =
+          cmd.kind === "assign" ||
+          cmd.kind === "effort" ||
+          cmd.kind === "priority"
+            ? edited.studio
+            : undefined;
+        if (cmd.kind !== "priority") currentTree = undefined;
+        if (cmd.kind === "link" || cmd.kind === "unlink") successors = undefined;
         if (beforeMove) onMove?.(step, pending.length + 1, beforeMove.byId);
         if (past) {
-          if (past.length === 30) past.shift();
+          if (past.length === STUDIO_UNDO_LIMIT) past.shift();
           past.push({
             project: data.projects.find((p) => p.id === base.pid)!,
             actions: pending.slice(),
           });
         }
         steps.push(step);
-        pending.push(
-          cmd.kind === "assign"
-            ? recordResult(cmd, next.projects.find((p) => p.id === base.pid)!)
-            : cmd,
-        );
+        if (cmd.kind === "assign") currentTree = indexTree(edited);
+        pending.push(recordResult(cmd, edited, currentTree));
       }
       data = next;
     }
@@ -815,11 +1234,18 @@ function replaySteps(
   };
   return { draft, steps };
 }
-function placementSignature(t: Task | undefined) {
+export function placementSignature(t: Task | undefined, includeDays = true) {
   return (
     t &&
     JSON.stringify(
-      [t.start, t.days, t.rate, t.profile, t.delivery, t.mode],
+      [
+        t.start,
+        includeDays ? t.days : undefined,
+        t.rate,
+        t.profile,
+        t.delivery,
+        t.mode,
+      ],
       comparable,
     )
   );
@@ -842,8 +1268,8 @@ function effects(project: Project, layout: StudioLayout) {
     const pred = byId.get(target)?.task?.predecessors?.find((p) => p.id === id);
     return pred && dependencySignature([pred]);
   }
-  function placement(id: string) {
-    return placementSignature(byId.get(id)?.task);
+  function placement(id: string, includeDays = true) {
+    return placementSignature(byId.get(id)?.task, includeDays);
   }
   function assignment(id: string) {
     return JSON.stringify([
@@ -853,7 +1279,8 @@ function effects(project: Project, layout: StudioLayout) {
     ]);
   }
   const owner = (id: string) => byId.get(id)?.task?.owner;
-  return { rank, edge, placement, assignment, owner, fixed };
+  const effort = (id: string) => byId.get(id)?.task?.days;
+  return { rank, edge, placement, assignment, owner, fixed, effort };
 }
 
 // Keep local undo history intact. Only omit cancelled steps if replaying
@@ -896,14 +1323,17 @@ export function rebaseActions(
         if (cmd.intent?.items[i]?.fixed) releasedFixed.set(id, cmd.draftStep!);
       }
     }
-    if (cmd.kind === "move") {
-      for (const id of cmd.ids) {
+    const reassign = cmd.kind === "assign" ? reassignedDates(cmd) : [];
+    if (cmd.kind === "move" || cmd.kind === "assign") {
+      for (const id of cmd.kind === "move" ? cmd.ids : reassign) {
         // A single move may follow a cleared date or temporary reassignment.
         const initial = byId.get(id)?.task;
         if (
           lastMove.has(id) ||
           (initial?.start &&
-            (!cmd.intent?.scheduled || cmd.intent.owner !== initial.owner))
+            (cmd.kind === "assign"
+              ? cmd.owner !== initial.owner
+              : !cmd.intent?.scheduled || cmd.intent.owner !== initial.owner))
         )
           repeated.add(id);
         lastMove.set(id, cmd.draftStep!);
@@ -911,11 +1341,17 @@ export function rebaseActions(
     }
     if (
       cmd.kind !== "fix" &&
+      (cmd.kind !== "assign" || !reassign.length) &&
       (cmd.kind !== "move" || (!cmd.refit && cmd.intent?.scheduled))
     )
       return cmd;
-    const ids = cmd.kind === "fix" ? [cmd.id] : cmd.ids;
-    const owner = cmd.kind === "fix" ? cmd.owner : cmd.intent?.owner;
+    const ids =
+      cmd.kind === "fix"
+        ? [cmd.id]
+        : cmd.kind === "assign"
+          ? reassign
+          : cmd.ids;
+    const owner = cmd.kind === "move" ? cmd.intent?.owner : cmd.owner;
     const originalLoads: [string, string][] = [];
     // Compare to the original reservation, even after a local release.
     // The first edit or release checks its owner and interval against
@@ -975,13 +1411,16 @@ export function rebaseActions(
     if (placementChecks.length)
       reviewed[0] = { ...reviewed[0], placementChecks };
   }
+  const origin = skip ? { ...base, data: replace(base.data, original) } : base;
+  if (remaining.some((cmd) => cmd.kind === "effort" && cmd.intent?.start))
+    reviewed[0] = { ...reviewed[0], effortOrigin: origin.data.projects };
   if (draft.project.studio && reviewed.some(changesRank)) {
     reviewed[0] = {
       ...reviewed[0],
       rankCheck: {
         before: layout.order,
         intended: draft.project.studio.order,
-        origin: skip ? { ...base, data: replace(base.data, original) } : base,
+        origin,
       },
     };
   }
@@ -1000,12 +1439,22 @@ function compactActions(
   if (actions.length < 2 || !project.studio) return actions;
   const before = effects(original, layout),
     after = effects(project, project.studio);
-  const moved = (id: string) => before.placement(id) !== after.placement(id);
+  const estimates = new Set(
+    actions.flatMap((c) => (c.kind === "effort" ? [c.id] : [])),
+  );
+  const moved = (id: string) => {
+    const includeDays = !estimates.has(id);
+    return (
+      before.placement(id, includeDays) !== after.placement(id, includeDays)
+    );
+  };
   const assigned = (id: string) =>
     before.assignment(id) !== after.assignment(id);
   const bookingChanged = (id: string) => moved(id) || assigned(id);
   const keep = (c: ReplayCommand) => {
     switch (c.kind) {
+      case "effort":
+        return before.effort(c.id) !== after.effort(c.id);
       case "priority":
         return (
           before.rank.get(c.id)! < before.rank.get(c.target)! !==
@@ -1015,7 +1464,7 @@ function compactActions(
       case "unlink":
         return before.edge(c.id, c.target) !== after.edge(c.id, c.target);
       case "assign":
-        return c.ids.some(assigned);
+        return c.ids.some(c.refit ? bookingChanged : assigned);
       case "move":
         return c.ids.some(moved);
       case "release":
@@ -1062,6 +1511,16 @@ function compactActions(
       const candidate = stepsToKeep.map((c) => {
         if (c.kind === "assign")
           return { ...c, intent: undefined, result: undefined };
+        // A cancelled transfer can leave the temporary owner's ID in a
+        // pending estimate. Rebind only on the original plan, and accept
+        // the shorter sequence only if the entire project still matches.
+        if (
+          c.kind === "effort" &&
+          c.intent &&
+          !c.intent.start &&
+          before.owner(c.id) === after.owner(c.id)
+        )
+          return { ...c, intent: undefined };
         // A cancelled placement no longer supplies the release dates.
         // Recapture them here on the original version only. The new plan
         // must still pass the normal owner/date/batch checks on replay.
@@ -1174,6 +1633,7 @@ function compactActions(
       case "assign":
       case "release":
         return c.ids;
+      case "effort":
       case "fix":
         return [c.id];
       default:
@@ -1201,15 +1661,40 @@ function compactActions(
 // A studio command cannot rename nodes or change the feature tree. Resolve
 // duplicate paths once per base revision, even for disconnected projects.
 export function createStudioBoard(base: Data, original: Project, day: string) {
-  const path =
-    base.projects.length > 1
-      ? dependencyLabels(dependencyGraph(base.projects).sources, original.marks)
-          .path
-      : undefined;
+  // A workspace only changes bookings, priority and links. The tree and
+  // calendar belong to this revision. Edits copy each affected task.
+  const path = dependencyLabels(
+    dependencyGraph(base.projects).sources,
+    original.marks,
+  ).path;
+  const label = studioLabels(indexTree(original));
+  const plans = new WeakMap<Task, ReturnType<typeof schedule>>();
+  const planFor: typeof schedule = (task, calendar) => {
+    const known = plans.get(task);
+    if (known) return known;
+    const plan = schedule(task, calendar);
+    plans.set(task, plan);
+    return plan;
+  };
   return (project: Project) => {
     const data = replace(base, project);
-    return makeStudio(data, project, day, studioScope(data, project.id), path);
+    return makeStudio(
+      data,
+      project,
+      day,
+      studioScope(data, project.id),
+      path,
+      label,
+      planFor,
+    );
   };
+}
+
+function frozenToLimit(project: Project, data: Data) {
+  return (
+    project.freezeUntil &&
+    !workingDays(add(project.freezeUntil, 1), data.calendar, 1).next().value
+  );
 }
 
 export function makeStudio(
@@ -1218,11 +1703,14 @@ export function makeStudio(
   day: string,
   scope = data,
   path?: (id: string, short?: boolean) => string,
+  labels?: ReturnType<typeof studioLabels>,
+  planFor = schedule,
 ) {
-  const model = analyze(scope),
-    layout = normalizeStudio(scope, project),
+  const model = analyze(scope, planFor),
+    { rows: risks, graph } = groupSchedule(scope, model),
+    layout = normalizeStudio(scope, project, graph),
     tree = indexTree(project);
-  const label = studioLabels(tree);
+  const label = labels ?? studioLabels(tree);
   const ranks = new Map(layout.order.map((id, i) => [id, i]));
   const batches = new Map<string, string[]>(),
     fixed = new Map(layout.fixed.map((x) => [x.id, x]));
@@ -1233,19 +1721,56 @@ export function makeStudio(
       numbers.set(id, index);
     }),
   );
-  const { rows: risks, graph } = groupSchedule(scope);
   const dependencyPath =
     path ?? dependencyLabels(graph.sources, project.marks).path;
+  const qualified = new Map<string, Set<string>>();
+  function predecessorName(target: string, source: string) {
+    if (!tree.byId.has(source)) return dependencyPath(source);
+    const name = label(source, true);
+    if (!name.includes("/")) return name;
+    const rules = risks.get(target)?.rules;
+    if (!rules || rules.length < 2) return name;
+    let expanded = qualified.get(target);
+    if (!expanded) {
+      // A literal local name can equal an external path. Expanding it might
+      // expose another collision. Follow that chain once per target.
+      expanded = new Set<string>();
+      const pending: string[] = [];
+      for (const { id } of rules) if (!tree.byId.has(id)) pending.push(id);
+      qualified.set(target, expanded);
+      if (!pending.length) return name;
+      const local = new Map<string, string>();
+      for (const { id } of rules)
+        if (tree.byId.has(id)) local.set(labelKey(label(id, true)), id);
+      for (const id of pending) {
+        const match = local.get(labelKey(dependencyPath(id)));
+        if (match && !expanded.has(match)) {
+          expanded.add(match);
+          pending.push(match);
+        }
+      }
+    }
+    return expanded.has(source) ? dependencyPath(source) : name;
+  }
+  function predecessorLabel(
+    id: string,
+    rule: Rule,
+    format = dependencyTaskLabel,
+  ) {
+    const source = format(predecessorName(id, rule.source.id));
+    // A direct rule and rules inherited from several ancestors can all
+    // constrain the same task, even on exactly the same date.
+    if (rule.target.id === id) return source;
+    return source + "（继承自" + quoteLabel(label(rule.target.id, true)) + "）";
+  }
   // Assigning someone new may require bookings outside the board's current
   // scope. Share that full model across all candidates in this draft.
   let allBookings = scope === data ? model : undefined;
-  const candidateModel = () => (allBookings ??= analyze(data));
+  const candidateModel = () => (allBookings ??= analyze(data, planFor));
   const phases = phaseRanges(project);
-  const freezeNotice =
-    project.freezeUntil &&
-    !workingDays(add(project.freezeUntil, 1), data.calendar, 1).next().value
-      ? `项目冻结至 ${project.freezeUntil}，此后没有可排期的工作日。请调整冻结日期或工作日历。`
-      : "";
+  const freezeNotice = frozenToLimit(project, data)
+    ? `项目冻结至 ${project.freezeUntil}，此后没有可排期的工作日。请调整冻结日期或工作日历。`
+    : "";
   const task = (id: string) => tree.byId.get(id)!.task!;
   const person = (id: string) => model.memberNames.get(id) || "未指派";
   function roleWarning(required: string | undefined, owner: string) {
@@ -1277,7 +1802,10 @@ export function makeStudio(
     const t = task(id),
       r = risks.get(id)!,
       item = model.items.get(id)!;
-    blocked.set(id, studioBlocked(t, project, data.calendar, day));
+    blocked.set(
+      id,
+      studioBlocked(t, project, data.calendar, day, () => item),
+    );
     dates.set(id, new Map(item.slots.map((s) => [s.day, s.load])));
     if (t.delivery?.freeDevelopment || t.delivery?.freeRepair) {
       const days = new Set<string>();
@@ -1290,15 +1818,16 @@ export function makeStudio(
       if (days.size) released.set(id, { days, cents });
     }
     const notes: string[] = [];
+    let directConflicts: Set<string> | undefined;
     for (const v of r.violations) {
+      // Inherited rules also produce notes, but only direct links are drawn.
+      if (v.rule.target.id === id)
+        (directConflicts ??= new Set()).add(v.rule.source.id);
       const earliest = v.requiredDate;
       notes.push(
         (v.days === null && earliest ? "本项未排期，" : "") +
-          "前置「" +
-          (tree.byId.has(v.rule.source.id)
-            ? label(v.rule.source.id, true)
-            : dependencyPath(v.rule.source.id)) +
-          "」" +
+          "前置" +
+          predecessorLabel(id, v.rule, quoteLabel) +
           (v.days === null && !earliest
             ? "日期未定"
             : earliest
@@ -1336,9 +1865,7 @@ export function makeStudio(
         type,
         lag: pred.lag,
         release: !!pred.gate,
-        bad: r.violations.some(
-          (v) => v.rule.source.id === pred.id && v.rule.target.id === id,
-        ),
+        bad: directConflicts?.has(pred.id) ?? false,
       });
     }
   }
@@ -1363,8 +1890,16 @@ export function makeStudio(
     model,
     candidateModel,
     freezeNotice,
+    fixedBlock(id: string) {
+      return (
+        freezeNotice ||
+        blocked.get(id) ||
+        (task(id).delivery ? "双阶段交付不能直接改为固定投入" : "")
+      );
+    },
     ranks,
     dependencyPath,
+    predecessorLabel,
     label,
     batches,
     fixed,

@@ -185,7 +185,7 @@
 /* The summary cell spans the visible lanes. Only its range line and, when
    present, baseline markers run over the date grid. */
 .matrix[data-columns="split"] {
-  --group: calc(var(--side) * 0.42);
+  --group: calc(var(--side) * 0.4);
 }
 .matrix[data-columns] .scheduleGroup {
   display: grid;
@@ -349,15 +349,40 @@
 .sheet .matrix[data-columns] .groupItems .row .side.nodeTitle {
   flex-basis: calc(var(--side) - var(--group));
   width: calc(var(--side) - var(--group));
-  padding-inline: 11px 7px;
-  gap: 4px;
+  padding-inline: 5px 4px;
+  gap: 2px;
 }
-.matrix[data-columns] .groupItems .childName {
-  gap: 4px;
+.matrix[data-columns] .groupItems :is(.childName, .planName) {
+  gap: 2px;
+  align-items: center;
+}
+.matrix[data-columns] .groupItems .nodeKind {
+  padding: 1px 3px;
+}
+.matrix[data-columns] .groupItems .planName .descIcon {
+  width: 13px;
+  height: 13px;
+}
+/* Two name lines plus the date still fit in an ordinary 49px lane.
+   Baseline rows reserve the extra space for delivery comparisons. */
+.matrix[data-columns] .groupItems .row:not(.withDelivery) .planLabel {
+  gap: 1px;
+}
+@container (min-width: 100px) {
+  .matrix[data-columns] .groupItems .row:not(.withDelivery) .planName .ell {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 16px;
+    font-size: 13px;
+  }
 }
 .matrix[data-columns] .groupItems .planMeta {
   flex-wrap: wrap;
   row-gap: 0;
+  line-height: 14px;
 }
 
 /* A panned bar continues below the names, without moving the hit area of
@@ -551,7 +576,7 @@
 
 /* Keep the fullscreen action with the other view controls on small phones. */
 @media (max-width: 360px) {
-  .sheet .toolbar:has(.baselineChoice) .warning svg {
+  .sheet .toolbar:has(.baselineChoice) .warning .conflictScope {
     display: none;
   }
   .sheet .toolbar:has(.baselineChoice) .warning {

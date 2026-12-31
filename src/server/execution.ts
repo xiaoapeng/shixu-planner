@@ -1,5 +1,6 @@
 import type { LedgerMove } from "./ledger.ts";
 import { indexTree, type TreeNode } from "../domain/tree.ts";
+import { samePlanValue } from "../domain/planValue.ts";
 import { z } from "zod";
 import {
   containers,
@@ -164,7 +165,7 @@ function record(
 // records only across the new, direct edge whose execution facts match.
 // Moving an existing sibling under the new summary must not steal its ledger.
 function executionFacts(t: Task) {
-  return JSON.stringify([
+  return [
     t.owner,
     t.mode,
     t.start,
@@ -175,7 +176,7 @@ function executionFacts(t: Task) {
     t.waitUnit,
     t.delivery,
     t.actual,
-  ]);
+  ];
 }
 function followInheritedWork(
   work: Work,
@@ -224,7 +225,7 @@ function followInheritedWork(
     }
     check(
       target &&
-        executionFacts(target) === executionFacts(node.task) &&
+        samePlanValue(executionFacts(target), executionFacts(node.task)) &&
         !recorded.has(JSON.stringify([project, target.id])),
       message,
     );

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   CalendarRange,
+  ChartGantt,
   GitCompareArrows,
   History,
   Waypoints,
@@ -16,6 +17,7 @@ import {
   type Model,
 } from "../domain/plan";
 import { actionableConflict } from "../domain/conflictGroups";
+import { samePlanValue } from "../domain/planValue";
 import { varianceLabel } from "../domain/timeline";
 import {
   changedBatchPeers,
@@ -26,9 +28,15 @@ import {
 } from "../domain/versionTree";
 import { comparedWorkLabels, type workLabels } from "../domain/workLabels";
 import { memberLabels } from "../domain/names";
-import { batchTaskLabel, releasedCapacityLabels } from "./taskLabels";
+import {
+  batchTaskLabel,
+  releasedCapacityLabels,
+  singleTaskLabel,
+} from "./taskLabels";
 import { dependencySignature } from "../domain/relations";
 import { dependencyRisks } from "../domain/dependencies";
+import { studioLabels } from "../domain/studioOrder";
+import { indexTree } from "../domain/tree";
 import { api, Dialog, Select, usePlan } from "./common";
 import type { Revision } from "./api";
 import "./Planning.css";
@@ -52,6 +60,7 @@ export function Decisions() {
   const entries = containers(p).flatMap((f) =>
     f.tasks.map((t) => ({ t, sub: f.id })),
   );
+  const taskLabel = useMemo(() => studioLabels(indexTree(p)), [p]);
   const pending = useMemo(() => pendingTasks(p).length, [p]);
   const dated = useMemo(() => scheduledUnassignedTasks(p).length, [p]);
   const canPlan = pending + dated > 0;
@@ -84,29 +93,18 @@ export function Decisions() {
             工作组 V{s.revision}
             {p.freezeUntil && " · 已冻结至 " + p.freezeUntil}
           </small>
-          {s.studio && (
-            <button className="btn" onClick={() => open("studio", p.id)}>
-              沉浸排期 <ArrowRight />
-            </button>
-          )}
         </div>
-        {s.resources && (
+        {s.studio && (
           <section className="autoPlanEntry">
-            <CalendarRange aria-hidden="true" />
+            <ChartGantt aria-hidden="true" />
             <div>
-              <h3>自动排期</h3>
+              <h3>排期助手</h3>
               <small>
-                {canPlan
-                  ? `未排期 ${pending} 项 · 已排期未指派 ${dated} 项。可安排新日期，也可保留原排期，仅指派负责人。`
-                  : "暂无符合条件的执行项。可通过「单项排期」调整现有安排。"}
+                点任务名看详情，拖动改日期。换人时可按空闲时间安排，先看交期再保存。
               </small>
             </div>
-            <button
-              className={canPlan ? "primary" : "btn"}
-              disabled={!canPlan}
-              onClick={() => showPreview(true)}
-            >
-              设置自动排期 <ArrowRight />
+            <button className="primary" onClick={() => open("studio", p.id)}>
+              沉浸排期 <ArrowRight />
             </button>
           </section>
         )}
@@ -177,8 +175,10 @@ export function Decisions() {
               >
                 {tasks.map(({ t }) => (
                   <option value={t.id} key={t.id}>
-                    {t.name}
-                    {!t.owner && " · 未指派"}
+                    {singleTaskLabel(
+                      taskLabel(t.id, true),
+                      m.memberNames.get(t.owner),
+                    )}
                   </option>
                 ))}
               </Select>
@@ -204,6 +204,30 @@ export function Decisions() {
             </button>
           </section>
         </div>
+        {s.resources && (
+          <section
+            className={
+              s.studio ? "autoPlanEntry secondaryPlan" : "autoPlanEntry"
+            }
+          >
+            <CalendarRange aria-hidden="true" />
+            <div>
+              <h3>批量安排任务</h3>
+              <small>
+                {canPlan
+                  ? `未排期 ${pending} 项 · 已排期未指派 ${dated} 项。可安排新日期，也可保留原排期，仅指派负责人。`
+                  : "暂无符合条件的执行项。可通过「单项排期」调整现有安排。"}
+              </small>
+            </div>
+            <button
+              className={canPlan && !s.studio ? "primary" : "btn"}
+              disabled={!canPlan}
+              onClick={() => showPreview(true)}
+            >
+              设置自动排期 <ArrowRight />
+            </button>
+          </section>
+        )}
       </div>
     </Dialog>
   );
@@ -384,8 +408,6 @@ const Diff = React.memo(function Diff({
       l && r && (l.task.delivery?.profile || r.task.delivery?.profile)
         ? profileChanges(l.task.delivery?.profile, r.task.delivery?.profile)
         : [];
-    const diff = (x: unknown, y: unknown) =>
-      JSON.stringify(x) !== JSON.stringify(y);
     const changes = !l
       ? ["新增"]
       : !r
@@ -414,25 +436,34 @@ const Diff = React.memo(function Diff({
             (l.task.waitDays !== r.task.waitDays ||
               l.task.waitUnit !== r.task.waitUnit) &&
               "等待时长",
-            diff(l.overhead, r.overhead) && "公共投入",
+            !samePlanValue(l.overhead, r.overhead) && "公共投入",
             l.task.days !== r.task.days && "工作量",
             l.task.start !== r.task.start && "开工",
             l.task.actual !== r.task.actual && "实际完成",
             (l.release !== r.release ||
-              diff(l.task.delivery, r.task.delivery)) &&
+              !samePlanValue(l.task.delivery, r.task.delivery)) &&
               "双阶段交付",
             l.task.baseline !== r.task.baseline && "历史手动填写的交期",
             (l.project.review?.baseline ?? l.project.review?.original) !==
               (r.project.review?.baseline ?? r.project.review?.original) &&
               "项目基线",
             l.end !== r.end && "预计交期",
-            curve.length ? "投入曲线" : diff(l.slots, r.slots) && "投入",
+            curve.length
+              ? "投入曲线"
+              : (l.slots.length !== r.slots.length ||
+                  l.slots.some(
+                    (slot, i) =>
+                      slot.day !== r.slots[i].day ||
+                      slot.load !== r.slots[i].load,
+                  )) &&
+                "投入",
             repairs.length > 0 && "修复曲线",
             l.task.description !== r.task.description && "描述",
-            diff(l.task.skills, r.task.skills) && "技能",
+            !samePlanValue(l.task.skills, r.task.skills) && "技能",
             dependencySignature(l.task.predecessors) !==
               dependencySignature(r.task.predecessors) && "前置",
-            diff(l.task.phaseDeadline, r.task.phaseDeadline) && "阶段截止",
+            !samePlanValue(l.task.phaseDeadline, r.task.phaseDeadline) &&
+              "阶段截止",
             l.task.milestoneId !== r.task.milestoneId && "里程碑",
             l.task.locked !== r.task.locked && "锁定",
             l.task.rate !== r.task.rate && "日投入",
@@ -466,8 +497,10 @@ const Diff = React.memo(function Diff({
     "项目、阶段或汇总节点",
   ].filter(
     (_, i) =>
-      JSON.stringify([before.calendar, before.people, tree.before][i]) !==
-      JSON.stringify([after.calendar, after.people, tree.after][i]),
+      !samePlanValue(
+        [before.calendar, before.people, tree.before][i],
+        [after.calendar, after.people, tree.after][i],
+      ),
   );
   return (
     <div className="versionDiff">
