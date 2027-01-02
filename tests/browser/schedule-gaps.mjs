@@ -72,6 +72,11 @@ try {
     await gap.getAttribute("aria-label"),
     /2027-01-09.*2027-04-08.*90/,
   );
+  const gapLabel = await gap.getAttribute("aria-label");
+  await btn("项目人力").click();
+  await btn("时间轴").click();
+  await gap.waitFor();
+  assert.equal(await gap.getAttribute("aria-label"), gapLabel, "切回保留折叠区间");
   assert.ok((await bar.boundingBox()).width > before.width * 6);
   assert.equal(await page.locator(".phaseRow,.markRow").count(), 2);
   const ruler = page.locator(".timeRuler");

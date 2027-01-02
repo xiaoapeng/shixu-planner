@@ -126,7 +126,35 @@ type Drag = {
 };
 import { DependencyLines } from "./DependencyLines";
 import { groupSchedule } from "../domain/dependencies";
+// Only presentation state lives here. Never retain plan objects, DOM nodes,
+// in-progress gestures or editor drafts when leaving the schedule.
+type Position = { top: number; row: RowAnchor };
+export type ScheduleMemory = {
+  position: Position;
+  filter: Filter;
+  query: string;
+  anchor: string;
+  days: number;
+  scale: Scale;
+  preferred: Scale | Span | undefined;
+  toolsOpen: boolean;
+  normalFold: string[];
+  searchFold: string[];
+  showOverheads: boolean;
+  closedSearch: string;
+  located: string;
+  locked: boolean;
+  showMatched: boolean;
+  originalFor: string;
+  opened: ReturnType<typeof useScheduleGaps>["opened"];
+};
+
 type MatrixProps = {
+  measured: boolean;
+  position?: Position;
+  remember: (position: Position) => void;
+  revision: number;
+  focus: string;
   tasksOnly: boolean;
   hierarchy: ReturnType<typeof indexTree>;
   tree: boolean;
@@ -146,14 +174,9 @@ function headerBottom(panel: HTMLElement) {
   );
 }
 class MatrixViewport extends React.Component<MatrixProps> {
-  getSnapshotBeforeUpdate(previous: MatrixProps): RowAnchor {
-    const panel = this.props.viewport.current;
-    if (
-      !panel?.scrollTop ||
-      (previous.tree === this.props.tree &&
-        previous.tasksOnly === this.props.tasksOnly)
-    )
-      return null;
+  private restored = false;
+  private readRow(panel: HTMLElement): RowAnchor {
+    if (!panel.scrollTop) return null;
     const top = headerBottom(panel);
     for (const row of panel.querySelectorAll<HTMLElement>("[data-rel-row]")) {
       // The spanning group shares its vertical range with the task rows.
@@ -168,9 +191,37 @@ class MatrixViewport extends React.Component<MatrixProps> {
     }
     return null;
   }
+  componentWillUnmount() {
+    const panel = this.props.viewport.current;
+    if (panel && this.props.measured) {
+      this.props.remember({ top: panel.scrollTop, row: this.readRow(panel) });
+    }
+  }
+  getSnapshotBeforeUpdate(previous: MatrixProps): RowAnchor {
+    const panel = this.props.viewport.current;
+    if (
+      !panel ||
+      !previous.measured ||
+      this.props.focus ||
+      (previous.tree === this.props.tree &&
+        previous.tasksOnly === this.props.tasksOnly &&
+        previous.revision === this.props.revision)
+    )
+      return null;
+    return this.readRow(panel);
+  }
   componentDidUpdate(_prev: MatrixProps, _state: unknown, anchor: RowAnchor) {
     const panel = this.props.viewport.current;
-    if (!panel || !anchor) return;
+    if (!panel || !this.props.measured) return;
+    if (!this.restored) {
+      this.restored = true;
+      const saved = this.props.position;
+      if (!saved || this.props.focus) return;
+      // Fall back to the nearest legal offset if the original task disappeared.
+      panel.scrollTop = saved.top;
+      anchor = saved.row;
+    }
+    if (!anchor) return;
     const { rows, hierarchy } = this.props;
     const node = hierarchy.byId.get(anchor.id);
     // Follow the same leaf through packed rows, or its nearest visible
@@ -447,8 +498,16 @@ function useRowDialog(scroll: React.RefObject<HTMLDivElement | null>) {
       returnToRow.current = { entry, view, previous: document.activeElement };
     open(kind, id, sub, at);
   }
+  const dialogOpen = useRef(false);
   React.useLayoutEffect(() => {
-    if (modal.kind) return;
+    if (modal.kind) {
+      dialogOpen.current = true;
+      return;
+    }
+    // A page mount or a view switch is not a dialog close. A delayed focus
+    // correction here would undo a scroll immediately after a task jump.
+    if (!dialogOpen.current) return;
+    dialogOpen.current = false;
     // dialog.close() restores focus without scrolling. After a breakpoint
     // change the same task can be many rows away from its old pixel offset.
     const frame = requestAnimationFrame(() => {
@@ -486,7 +545,7 @@ function useRowDialog(scroll: React.RefObject<HTMLDivElement | null>) {
   return openRow;
 }
 
-export function Schedule() {
+export function Schedule({ memory }: { memory: Map<string, ScheduleMemory> }) {
   const {
     p,
     s,
@@ -522,19 +581,22 @@ export function Schedule() {
     () => new Map(s.work?.progress.map((entry) => [entry.task, entry])),
     [s.work],
   );
+  const [saved] = useState(() => memory.get(p.id));
   // Search has its own expansion state. Clearing it restores the original tree.
-  const [normalFold, setNormalFold] = useState<string[]>([]),
-    [searchFold, setSearchFold] = useState<string[]>([]),
-    [located, locate] = useState(""),
-    [showOverheads, setShowOverheads] = useState(false),
-    [closedSearch, closeSearchGroup] = useState(""),
+  const [normalFold, setNormalFold] = useState<string[]>(
+      saved?.normalFold ?? [],
+    ),
+    [searchFold, setSearchFold] = useState<string[]>(saved?.searchFold ?? []),
+    [located, locate] = useState(saved?.located ?? ""),
+    [showOverheads, setShowOverheads] = useState(saved?.showOverheads ?? false),
+    [closedSearch, closeSearchGroup] = useState(saved?.closedSearch ?? ""),
     [only, setOnly] = useState(
       () => localStorage.getItem("sx-tasks-only") === "true",
     ),
     [compact, stack] = useState(
       () => localStorage.getItem("sx-compact") === "true",
     ),
-    [toolsOpen, setToolsOpen] = useState(false),
+    [toolsOpen, setToolsOpen] = useState(saved?.toolsOpen ?? false),
     [drag, preview] = useState<Drag | null>(null),
     [waiting, setWaiting] = useState<{
       first: string;
@@ -568,6 +630,7 @@ export function Schedule() {
   const scroll = useRef<HTMLDivElement>(null);
   const openRow = useRowDialog(scroll);
   const {
+    measured,
     split,
     side: sideWidth,
     timeline: w,
@@ -584,8 +647,8 @@ export function Schedule() {
   }
   // Project comparison is a view preference. It must never end up in a
   // draft, a drag update or an exported copy of the team's plan.
-  const [showMatched, setShowMatched] = useState(false);
-  const [originalFor, showOriginalFor] = useState("");
+  const [showMatched, setShowMatched] = useState(saved?.showMatched ?? false);
+  const [originalFor, showOriginalFor] = useState(saved?.originalFor ?? "");
   const original = p.review?.original;
   const approved = p.review?.baseline;
   const canSwitch = !!original && !!approved && original !== approved;
@@ -620,7 +683,7 @@ export function Schedule() {
       extent: bounds({ ...p, features: summaries }, { ...m, items }),
     };
   }, [p, m, baseline]);
-  const [locked, lock] = useState(false);
+  const [locked, lock] = useState(!focus && !!saved?.locked);
   const start = locked ? p.from : extent.start,
     end = locked ? p.to : extent.end;
   const projectDays = diff(end, start) + 1;
@@ -628,6 +691,7 @@ export function Schedule() {
   // This component is keyed by account, group and project. An explicit
   // jump to a task takes precedence over the saved initial view.
   const [preferred] = useState(() => {
+    if (saved) return saved.preferred;
     const level = readZoom(s.me.id, "schedule");
     return typeof level === "number"
       ? restoreSpan(start, level, showRest ? null : s.data.calendar, projectDays)
@@ -664,7 +728,13 @@ export function Schedule() {
     setAnchor(v === "全局" ? "" : first);
     setScale(v);
   }
-  const breaks = useScheduleGaps(span, displayItems, now, baseline);
+  const breaks = useScheduleGaps(
+    span,
+    displayItems,
+    now,
+    baseline,
+    saved?.opened,
+  );
   const axis = useTimeline(
     scroll,
     "schedule",
@@ -1222,13 +1292,18 @@ export function Schedule() {
       });
     } else trackDrag(e, onMove, onDrop, stop);
   }
-  const showLocated = React.useEffectEvent((id: string) => {
+  // The render already exposes the highlighted path. Keep it open when
+  // the highlight expires, without delaying the initial scroll until a frame.
+  const keepLocated = React.useEffectEvent((id: string) => {
     if (!tasksOnly) revealPath(id);
     if (m.items.get(id)?.overhead) {
       setOnly(false);
       setShowOverheads(true);
     }
     locate(id);
+  });
+  React.useLayoutEffect(() => {
+    if (!focus || !measured) return;
     const panel = scroll.current;
     const target = panel?.querySelector<HTMLElement>(".nodeTitle.highlight");
     if (!panel || !target) return;
@@ -1241,10 +1316,10 @@ export function Schedule() {
     if (row.top < top || row.bottom > bottom)
       panel.scrollTop += row.top + row.height / 2 - (top + bottom) / 2;
     target.querySelector("button")?.focus({ preventScroll: true });
-  });
+  }, [focus, measured]);
   useEffect(() => {
     if (!focus) return;
-    const frame = requestAnimationFrame(() => showLocated(focus));
+    const frame = requestAnimationFrame(() => keepLocated(focus));
     const timer = setTimeout(clearFocus, 4500);
     return () => {
       cancelAnimationFrame(frame);
@@ -2446,6 +2521,31 @@ export function Schedule() {
       </div>
       <SelectedFilters {...filterProps} />
       <MatrixViewport
+        measured={measured}
+        position={saved?.position}
+        focus={focus}
+        revision={s.revision}
+        remember={(position) =>
+          memory.set(p.id, {
+            position,
+            filter,
+            query,
+            anchor,
+            days: activeDays,
+            scale: activeScale,
+            preferred,
+            toolsOpen,
+            normalFold,
+            searchFold,
+            showOverheads,
+            closedSearch,
+            located,
+            locked,
+            showMatched,
+            originalFor,
+            opened: breaks.opened,
+          })
+        }
         tree={tree}
         tasksOnly={tasksOnly}
         hierarchy={hierarchy}

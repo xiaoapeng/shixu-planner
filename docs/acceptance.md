@@ -7,6 +7,11 @@
 - 在紧凑行右键改工作量，核对单阶段和双阶段会选中对应数字。超精度输入不能保存，修正后回车保存，只改变目标工作量。
 - 在独立版内存库中运行 `WB_STRICT=1 node --experimental-strip-types tests/qa/studio-perf-linkdrag.mjs 1000 8 3` 和 `WB_STRICT=1 node --experimental-strip-types tests/qa/timeline-perf-relations.mjs`。连续跨行预览、松手、滚动和取消连线时核对命中、保存与无关行的渲染次数。普通时间轴切换悬停、键盘焦点和折叠状态，确认复用节点后仍正确刷新。仅同机比较用时。
 
+## 时间轴返回位置
+
+- 构建独立版后，运行 `node --experimental-strip-types tests/browser/schedule-return.mjs`。用 `WB_ENGINE=webkit` 复核 WebKit，用 `WB_MOBILE=1` 测试触摸，并分别加 `WB_SIZE=320x690` 和 `WB_SIZE=844x390` 覆盖窄屏、横屏。检查切回首帧、后退、切项目、特性树、搜索筛选、异端增删任务、主动定位和高亮期间再次离开。只有模拟异端增删可改变版本。
+- 运行 `tests/browser/schedule-gaps.mjs` 检查已折叠的日期区间在切回后仍可拖动和展开。
+
 ## 时间轴缩放偏好
 
 - 构建独立版后，用临时内存库分别运行 `node --experimental-strip-types tests/browser/zoom-preferences.mjs` 和 `node --experimental-strip-types tests/browser/studio-desktop-zoom.mjs`。在同一浏览器、同一账号下分别调整项目时间轴、沉浸排期、人力管理、每日投入和修复投入的缩放。检查刷新、关闭标签页重开、切项目和旧版缩放迁移。换另一个账号应看到独立设置，切回后原账号保持原设置，计划版本不变。

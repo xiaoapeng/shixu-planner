@@ -82,7 +82,7 @@ import {
   UnconfirmedSave,
 } from "./planSave";
 import { ProjectReview } from "./ProjectReview";
-import { Schedule } from "./Schedule";
+import { Schedule, type ScheduleMemory } from "./Schedule";
 import { People, Calendar, ProjectPeople } from "./Reports";
 import { Modals, Groups } from "./Modals";
 const blank: Project = {
@@ -471,6 +471,10 @@ export default function App() {
     [offline, off] = useState(false),
     [live, setLive] = useState(false),
     [previous, prev] = useState<SavedStep | null>(null);
+  // Keep reading positions in this tab, scoped to the active account and group.
+  const [schedules, setSchedules] = useState(
+    () => new Map<string, ScheduleMemory>(),
+  );
   const [filter, setFilter] = useState<Filter>({}),
     [query, setQuery] = useState(""),
     [anchor, anchorAt] = useState(""),
@@ -618,6 +622,7 @@ export default function App() {
   }
   function receive(x: State) {
     if (x.id !== now.current?.id || x.me.id !== now.current?.me.id) {
+      setSchedules(new Map());
       conflictReturn.current = null;
       setConflictDay("");
       // A poll may have started in the old group while the picker was loading.
@@ -690,18 +695,18 @@ export default function App() {
     anchorAt(d);
     resizeSpan(count);
   }
-  function reset() {
-    setQuery("");
-    setFilter({});
+  function project(id: string, restore = true) {
+    setModal({ kind: "" });
+    // Saving settings for the open project must keep the live viewport.
+    if (restore && id === p.id) return;
+    const saved = restore ? schedules.get(id) : undefined;
+    setPid(id);
+    setQuery(saved?.query ?? "");
+    setFilter(saved?.filter ?? {});
     highlight("");
     setConflictDay("");
-    setAnchor("");
-    setScale("日");
-  }
-  function project(id: string) {
-    setPid(id);
-    reset();
-    setModal({ kind: "" });
+    setAnchor(saved?.anchor ?? "", saved?.days);
+    setScale(saved?.scale ?? "日");
   }
   async function leaveCalendar() {
     return (
@@ -709,7 +714,10 @@ export default function App() {
     );
   }
   function showView(v: View) {
-    if (view !== v) window.scrollTo(0, 0);
+    if (view !== v) {
+      window.scrollTo(0, 0);
+      clearFocus();
+    }
     setScreen(v);
     fuller(false);
     setModal({ kind: "" });
@@ -736,7 +744,7 @@ export default function App() {
     receive(x);
     prev(null);
     setChoose(false);
-    project(selected);
+    project(selected, false);
     const home =
       x.work?.person &&
       !x.me.manager &&
@@ -1470,7 +1478,7 @@ export default function App() {
         modal: { ...modal, origin },
       };
     }
-    project(i.project.id);
+    project(i.project.id, false);
     showView("时间轴");
     if (origin) setConflictDay(origin.day);
     highlight(id);
@@ -1610,7 +1618,10 @@ export default function App() {
               ) : view === "项目人力" ? (
                 <ProjectPeople key={p.id} />
               ) : (
-                <Schedule key={JSON.stringify([s.id, s.me.id, p.id])} />
+                <Schedule
+                  key={JSON.stringify([s.id, s.me.id, p.id])}
+                  memory={schedules}
+                />
               )}
             </>
           )}

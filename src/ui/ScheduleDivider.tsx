@@ -10,9 +10,19 @@ export function useScheduleDivider(
   const [{ panel, viewport }, measure] = useState({ panel: 0, viewport: 0 });
   React.useLayoutEffect(() => {
     const el = scroll.current!;
-    const resize = new ResizeObserver(() => {
-      measure({ panel: el.clientWidth, viewport: window.innerWidth });
-    });
+    // The first ResizeObserver notification can arrive after the first paint.
+    // Commit the actual breakpoint and column widths before restoring a row.
+    const sync = () => {
+      const panel = el.clientWidth,
+        viewport = window.innerWidth;
+      measure((old) =>
+        old.panel === panel && old.viewport === viewport
+          ? old
+          : { panel, viewport },
+      );
+    };
+    sync();
+    const resize = new ResizeObserver(sync);
     resize.observe(el);
     return () => resize.disconnect();
   }, [scroll]);
@@ -90,6 +100,7 @@ export function useScheduleDivider(
     </div>
   );
   return {
+    measured: panel > 0,
     split: !narrow,
     side: value,
     timeline: panel ? Math.max(1, panel - value) : 1100,

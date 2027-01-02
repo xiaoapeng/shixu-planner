@@ -16,11 +16,12 @@ export function useScheduleGaps(
   items: Map<string, Item>,
   now: string,
   baseline?: ProjectBaseline,
+  initialOpened: Gap[] | null = null,
 ) {
   const { s, p, m, showRest, notify } = usePlan();
   const calendar = showRest ? null : s.data.calendar;
   // null is the normal scale. Open individual breaks without expanding the rest.
-  const [opened, setOpened] = useState<Gap[] | null>(null);
+  const [opened, setOpened] = useState(initialOpened);
   const raw = useMemo(
     () => dateWindow({ first, count }, calendar),
     [first, count, calendar],
@@ -93,7 +94,7 @@ export function useScheduleGaps(
       <span className="mobileOnly">{label}</span>
     </button>
   );
-  return { win, gaps, continuations, reveal, toggle };
+  return { win, opened, gaps, continuations, reveal, toggle };
 }
 
 export function GapButton({
